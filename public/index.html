@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>Evostudio — Post-Production Marketplace & Studio OS</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Mobile Frame Banner (Shown when Mobile View is active) -->
+  <div class="sim-Banner">
+    <span><strong>Mobile App View</strong> (393 × 852px)</span>
+    <div style="display:flex; gap:6px;">
+      <button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="toggleMobileSimulator(false)">
+        Desktop View ✕
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       1. PRODUCTION SIGN-IN & REGISTRATION GATE (CREATOR & STUDIO PARTNER)
+       ======================================================================== -->
+  <section id="authGate" class="auth-screen">
+    <div class="auth-visual">
+      <div class="auth-visual-bg"></div>
+      <div class="auth-visual-content">
+        <div class="brand-mark" style="display:flex; align-items:center; gap:8px;">
+          <img src="icon.svg" alt="Evostudio" class="brand-logo-svg" />
+          <span style="font-size:1.15rem; font-weight:800; color:#ffffff; letter-spacing:-0.02em;">Evostudio</span>
+          <span class="pill-dark" style="margin-left:2px;">Chennai</span>
+        </div>
+        <button type="button" class="btn btn-ghost" style="padding:5px 10px; font-size:0.74rem;" onclick="toggleMobileSimulator()">
+          Mobile / Desktop View
+        </button>
+      </div>
+
+      <div class="auth-quote">
+        <h2>It All Starts in the Studio.</h2>
+        <p>
+          Discover and book Chennai's top Dolby Atmos stages, DI grading theatres, and dubbing suites. Confirm sessions with a 10% booking token and settle final studio invoices seamlessly in-app.
+        </p>
+        <div class="auth-stats-strip">
+          <span class="auth-stat-pill"><strong style="color:#34d399;">●</strong> Live Studio Availability</span>
+          <span class="auth-stat-pill">10% Booking Token</span>
+          <span class="auth-stat-pill">Verified Studio Facilities</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-panel">
+      <div class="auth-box">
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">
+          <img src="icon.svg" alt="Evostudio" style="width:34px; height:34px; border-radius:9px;" />
+          <div>
+            <h1 id="authMainTitle" style="font-size:1.25rem; font-weight:800; letter-spacing:-0.02em;">Sign in to Evostudio</h1>
+            <p id="authMainSub" style="color:var(--text-secondary); font-size:0.78rem;">
+              Enter your registered mobile number and 4-digit PIN.
+            </p>
+          </div>
+        </div>
+
+        <!-- 2-Way Creator & Studio Partner Selector -->
+        <div class="role-tabs">
+          <button type="button" class="role-tab active" id="authRoleCreator" onclick="setLoginRole('creator')">
+            Creator
+          </button>
+          <button type="button" class="role-tab" id="authRoleStudio" onclick="setLoginRole('studio')">
+            Studio Partner
+          </button>
+        </div>
+
+        <div id="authErrorBanner" style="display:none; margin-bottom:12px; padding:9px 12px; border-radius:8px; background:#fff1f2; border:1px solid #fecdd3; color:#be123c; font-size:0.76rem; font-weight:600;"></div>
+
+        <!-- STEP 1: SIGN IN OR CREATE ACCOUNT -->
+        <div id="otpStepRequest">
+          <!-- CREATOR LOGIN / SIGNUP FIELDS -->
+          <div id="authFieldsCreator">
+            <div id="creatorLoginExistingBox">
+              <div class="form-row">
+                <label>Registered Mobile Number</label>
+                <input
+                  type="tel"
+                  id="loginCreatorPhone"
+                  class="field"
+                  placeholder="e.g., 98401 22334"
+                  autocomplete="tel"
+                />
+              </div>
+              <div class="form-row">
+                <label>4-Digit Access PIN</label>
+                <input
+                  type="password"
+                  id="loginCreatorPin"
+                  class="field"
+                  maxlength="6"
+                  placeholder="• • • •"
+                  autocomplete="current-password"
+                />
+              </div>
+              <div style="margin:10px 0 12px; padding-top:10px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:0.75rem; color:var(--text-secondary);">New to Evostudio?</span>
+                <button type="button" class="bms-see-all" style="font-size:0.76rem; font-weight:700;" onclick="toggleCreatorSignupMode(true)">
+                  + Create Creator Account →
+                </button>
+              </div>
+            </div>
+
+            <div id="creatorSignupNewBox" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:0.76rem; font-weight:800; color:var(--brand); text-transform:uppercase;">
+                  New Creator Account
+                </span>
+                <button type="button" class="bms-see-all" style="font-size:0.74rem;" onclick="toggleCreatorSignupMode(false)">
+                  ← Sign In
+                </button>
+              </div>
+              <div class="form-row">
+                <label>Full Name</label>
+                <input type="text" id="loginCreatorName" class="field" placeholder="Enter your full name" />
+              </div>
+              <div class="form-row">
+                <label>Production House / Banner</label>
+                <input type="text" id="loginCreatorBanner" class="field" placeholder="Enter production banner or channel" />
+              </div>
+              <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div class="form-row">
+                  <label>Mobile Number</label>
+                  <input type="tel" id="signupCreatorPhone" class="field" placeholder="10-digit mobile" />
+                </div>
+                <div class="form-row">
+                  <label>Set 4-Digit PIN</label>
+                  <input type="password" id="signupCreatorPin" class="field" maxlength="4" placeholder="• • • •" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- STUDIO PARTNER LOGIN / SIGNUP FIELDS -->
+          <div id="authFieldsStudio" style="display:none;">
+            <div id="studioLoginExistingBox">
+              <div class="form-row">
+                <label>Registered Studio Mobile Number</label>
+                <input
+                  type="tel"
+                  id="loginStudioPhone"
+                  class="field"
+                  placeholder="e.g., 98400 11001"
+                  autocomplete="tel"
+                />
+              </div>
+              <div class="form-row">
+                <label>4-Digit Studio Access PIN</label>
+                <input
+                  type="password"
+                  id="loginStudioPin"
+                  class="field"
+                  maxlength="6"
+                  placeholder="• • • •"
+                  autocomplete="current-password"
+                />
+              </div>
+
+              <div style="margin:10px 0 12px; padding-top:10px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                <span style="font-size:0.75rem; color:var(--text-secondary);">Own a post-production studio?</span>
+                <button type="button" class="bms-see-all" style="font-size:0.76rem; font-weight:700;" onclick="toggleStudioSignupMode(true)">
+                  + Register Studio Facility →
+                </button>
+              </div>
+            </div>
+
+            <div id="studioSignupNewBox" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:0.76rem; font-weight:800; color:var(--brand); text-transform:uppercase;">
+                  New Studio Registration
+                </span>
+                <button type="button" class="bms-see-all" style="font-size:0.74rem;" onclick="toggleStudioSignupMode(false)">
+                  ← Existing Studio Sign In
+                </button>
+              </div>
+              <div class="form-row">
+                <label>Studio Facility Name</label>
+                <input type="text" id="signupStuName" class="field" placeholder="e.g., T. Nagar Acoustic & DI Lab" />
+              </div>
+              <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div class="form-row">
+                  <label>Chennai Hub / Locality</label>
+                  <input type="text" id="signupStuLocality" class="field" placeholder="e.g., Kodambakkam" />
+                </div>
+                <div class="form-row">
+                  <label>Primary Service</label>
+                  <select id="signupStuService" class="select-field">
+                    <option value="Dubbing">Dubbing & ADR</option>
+                    <option value="Dolby Atmos Mixing">Dolby Atmos</option>
+                    <option value="DI / Color Grading">DI / Color</option>
+                    <option value="Editing">Editing Suite</option>
+                    <option value="Preview Theatre">Preview Theatre</option>
+                  </select>
+                </div>
+              </div>
+              <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div class="form-row">
+                  <label>Base Hourly Rate (₹)</label>
+                  <input type="number" id="signupStuRate" class="field" placeholder="1500" />
+                </div>
+                <div class="form-row">
+                  <label>Studio Mobile Number</label>
+                  <input type="tel" id="signupStuPhone" class="field" placeholder="10-digit mobile" />
+                </div>
+              </div>
+              <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div class="form-row">
+                  <label>Set 4-Digit Studio PIN</label>
+                  <input type="password" id="signupStuPin" class="field" maxlength="4" placeholder="• • • •" />
+                </div>
+                <div class="form-row">
+                  <label>Bank Account & IFSC</label>
+                  <input type="text" id="signupStuBank" class="field" placeholder="Bank & IFSC" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="sendOtpPrimaryBtn" class="btn btn-emerald" style="width:100%; padding:11px; margin-top:4px; font-size:0.86rem;" onclick="requestLoginOtp()">
+            Sign In →
+          </button>
+        </div>
+
+        <div id="otpStepVerify" style="display:none;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       2. MAIN APPLICATION SHELL
+       ======================================================================== -->
+  <div id="appShell" style="display:none;">
+    <header class="app-header">
+      <div class="header-left">
+        <div class="bms-greeting-block">
+          <div class="bms-headline" onclick="onBrandClick()" style="cursor:pointer;">
+            <img src="icon.svg" alt="Evostudio" class="brand-logo-svg" />
+            <span id="headerTitleText">Evostudio</span>
+          </div>
+          <div class="bms-location-sub" onclick="cycleLocalityQuickFilter()" title="Switch Chennai studio hub">
+            <span id="headerLocalityLabel">Chennai · All Hubs</span> ›
+          </div>
+        </div>
+
+        <nav class="nav-links" id="mainNavLinks"></nav>
+      </div>
+
+      <div class="header-right">
+        <input
+          type="date"
+          id="globalDateInput"
+          class="field"
+          style="width:auto; padding:5px 8px; font-size:0.75rem; display:none;"
+          onchange="onDateChange(this.value)"
+        />
+
+        <div class="bms-club-capsule">
+          <button type="button" class="bms-gold-pill" id="headerPointsBtn" onclick="navigateTo('creator-loyalty')" title="EvoClub Loyalty Points">
+            <span>EVO</span>
+            <strong id="headerPointsText">620★</strong>
+          </button>
+          <button type="button" class="bms-avatar-circle" id="headerAvatarBtn" onclick="onAvatarCircleClick()" title="Account & Menu">
+            <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span class="cart-badge-dot" id="headerCartBadge" style="display:none;">0</span>
+          </button>
+        </div>
+
+        <button type="button" class="btn btn-ghost" id="headerLangToggleBtn" onclick="toggleLanguage()" style="padding:6px 10px; font-size:0.75rem; font-weight:700;" title="தமிழ் / EN Language">
+          தமிழ் / <span style="color:var(--brand); font-weight:800;">EN</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost" id="headerMobilePreviewBtn" onclick="toggleMobileSimulator()" style="padding:6px 10px; font-size:0.75rem;">
+          Mobile View
+        </button>
+      </div>
+    </header>
+
+    <main class="page-wrap">
+      <!-- CREATOR VIEW 1: HOME & STUDIO DISCOVERY -->
+      <section id="pageExplore" style="display:none;">
+        <div class="bms-pills-strip no-scrollbar" id="bmsServicePills"></div>
+
+        <div class="bms-section-row">
+          <h2 class="bms-section-title" id="featuredStudiosTitle">Featured Chennai Studios</h2>
+          <button class="bms-see-all" id="seeAllStudiosBtn" onclick="document.getElementById('allStudiosAnchor').scrollIntoView({behavior:'smooth'})">
+            See All ›
+          </button>
+        </div>
+        <div class="bms-poster-strip no-scrollbar" id="bmsPosterCarousel"></div>
+
+        <div class="bms-browse-hub-card" onclick="cycleLocalityQuickFilter()">
+          <div class="bms-hub-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+              <circle cx="12" cy="10" r="3"/>
+            </svg>
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:800; font-size:0.88rem; letter-spacing:0.01em; color:var(--text);" id="browseHubTitle">
+              BROWSE BY STUDIO HUB ›
+            </div>
+            <div style="font-size:0.75rem; color:var(--text-secondary);" id="browseHubSub">
+              Filter open suites across Kodambakkam, Vadapalani, Saligramam & Alwarpet
+            </div>
+          </div>
+        </div>
+
+        <div class="bms-club-banner">
+          <div>
+            <div style="font-size:0.68rem; font-weight:800; text-transform:uppercase; color:#92400e; letter-spacing:0.04em;">
+              Evostudio <span style="background:#f59e0b; color:#fff; padding:1px 5px; border-radius:4px;">CLUB</span>
+            </div>
+            <div style="font-weight:800; font-size:0.92rem; color:#0f172a; margin-top:2px;">
+              Save Up To ₹1,000 + Complimentary Buffer Hours
+            </div>
+            <div style="font-size:0.74rem; color:#78350f; margin-top:1px;">
+              Earn EvoPoints automatically on every completed studio session and invoice settlement
+            </div>
+          </div>
+          <button type="button" class="bms-club-btn" onclick="navigateTo('creator-loyalty')">
+            View Perks
+          </button>
+        </div>
+
+        <div class="bms-section-row" id="allStudiosAnchor">
+          <h2 class="bms-section-title" id="allFacilitiesTitle">All Post-Production Facilities</h2>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input
+              type="date"
+              id="exploreDateInput"
+              class="field"
+              style="width:auto; padding:5px 9px; font-size:0.75rem;"
+              onchange="onDateChange(this.value)"
+            />
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <input
+            type="text"
+            id="searchInput"
+            class="field"
+            placeholder="Search studio, Dolby Atmos, DaVinci Resolve, Neumann U87..."
+            oninput="renderExploreDirectory()"
+          />
+          <select id="localityFilter" class="select-field" onchange="renderExploreDirectory()">
+            <option value="all">All Hubs</option>
+            <option value="Kodambakkam">Kodambakkam</option>
+            <option value="Vadapalani">Vadapalani</option>
+            <option value="Saligramam">Saligramam</option>
+            <option value="Alwarpet">Alwarpet</option>
+          </select>
+          <select id="serviceFilter" class="select-field" onchange="renderExploreDirectory()">
+            <option value="all">All Services</option>
+            <option value="Dubbing">Dubbing & ADR</option>
+            <option value="Dolby Atmos Mixing">Dolby Atmos</option>
+            <option value="DI / Color Grading">DI / Color</option>
+            <option value="Editing">Editing</option>
+            <option value="SFX / Foley">SFX / Foley</option>
+            <option value="Preview Theatre">Preview Theatre</option>
+          </select>
+          <button class="btn btn-ghost" onclick="resetFilters()">Reset</button>
+        </div>
+
+        <div id="directoryGrid" class="directory-grid"></div>
+      </section>
+
+      <!-- STUDIO SHOWCASE PAGE -->
+      <section id="pageStudioShowcase" style="display:none;">
+        <div id="studioShowcaseContent"></div>
+      </section>
+
+      <!-- CREATOR VIEW 2: MY BOOKINGS, DELIVERABLES & INVOICES -->
+      <section id="pageCreatorHistory" style="display:none;">
+        <div id="creatorHistoryContent"></div>
+      </section>
+
+      <!-- CREATOR VIEW 3: EVOCLUB LOYALTY -->
+      <section id="pageCreatorLoyalty" style="display:none;">
+        <div id="creatorLoyaltyContent"></div>
+      </section>
+
+      <!-- CREATOR VIEW 4: CREATOR PROFILE & PROJECTS -->
+      <section id="pageCreatorProfile" style="display:none;">
+        <div id="creatorProfileContent"></div>
+      </section>
+
+      <!-- STUDIO PARTNER OS -->
+      <section id="pageStudioOS" style="display:none;">
+        <div id="studioOSContent"></div>
+      </section>
+
+      <!-- ADMIN VIEW -->
+      <section id="pageAdminOS" style="display:none;">
+        <div id="adminOSContent"></div>
+      </section>
+    </main>
+
+    <nav class="mobile-bottom-nav" id="mobileBottomNav"></nav>
+
+    <!-- MODAL 0: ACCOUNT & QUICK MENU -->
+    <div class="modal-backdrop" id="accountQuickModal">
+      <div class="modal" style="max-width:400px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3 style="font-size:1.02rem; font-weight:800;">Account & Quick Menu</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('accountQuickModal')">✕</button>
+        </div>
+        <div id="accountQuickModalBody"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 1: MULTI-STUDIO SESSION CART -->
+    <div class="modal-backdrop" id="cartModal">
+      <div class="modal" style="max-width:600px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+          <div style="min-width:0; flex:1;">
+            <h3 style="font-size:1.05rem; font-weight:800; line-height:1.25;">Session Cart & 10% Token Checkout</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+              Confirm your studio slots with a 10% booking token and settle the remaining balance upon session completion.
+            </p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px; flex-shrink:0;" onclick="closeModal('cartModal')">✕</button>
+        </div>
+
+        <div id="cartItemsContainer" style="margin-bottom:14px;"></div>
+
+        <div id="cartCheckoutFormSection">
+          <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="form-row">
+              <label>Creator / Production Name</label>
+              <input type="text" id="cartCreatorName" class="field" />
+            </div>
+            <div class="form-row">
+              <label>WhatsApp / Mobile Number</label>
+              <input type="text" id="cartCreatorPhone" class="field" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Project / Film Title</label>
+            <input type="text" id="cartCreatorProject" class="field" placeholder="e.g., Feature Film 'Kadaloram' — ADR Schedule" />
+          </div>
+          <div class="form-row">
+            <label>Apply EvoClub Perk Pass (Optional)</label>
+            <select id="cartLoyaltyPerk" class="select-field" onchange="renderCartModal()"></select>
+          </div>
+          <div class="form-row">
+            <label>Technical Notes for Studio Engineer</label>
+            <input type="text" id="cartNotes" class="field" placeholder="e.g., Bringing OMF + 4K ProRes reference drive" />
+          </div>
+
+          <div id="cartTokenSummaryBox" class="card-box" style="background:var(--surface-2); margin:12px 0; padding:12px; box-shadow:none;"></div>
+
+          <div class="modal-actions-bar" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:14px; flex-wrap:wrap;">
+            <button class="btn btn-ghost" onclick="closeModal('cartModal'); navigateTo('explore');">
+              + Add Another Studio
+            </button>
+            <button class="btn btn-emerald" id="cartPayTokenBtn" onclick="submitCartCheckout()">
+              Pay 10% Token & Confirm Booking →
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 1B: SETTLE FINAL SESSION BALANCE -->
+    <div class="modal-backdrop" id="payBalanceModal">
+      <div class="modal" style="max-width:480px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+          <div style="min-width:0; flex:1;">
+            <h3 style="font-size:1.05rem; font-weight:800;">Settle Final Session Bill</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+              Completing your final balance releases your master deliverables and issues your paid tax invoice.
+            </p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px; flex-shrink:0;" onclick="closeModal('payBalanceModal')">✕</button>
+        </div>
+        <div id="payBalanceModalBody"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 1C: RATE & REVIEW COMPLETED STUDIO SESSION -->
+    <div class="modal-backdrop" id="rateStudioModal">
+      <div class="modal" style="max-width:440px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+          <div style="min-width:0; flex:1;">
+            <h3 style="font-size:1.05rem; font-weight:800;">Rate & Review Studio Session</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+              Share your post-production experience with fellow filmmakers.
+            </p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px; flex-shrink:0;" onclick="closeModal('rateStudioModal')">✕</button>
+        </div>
+        <div id="rateStudioModalBody"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 1D: STUDIO DELIVERABLE & FINAL BILLING -->
+    <div class="modal-backdrop" id="deliverOutputModal">
+      <div class="modal" style="max-width:560px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:12px;">
+          <div style="min-width:0; flex:1;">
+            <h3 style="font-size:1.05rem; font-weight:800;">Deliverables & Final Session Billing</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+              Manage final session billing, cloud master links, and studio release vouchers.
+            </p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px; flex-shrink:0;" onclick="closeModal('deliverOutputModal')">✕</button>
+        </div>
+        <div id="deliverOutputModalBody"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 2: STUDIO INVOICE GENERATOR -->
+    <div class="modal-backdrop" id="createInvoiceModal">
+      <div class="modal">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; font-weight:700;">Create Studio Invoice</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('createInvoiceModal')">✕</button>
+        </div>
+
+        <div class="form-row">
+          <label>Select Booking (Auto-deducts 10% Token Advance Paid)</label>
+          <select id="invBookingSelect" class="select-field" onchange="onSelectBookingForInvoice(this.value)"></select>
+        </div>
+        <div class="form-row">
+          <label>Client / Creator Name</label>
+          <input type="text" id="invClientName" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Client Mobile Number</label>
+          <input type="text" id="invClientPhone" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Project Title</label>
+          <input type="text" id="invProjectTitle" class="field" />
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Suite / Room</label>
+            <input type="text" id="invRoomName" class="field" />
+          </div>
+          <div class="form-row">
+            <label>Hours / Shift</label>
+            <input type="text" id="invHoursText" class="field" />
+          </div>
+        </div>
+        <div class="modal-form-grid-3" style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Subtotal (₹)</label>
+            <input type="number" id="invSubtotal" class="field" value="9000" />
+          </div>
+          <div class="form-row">
+            <label>Discount (₹)</label>
+            <input type="number" id="invDiscount" class="field" value="0" />
+          </div>
+          <div class="form-row">
+            <label>GST</label>
+            <select id="invGstRate" class="select-field">
+              <option value="18">18% GST</option>
+              <option value="0">0% Non-GST</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>10% Token / Advance Already Paid (₹)</label>
+          <input type="number" id="invAdvancePaid" class="field" value="900" />
+        </div>
+
+        <div class="modal-actions-bar" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button class="btn btn-ghost" onclick="closeModal('createInvoiceModal')">Cancel</button>
+          <button class="btn btn-emerald" onclick="submitStudioInvoice()">Issue Invoice</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 3: PRINTABLE INVOICE PREVIEW -->
+    <div class="modal-backdrop" id="invoicePrintModal">
+      <div class="modal" id="invoicePrintContent"></div>
+    </div>
+
+    <!-- MODAL 4: ONBOARD NEW STUDIO -->
+    <div class="modal-backdrop" id="onboardStudioModal">
+      <div class="modal">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; font-weight:700;">Register Studio Facility</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('onboardStudioModal')">✕</button>
+        </div>
+        <div class="form-row">
+          <label>Studio Name</label>
+          <input type="text" id="newStuName" class="field" placeholder="e.g., T. Nagar Acoustic & DI Lab" />
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Locality (Chennai / TN)</label>
+            <input type="text" id="newStuLocality" class="field" value="Vadapalani" />
+          </div>
+          <div class="form-row">
+            <label>Primary Capability</label>
+            <select id="newStuService" class="select-field">
+              <option value="Dubbing">Dubbing & ADR</option>
+              <option value="Dolby Atmos Mixing">Dolby Atmos Mixing</option>
+              <option value="DI / Color Grading">DI / Color Grading</option>
+              <option value="Editing">Editing Suite</option>
+              <option value="Preview Theatre">Preview Theatre</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Hourly Rate (₹)</label>
+            <input type="number" id="newStuRate" class="field" value="1200" />
+          </div>
+          <div class="form-row">
+            <label>Studio WhatsApp / Mobile</label>
+            <input type="text" id="newStuPhone" class="field" placeholder="10-digit mobile" />
+          </div>
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Tax Profile</label>
+            <select id="newStuGstRegistered" class="select-field">
+              <option value="1">GST Registered (18% Invoicing)</option>
+              <option value="0">Unregistered (Bill of Supply)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Studio GSTIN (if registered)</label>
+            <input type="text" id="newStuGstin" class="field" value="33AABCS8821M1Z5" placeholder="15-character GSTIN" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Studio Bank Account & IFSC</label>
+          <input type="text" id="newStuBank" class="field" placeholder="Bank Account & IFSC" />
+        </div>
+        <div class="form-row">
+          <label>Cover Photo URL (Optional)</label>
+          <input type="text" id="newStuPhoto" class="field" placeholder="https://images.unsplash.com/..." />
+        </div>
+        <div class="modal-actions-bar" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button class="btn btn-ghost" onclick="closeModal('onboardStudioModal')">Cancel</button>
+          <button class="btn btn-emerald" onclick="submitNewStudio()">Publish Studio & Generate URL</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: STUDIO TAX & GST PROFILE -->
+    <div class="modal-backdrop" id="taxProfileModal">
+      <div class="modal" style="max-width:480px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; font-weight:700;">Studio Tax &amp; GST Profile</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('taxProfileModal')">✕</button>
+        </div>
+        <div id="taxProfileModalBody"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 5: EDIT CREATOR PROFILE -->
+    <div class="modal-backdrop" id="editProfileModal">
+      <div class="modal">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; font-weight:700;">Edit Creator Profile</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('editProfileModal')">✕</button>
+        </div>
+        <div class="form-row">
+          <label>Full Name</label>
+          <input type="text" id="profFullName" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Role / Credit</label>
+          <input type="text" id="profRoleTitle" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Production House / Channel</label>
+          <input type="text" id="profCompany" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Bio</label>
+          <input type="text" id="profBio" class="field" />
+        </div>
+        <div class="form-row">
+          <label>IMDb Profile Link</label>
+          <input type="text" id="profImdb" class="field" />
+        </div>
+        <div class="form-row">
+          <label>Showreel / Portfolio Link</label>
+          <input type="text" id="profShowreel" class="field" />
+        </div>
+        <div class="modal-actions-bar" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button class="btn btn-ghost" onclick="closeModal('editProfileModal')">Cancel</button>
+          <button class="btn btn-emerald" onclick="submitCreatorProfileUpdate()">Save Profile</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 6: ADD CREATOR FILM PROJECT -->
+    <div class="modal-backdrop" id="addProjectModal">
+      <div class="modal">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; font-weight:700;">Add Post-Production Project</h3>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('addProjectModal')">✕</button>
+        </div>
+        <div class="form-row">
+          <label>Project / Film Title</label>
+          <input type="text" id="projTitle" class="field" placeholder="e.g., Kuruthi Aattam (Feature)" />
+        </div>
+        <div class="form-row">
+          <label>Format & Deliverable Specs</label>
+          <input type="text" id="projFormat" class="field" value="Feature • Dolby Atmos & 4K DCI" />
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Current Post Stage</label>
+            <select id="projStage" class="select-field">
+              <option value="Offline Editing">Offline Editing</option>
+              <option value="Lead ADR & Dubbing">Lead ADR & Dubbing</option>
+              <option value="DI / Color Grading">DI / Color Grading</option>
+              <option value="Atmos Final Mix">Atmos Final Mix</option>
+              <option value="Censor / DCP Preview">Censor / DCP Preview</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Post Budget Allocated (₹)</label>
+            <input type="number" id="projBudget" class="field" value="150000" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Target Delivery Date</label>
+          <input type="date" id="projDeliveryDate" class="field" value="2026-12-15" />
+        </div>
+        <div class="modal-actions-bar" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button class="btn btn-ghost" onclick="closeModal('addProjectModal')">Cancel</button>
+          <button class="btn btn-emerald" onclick="submitNewCreatorProject()">Add Project</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="seed_state.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

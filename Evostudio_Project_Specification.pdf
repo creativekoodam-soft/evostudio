@@ -1,0 +1,193 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 6165 >>
+stream
+0.02 0.47 0.34 rg BT /F2 16 Tf 48.00 789.89 Td (EVOSTUDIO - PROJECT ARCHITECTURE & PRODUCT SPECIFICATION) Tj ET
+0.06 0.09 0.16 rg BT /F2 11 Tf 48.00 764.89 Td (Cinema Post-Production Marketplace, Studio SaaS OS & 3-Method Output Delivery System) Tj ET
+0.06 0.09 0.16 rg BT /F2 11 Tf 48.00 749.89 Td (\(Chennai / Tamil Nadu\)) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 48.00 730.89 Td (Prepared: November 2026 | Target Market: Chennai & Tamil Nadu Post-Production Ecosystem | App Type: Progressive Web) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 48.00 718.89 Td (App \(PWA\) + Python Backend) Tj ET
+0.85 0.88 0.92 RG 1 w 48 698.89 m 547.28 698.89 l S
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 680.89 Td (1. EXECUTIVE SUMMARY & PROBLEM STATEMENT) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 658.89 Td (Evostudio is a two-sided cinema post-production marketplace and Studio Partner Operating System \(SaaS\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 645.39 Td (built for the Tamil Nadu film, OTT, indie music video, and digital creator ecosystem \(centered around) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 631.89 Td (Chennai hubs: Kodambakkam, Vadapalani, Saligramam, and Alwarpet\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 612.39 Td (Core Industry Problems Solved by Evostudio:) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 593.89 Td (* 1. Opaque Availability & Manual Call-Sheet Friction: Filmmakers currently call 5-10 dubbing, Dolby) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 580.69 Td (Atmos, and DI color grading studios via phone/WhatsApp just to check if a 2-hour or 4-hour slot is) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 567.49 Td (open.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 550.29 Td (* 2. Last-Minute Cancellations & Uncompensated Idle Engineers: Studios hold acoustic stages and sound) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 537.09 Td (engineers on verbal promises, losing revenue when a client cancels or no-shows at the last minute.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 519.89 Td (* 3. The Cinema 'Pay Later at Delivery' Trap: In post-production workflows, clients routinely point to) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 506.69 Td (urgent festival, censor, or OTT submission deadlines to collect the final output \(via cloud link,) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 493.49 Td (WhatsApp, or physical SSD\) while promising to pay the remaining 90% balance 'in 2 days' - leading to) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 480.29 Td (severe bad debt for studios.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 463.09 Td (* 4. Fragmented Multi-Studio Scheduling: A single project requires booking Dubbing at Studio A, DI) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 449.89 Td (Color Grading at Studio B, and Dolby Atmos Mixing at Studio C, with no unified cart, invoice ledger, or) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 436.69 Td (loyalty reward system.) Tj ET
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 412.49 Td (2. CORE VALUE PROPOSITION & BUSINESS MODEL) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 390.49 Td (Evostudio combines a BookMyShow-style visual slot discovery marketplace for Creators with a vertical) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 376.99 Td (SaaS Operating System for Studio Owners:) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 358.49 Td (* 10% Confirmation Token at Booking \(T+1 Bank Settlement\): Creators lock green showtime slots across) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 345.29 Td (one or more studios by paying a 10% token advance. Evostudio schedules automatic T+1 \(Next Morning) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 332.09 Td (10:00 AM\) NEFT/IMPS bank payouts to the studio. If a client fails to show up, the studio marks 'No-) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 318.89 Td (Show', retains the 10% token, and re-opens the slot.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 301.69 Td (* 90% In-App Completion Settlement & Instant Output Release: No 48-hour credit is given. When session) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 288.49 Td (work wraps, the creator pays the remaining 90% balance in-app via UPI. The moment the 90% payment) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 275.29 Td (succeeds, Evostudio automatically releases the master deliverable, issues a paid GST invoice, credits) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 262.09 Td (EvoClub loyalty points, and prompts a 1-5 Star studio review.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 244.89 Td (* Two-Tier Studio SaaS Model \(Free Tier vs. Rs. 999/mo Pro Tier\):) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 228.69 Td (- Free Plan \(Rs. 0/month\): Studio gets a dedicated shareable showcase URL \(evostudio.in/s/<slug>\) and) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 216.09 Td (live slot grid, capped at 1 online 1-hour booking per day \(auto-resets at 12:00 AM midnight\) and 10) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 203.49 Td (bookings per month. Manual slot blocking, confirm/no-show controls, and GST invoicing are locked.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 188.39 Td (- Pro SaaS Plan \(Rs. 999/month\): Unlocks unlimited multi-hour/full-day call sheets, 7-day multi-date) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 175.79 Td (manual slot blocking for walk-in clients, booking confirm/no-show controls, GST PDF invoicing, and) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 163.19 Td (3-Method Output Delivery tools.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 147.09 Td (* Zero Plan Exposure Rule \(Crucial UX Policy\): Creators/clients NEVER see whether a studio is on the) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 133.89 Td (Free Tier or Pro Tier. If a Free Tier studio reaches its 1-booking daily cap, creators only see a) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 120.69 Td (neutral 'All Online Slots Filled Today' banner with a 1-tap 'Book Tomorrow' button. Quota counters and) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 107.49 Td (upgrade prompts appear exclusively inside the Studio Partner OS and Founder Admin Console.) Tj ET
+0.45 0.50 0.58 rg BT /F1 8 Tf 48 28 Td (Evostudio Project Specification & Architecture | Page 1 of 3) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 6848 >>
+stream
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 781.89 Td (3. THE 3-METHOD STUDIO OUTPUT DELIVERY SYSTEM \(ZERO SOFTWARE INSTALL\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 759.89 Td (Because cinema deliverables range from 2 GB audio stems to 350 GB+ 4K ProRes 4444 folders, a single) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 746.39 Td (cloud-upload box does not fit real post-production workflows. Evostudio introduces a 3-Method Output) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 732.89 Td (Delivery System that requires ZERO desktop software installation for studios:) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 714.39 Td (* Method 1 - Cloud Master Link \(Google Drive / Frame.io / WeTransfer\):) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 698.19 Td (- Best for: 500 MB to 25 GB mixes, trailers, and color grades already uploaded to cloud storage.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 683.09 Td (- Workflow: The studio pastes a free Watermarked Preview Link plus the unwatermarked Master Download) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 670.49 Td (Link into Evostudio. The client can watch the preview anytime, while the Master Link button stays) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 657.89 Td (hidden until the 90% balance is paid in-app.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 641.79 Td (* Method 2 - WhatsApp / Drive Package + 8-Digit Studio Voucher \(Browser Package\):) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 625.59 Td (- Best for: 1 GB to 15 GB WAV stems or MP4 masters sent directly over WhatsApp or Google Drive so the) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 612.99 Td (client can pre-download large files before their deadline.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 597.89 Td (- Workflow: The studio sends the packaged deliverable to the client right away so download time is not) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 585.29 Td (wasted, paired with an 8-digit release voucher \(e.g., EVO-4920\). The code remains masked \(EVO-****\) on) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 572.69 Td (the client's screen until they complete the 90% payment in-app.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 556.59 Td (* Method 3 - Physical Hard Disk \(SSD / HDD\) + 8-Digit Studio Voucher:) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 540.39 Td (- Best for: 50 GB to 500 GB+ 4K/8K ProRes, RAW, or Dolby Atmos DCP folders copied onto the client's) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 527.79 Td (physical Samsung T7 SSD or Seagate HDD at the studio.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 512.69 Td (- Workflow: Before copying the master folder onto the client's physical drive, the studio engineer) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 500.09 Td (compresses/archives it with an 8-digit code \(e.g., EVO-7741\) using built-in macOS/Windows archive tools) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 487.49 Td (and hands the physical SSD back immediately. The client takes their drive home and pays the 90% balance) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 474.89 Td (in-app to reveal the 8-digit code on screen and via WhatsApp.) Tj ET
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 451.79 Td (4. THREE-ROLE PRODUCT WORKFLOW & FEATURE MATRIX) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.5 Tf 48.00 425.79 Td (4.1 Creator / Filmmaker Workspace \(Consumer App\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 407.79 Td (* BookMyShow-Inspired Light Theme UI: Clean white/emerald/slate visual hierarchy, horizontal service) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 394.59 Td (category pills \(Dubbing, Dolby Atmos, DI & Color, Editing, SFX & Foley, Preview Theatre\),) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 381.39 Td (Promoted/Verified Studio Poster Carousel, and 'Browse by Studio Hub' quick cycler.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 364.19 Td (* Interactive Showtime Slot Matrix & Smart Shift Pricing: 7-day horizontal calendar strip + date) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 350.99 Td (picker; 9:00 AM to 8:00 PM hourly grid \(Green = Open, Amber = Token Hold, Grey = Booked/Blocked\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 337.79 Td (Automatically applies 4-Hr Call Sheet and 8-Hr Full Shift bundle rates when 4+ or 8+ hours are) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 324.59 Td (selected.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 307.39 Td (* Multi-Studio Session Cart: Creators can combine slots from multiple studios \(e.g., ADR at Kodambakkam) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 294.19 Td (+ DI Grade at Vadapalani\) in a single checkout, apply cross-studio EvoClub Perk Passes, and pay a) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 280.99 Td (combined 10% token.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 263.79 Td (* My Bookings, 90% Balance Pay & 3-Method Delivery Test Lab: Dedicated view showing all bookings,) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 250.59 Td (1-click 90% UPI balance settlement, interactive 3-Method Delivery Simulator, printable GST tax) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 237.39 Td (invoices, and 1-5 Star studio rating submission.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 220.19 Td (* EvoClub Loyalty Wallet & Creator Profile: Tracks Silver/Gold/Platinum tier status, points ledger \(+2) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 206.99 Td (pts per Rs. 100 settled\), redeemable Perk Passes \(+1 Bonus Buffer Hour, 10% Partner Discount, Priority) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 193.79 Td (Multi-Suite Hold\), active film slate budget bars, and saved studios.) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.5 Tf 48.00 171.59 Td (4.2 Studio Partner Operating System \(Studio SaaS\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 153.59 Td (* Phone-Number-Only OTP Login + Inline New Studio Signup: Studio owners do not pick from a dropdown) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 140.39 Td (list. Entering their registered mobile number \(e.g., +91 98400 11001\) + 6-digit OTP routes them) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 127.19 Td (directly into their own studio's management console. New studio owners can click '+ New Studio Signup') Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 113.99 Td (right on the login screen to onboard their facility and generate their public URL immediately.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 96.79 Td (* Multi-Date 7-Day Slot Calendar & 1-Tap Walk-In Blocker: Pro studios can select any date on the 7-day) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 83.59 Td (strip or date picker and tap any open hour cell to block/unblock it for offline walk-in sessions.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 66.39 Td (* Booking Confirmation, No-Show Protection & 3-Method Output Delivery: 1-tap Confirm, No-Show \(retains) Tj ET
+0.45 0.50 0.58 rg BT /F1 8 Tf 48 28 Td (Evostudio Project Specification & Architecture | Page 2 of 3) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 5756 >>
+stream
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 789.89 Td (10% token & frees slot\), and 'Deliver Output' modal to configure Method 1 \(Cloud Link\), Method 2) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 776.69 Td (\(WhatsApp Package\), or Method 3 \(Physical SSD\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 759.49 Td (* GST Invoice Generator & T+1 Payout Tracker: Pre-fills client and session details from any booking,) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 746.29 Td (auto-deducts the 10% token paid, calculates 18% GST, generates a printable PDF tax invoice, and shares) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 733.09 Td (payment summaries via WhatsApp.) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.5 Tf 48.00 710.89 Td (4.3 Founder Admin Console \(Standalone admin.html\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 692.89 Td (* 5-Tab Modern SaaS Command Center: Accessible at /admin.html with a dark-header executive layout and 5) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 679.69 Td (interactive upper-menu tabs:) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 663.49 Td (1. Overview & Analytics: Real-time KPI cards \(Gross Booking Volume, Pending Bank Escrow, Settled Studio) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 650.89 Td (Payouts, Studio SaaS MRR/ARR\) + visual slot occupancy bar charts across all Chennai studios.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 635.79 Td (2. T+1 Bank Payouts: Queue of all 10% token advances and 90% completion settlements with individual) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 623.19 Td ('Settle to Bank Now' and 1-click 'Settle All Pending' batch NEFT/IMPS actions.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 608.09 Td (3. Studios & SaaS Tiers: Toggle Verified badges, switch studios between Free Plan and Pro SaaS \(Rs.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 595.49 Td (999/mo\), and onboard new studios.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 580.39 Td (4. Bookings & Reviews: Full audit log of platform bookings and verified filmmaker star reviews.) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 565.29 Td (5. Platform Rules: Live configuration for Pro SaaS monthly pricing, Free Tier daily/monthly caps, token) Tj ET
+0.25 0.31 0.40 rg BT /F1 9.0 Tf 72.00 552.69 Td (advance percentage, and EvoClub loyalty earn rates.) Tj ET
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 529.59 Td (5. TECHNICAL ARCHITECTURE & MOBILE PWA RESPONSIVENESS) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 508.59 Td (* Frontend Architecture: Vanilla ES2022 JavaScript SPA \(public/app.js\), semantic HTML5) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 495.39 Td (\(public/index.html & public/admin.html\), and responsive CSS Grid/Flexbox design system) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 482.19 Td (\(public/styles.css\) with Service Worker \(public/sw.js\) and Web App Manifest.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 464.99 Td (* Dual-Engine Persistence: Runs seamlessly against the Python HTTP + SQLite backend \(server.py\) or) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 451.79 Td (standalone in browser localStorage \(seeded via public/seed_state.js\) for instant zero-setup demos.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 434.59 Td (* Mobile Viewport Containment \(393 x 852px iPhone 16 Pro Frame\): All CSS grid tracks use minmax\(0, 1fr\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 421.39 Td (with min-width: 0 on grid children, and all modal sheets \(#accountQuickModal, #cartModal,) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 408.19 Td (#payBalanceModal, #deliverOutputModal, #rateStudioModal, #createInvoiceModal\) are mounted inside) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 394.99 Td (#appShell so popups, top-right Account Quick Menu, and floating 5-tab bottom navigation fit inside) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 381.79 Td (mobile viewports with zero horizontal overflow.) Tj ET
+0.02 0.47 0.34 rg BT /F2 12 Tf 48.00 357.59 Td (6. KEY QUESTIONS FOR EXTERNAL AI REVIEW & FEEDBACK) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.5 Tf 48.00 335.59 Td (When sharing this specification with another AI for critique, consider asking:) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 317.09 Td (* 1. Product & Workflow Critique: How can the 3-Method Output Delivery System \(Cloud Link, WhatsApp) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 303.89 Td (Package, Physical SSD Handoff\) be made even smoother for busy sound engineers and colorists in Chennai?) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 286.69 Td (* 2. Pricing & Monetization: Is the Free Tier cap \(1 hour/day, 10 bookings/month\) vs. Rs. 999/month Pro) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 273.49 Td (SaaS tier optimally structured for Indian post-production studios, or should Evostudio also charge a) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 260.29 Td (small convenience fee on the 10% token / 90% settlement?) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 243.09 Td (* 3. Payment Gateway & Escrow Compliance \(India\): What is the best way to implement the 10% Token + 90%) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 229.89 Td (Completion split settlement in India using Razorpay Route or Cashfree Easy Split so T+1 studio payouts) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 216.69 Td (are automated and RBI-compliant?) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 199.49 Td (* 4. Adoption & Go-To-Market: What features or incentives would make independent filmmakers and studio) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 186.29 Td (owners in Kodambakkam and Vadapalani switch from WhatsApp/phone booking to Evostudio within the first) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.3 Tf 58.00 173.09 Td (90 days?) Tj ET
+0.45 0.50 0.58 rg BT /F1 8 Tf 48 28 Td (Evostudio Project Specification & Architecture | Page 3 of 3) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 9 0 R >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000134 00000 n 
+0000000231 00000 n 
+0000000333 00000 n 
+0000006550 00000 n 
+0000006692 00000 n 
+0000013592 00000 n 
+0000013734 00000 n 
+0000019542 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+19685
+%%EOF

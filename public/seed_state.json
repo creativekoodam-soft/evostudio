@@ -1,0 +1,1428 @@
+{
+  "selected_date": "2026-11-06",
+  "wallet": {
+    "phone": "+91 98401 22334",
+    "full_name": "Karthik Subbaraj",
+    "role_title": "Independent Filmmaker & Showrunner",
+    "company_or_channel": "Madras Frame Works",
+    "bio": "Directing Tamil independent features, OTT anthology originals, and narrative music videos across Chennai.",
+    "city": "Chennai, Tamil Nadu",
+    "imdb_url": "https://imdb.com/name/nm4829102",
+    "showreel_url": "https://vimeo.com/madrasframeworks",
+    "avatar_url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
+    "loyalty_points": 620,
+    "loyalty_tier": "Gold",
+    "saved_studios": [
+      "stu-1",
+      "stu-2"
+    ],
+    "projects": [
+      {
+        "id": "proj-1",
+        "title": "Kadaloram (Feature Film)",
+        "format": "2h 18m • Dolby Atmos & 4K DCI",
+        "stage": "Atmos Final Mix",
+        "budget_allocated": 180000,
+        "budget_spent": 64500,
+        "delivery_date": "2026-11-28"
+      },
+      {
+        "id": "proj-2",
+        "title": "Veyil — Indie Music Video",
+        "format": "4m 12s • Sony FX9 4K HDR",
+        "stage": "DI Color Completed",
+        "budget_allocated": 35000,
+        "budget_spent": 27080,
+        "delivery_date": "2026-11-10"
+      },
+      {
+        "id": "proj-3",
+        "title": "Madras Nights (OTT Anthology Ep 3)",
+        "format": "42m • 5.1 Surround & ADR",
+        "stage": "Lead ADR & Dubbing",
+        "budget_allocated": 95000,
+        "budget_spent": 18000,
+        "delivery_date": "2026-12-05"
+      }
+    ]
+  },
+  "studios": [
+    {
+      "id": "stu-1",
+      "name": "Kodambakkam Atmos & Dubbing Lab",
+      "slug": "kodambakkam-atmos-dubbing-lab",
+      "city": "Chennai",
+      "locality": "Kodambakkam",
+      "address": "No. 42, Arcot Road, Near AVM Studios, Kodambakkam, Chennai 600024",
+      "tagline": "Dolby Atmos 7.1.4 mixing stage and dual isolated ADR booths",
+      "description": "Engineered for Tamil theatrical features, OTT originals, and high-turnaround trailers. Floating box-in-box acoustic architecture with zero metro vibration and veteran Pro Tools HDX re-recording mixers.",
+      "cover_photo": "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85",
+      "budget_band": "Mid-Tier Pro (₹₹)",
+      "whatsapp_number": "919840011001",
+      "contact_phone": "+91 98400 11001",
+      "gstin": "33AABCK4829L1Z5",
+      "is_claimed": true,
+      "is_verified": true,
+      "loyalty_partner": true,
+      "subscription_tier": "pro_saas",
+      "rating": 4.9,
+      "review_count": 38,
+      "open_hour": 9,
+      "close_hour": 21,
+      "gallery": [
+        "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85",
+        "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=900&q=80"
+      ],
+      "services": [
+        "Dubbing",
+        "Dolby Atmos Mixing",
+        "SFX / Foley",
+        "Preview Theatre"
+      ],
+      "languages": [
+        "Tamil",
+        "English",
+        "Telugu",
+        "Malayalam"
+      ],
+      "equipment": [
+        "Dolby Atmos 7.1.4 RMU",
+        "Neumann U87 Ai & Schoeps CMIT",
+        "Avid Pro Tools HDX3 + S6 Console",
+        "Genelec SAM 7.1.4 Monitoring"
+      ],
+      "portfolio": [
+        "https://vimeo.com/showcase/atmos-reel"
+      ],
+      "rooms": [
+        {
+          "id": "rm-101",
+          "studio_id": "stu-1",
+          "name": "Atmos Mix Stage A",
+          "category": "Dolby Atmos Mixing",
+          "capacity": 8,
+          "hourly_rate": 2500,
+          "half_day_rate": 9000,
+          "full_day_rate": 16500,
+          "photo_url": "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Dolby Atmos 7.1.4",
+            "Avid S6 Console",
+            "Pro Tools HDX3",
+            "Re-Recording Mixer Included"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "booked",
+              "reason": "Confirmed Booking: 'Kadaloram' Trailer Mix",
+              "booking_id": "bk-101"
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "booked",
+              "reason": "Confirmed Booking: 'Kadaloram' Trailer Mix",
+              "booking_id": "bk-101"
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "booked",
+              "reason": "Confirmed Booking: 'Kadaloram' Trailer Mix",
+              "booking_id": "bk-101"
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "booked",
+              "reason": "Confirmed Booking: 'Kadaloram' Trailer Mix",
+              "booking_id": "bk-101"
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "blocked",
+              "reason": "Offline Walk-In Feature Film Lock",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "blocked",
+              "reason": "Offline Walk-In Feature Film Lock",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 6
+        },
+        {
+          "id": "rm-102",
+          "studio_id": "stu-1",
+          "name": "ADR / Dubbing Booth 1",
+          "category": "Dubbing",
+          "capacity": 4,
+          "hourly_rate": 900,
+          "half_day_rate": 3200,
+          "full_day_rate": 6000,
+          "photo_url": "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Neumann U87 Ai",
+            "Sennheiser MKH416",
+            "Dual Talent Talkback",
+            "Recordist Included"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "hold",
+              "reason": "Requested by Nila Creations (Lead Dubbing)",
+              "booking_id": "bk-102"
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "hold",
+              "reason": "Requested by Nila Creations (Lead Dubbing)",
+              "booking_id": "bk-102"
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "blocked",
+              "reason": "Studio Mic Calibration / Offline Client",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 9
+        },
+        {
+          "id": "rm-103",
+          "studio_id": "stu-1",
+          "name": "Foley & SFX Stage B",
+          "category": "SFX / Foley",
+          "capacity": 5,
+          "hourly_rate": 1500,
+          "half_day_rate": 5500,
+          "full_day_rate": 10000,
+          "photo_url": "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Multi-Surface Foley Pits",
+            "DPA 4060 Pair",
+            "SoundMiner HD Library"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 12
+        }
+      ],
+      "total_available_slots": 27,
+      "min_hourly_rate": 900
+    },
+    {
+      "id": "stu-2",
+      "name": "Vadapalani Chroma DI & Color House",
+      "slug": "vadapalani-chroma-di-color",
+      "city": "Chennai",
+      "locality": "Vadapalani",
+      "address": "18, 100 Feet Road, Opposite SIMS Hospital, Vadapalani, Chennai 600026",
+      "tagline": "4K HDR DaVinci Resolve grading theatre and online conform suites",
+      "description": "Dedicated color grading and theatrical DI finishing facility in Vadapalani. Equipped with Barco 4K DCI laser projection, Sony BVM-HX310 HDR mastering reference, and 100GbE NVMe SAN.",
+      "cover_photo": "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=1200&q=85",
+      "budget_band": "Premier Feature (₹₹₹)",
+      "whatsapp_number": "919840022002",
+      "contact_phone": "+91 98400 22002",
+      "gstin": "33AADCV9910E1Z2",
+      "is_claimed": true,
+      "is_verified": true,
+      "loyalty_partner": true,
+      "subscription_tier": "pro_saas",
+      "rating": 4.8,
+      "review_count": 29,
+      "open_hour": 9,
+      "close_hour": 21,
+      "gallery": [
+        "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=1200&q=85",
+        "https://images.unsplash.com/photo-1535016120720-40c646be5580?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=900&q=80"
+      ],
+      "services": [
+        "DI / Color Grading",
+        "Editing",
+        "Preview Theatre"
+      ],
+      "languages": [
+        "Tamil",
+        "English",
+        "Hindi"
+      ],
+      "equipment": [
+        "DaVinci Resolve Advanced Panel",
+        "Barco 4K DCI Laser Projector",
+        "Sony BVM-HX310 HDR Reference",
+        "100GbE Shared NVMe Storage"
+      ],
+      "portfolio": [
+        "https://youtube.com/@chromadi-showreel"
+      ],
+      "rooms": [
+        {
+          "id": "rm-201",
+          "studio_id": "stu-2",
+          "name": "4K DI Grading Theatre 1",
+          "category": "DI / Color Grading",
+          "capacity": 10,
+          "hourly_rate": 3000,
+          "half_day_rate": 11000,
+          "full_day_rate": 20000,
+          "photo_url": "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Barco 4K Laser",
+            "DaVinci Resolve Advanced Panel",
+            "100GbE SAN"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "booked",
+              "reason": "Confirmed: 'Veyil' Music Video DI Grade",
+              "booking_id": "bk-103"
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "booked",
+              "reason": "Confirmed: 'Veyil' Music Video DI Grade",
+              "booking_id": "bk-103"
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "blocked",
+              "reason": "Offline Production House Call Sheet",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "blocked",
+              "reason": "Offline Production House Call Sheet",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 8
+        },
+        {
+          "id": "rm-202",
+          "studio_id": "stu-2",
+          "name": "HDR Online & Conform Suite 2",
+          "category": "DI / Color Grading",
+          "capacity": 4,
+          "hourly_rate": 1800,
+          "half_day_rate": 6500,
+          "full_day_rate": 12000,
+          "photo_url": "https://images.unsplash.com/photo-1535016120720-40c646be5580?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Sony BVM-HX310 HDR",
+            "Resolve Mini Panel",
+            "Dolby Vision Mastering"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 12
+        }
+      ],
+      "total_available_slots": 20,
+      "min_hourly_rate": 1800
+    },
+    {
+      "id": "stu-3",
+      "name": "Saligramam Indie Edit & Vocal Hub",
+      "slug": "saligramam-indie-edit-vocal",
+      "city": "Chennai",
+      "locality": "Saligramam",
+      "address": "7, Dasarathapuram Main Rd, Saligramam, Chennai 600093",
+      "tagline": "Creator-focused dubbing pod, voiceover booth, and Mac Studio M3 edit suites",
+      "description": "Built for independent filmmakers, digital ad teams, and music video directors who need transparent hourly rates, fast plug-and-play thunderbolt RAID workflows, and zero friction.",
+      "cover_photo": "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=1200&q=85",
+      "budget_band": "Indie Friendly (₹)",
+      "whatsapp_number": "919840033003",
+      "contact_phone": "+91 98400 33003",
+      "gstin": "33AAECS7741K1Z9",
+      "is_claimed": true,
+      "is_verified": true,
+      "loyalty_partner": true,
+      "subscription_tier": "pro_saas",
+      "rating": 4.7,
+      "review_count": 51,
+      "open_hour": 9,
+      "close_hour": 21,
+      "gallery": [
+        "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=1200&q=85",
+        "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=900&q=80"
+      ],
+      "services": [
+        "Dubbing",
+        "Editing",
+        "DI / Color Grading"
+      ],
+      "languages": [
+        "Tamil",
+        "English"
+      ],
+      "equipment": [
+        "Neumann TLM 103 & Shure SM7B",
+        "Mac Studio M3 Ultra Edit Pods",
+        "DaVinci Resolve Mini Panel",
+        "Yamaha HS8 5.1 Pre-Mix Setup"
+      ],
+      "portfolio": [
+        "https://instagram.com/saligramam_indiehub"
+      ],
+      "rooms": [
+        {
+          "id": "rm-301",
+          "studio_id": "stu-3",
+          "name": "Indie Vocal & Dubbing Pod A",
+          "category": "Dubbing",
+          "capacity": 3,
+          "hourly_rate": 600,
+          "half_day_rate": 2200,
+          "full_day_rate": 4000,
+          "photo_url": "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Neumann TLM 103",
+            "Zero-Latency Talkback",
+            "Logic Pro / Pro Tools"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "blocked",
+              "reason": "Offline YouTube Channel Dubbing",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 11
+        },
+        {
+          "id": "rm-302",
+          "studio_id": "stu-3",
+          "name": "Mac Studio M3 Ultra Edit Suite 1",
+          "category": "Editing",
+          "capacity": 3,
+          "hourly_rate": 500,
+          "half_day_rate": 1800,
+          "full_day_rate": 3200,
+          "photo_url": "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "Premiere Pro / FCP / Resolve",
+            "Dual 4K Reference Display",
+            "40Gbps RAID"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 12
+        }
+      ],
+      "total_available_slots": 23,
+      "min_hourly_rate": 500
+    },
+    {
+      "id": "stu-4",
+      "name": "Alwarpet Sonic Canvas & Preview Lounge",
+      "slug": "alwarpet-sonic-canvas",
+      "city": "Chennai",
+      "locality": "Alwarpet",
+      "address": "24, TTK Road, Alwarpet, Chennai 600018",
+      "tagline": "Boutique 25-seater 4K Atmos preview theatre and hybrid analog mix room",
+      "description": "Private client-facing screening room and surround mixing suite trusted by ad agencies, OTT commissioning editors, and film composers in central Chennai.",
+      "cover_photo": "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=85",
+      "budget_band": "Premier Feature (₹₹₹)",
+      "whatsapp_number": "919840044004",
+      "contact_phone": "+91 98400 44004",
+      "gstin": "33AABCA5512M1Z8",
+      "is_claimed": false,
+      "is_verified": true,
+      "loyalty_partner": true,
+      "subscription_tier": "free",
+      "rating": 4.9,
+      "review_count": 19,
+      "open_hour": 9,
+      "close_hour": 21,
+      "gallery": [
+        "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=85",
+        "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=900&q=80"
+      ],
+      "services": [
+        "Preview Theatre",
+        "Dolby Atmos Mixing",
+        "Dubbing",
+        "SFX / Foley"
+      ],
+      "languages": [
+        "Tamil",
+        "English",
+        "Telugu"
+      ],
+      "equipment": [
+        "25-Seater Recliner DCP Preview",
+        "Christie 4K RGB Laser",
+        "SSL Origin 32-Ch Hybrid Desk",
+        "Foley Pit with 12 Surface Zones"
+      ],
+      "portfolio": [
+        "https://soniccanvas.in/reel"
+      ],
+      "rooms": [
+        {
+          "id": "rm-401",
+          "studio_id": "stu-4",
+          "name": "25-Seater 4K Atmos Preview Theatre",
+          "category": "Preview Theatre",
+          "capacity": 25,
+          "hourly_rate": 4500,
+          "half_day_rate": 16000,
+          "full_day_rate": 30000,
+          "photo_url": "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=800&q=80",
+          "specs": [
+            "25 VIP Recliners",
+            "Encrypted DCP Playback",
+            "Dolby Atmos 7.1.4"
+          ],
+          "slot_grid": [
+            {
+              "hour": 9,
+              "label": "09:00",
+              "display": "9:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 10,
+              "label": "10:00",
+              "display": "10:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 11,
+              "label": "11:00",
+              "display": "11:00 AM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 12,
+              "label": "12:00",
+              "display": "12:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 13,
+              "label": "13:00",
+              "display": "1:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 14,
+              "label": "14:00",
+              "display": "2:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 15,
+              "label": "15:00",
+              "display": "3:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 16,
+              "label": "16:00",
+              "display": "4:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 17,
+              "label": "17:00",
+              "display": "5:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 18,
+              "label": "18:00",
+              "display": "6:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 19,
+              "label": "19:00",
+              "display": "7:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            },
+            {
+              "hour": 20,
+              "label": "20:00",
+              "display": "8:00 PM",
+              "status": "available",
+              "reason": "Open for instant slot booking",
+              "booking_id": null
+            }
+          ],
+          "available_slots_count": 12
+        }
+      ],
+      "total_available_slots": 12,
+      "min_hourly_rate": 4500
+    }
+  ],
+  "bookings": [
+    {
+      "id": "bk-102",
+      "booking_code": "EVO-2026-809",
+      "studio_id": "stu-1",
+      "room_id": "rm-102",
+      "room_name": "ADR / Dubbing Booth 1",
+      "creator_name": "Ananya Ramesh (Nila Creations)",
+      "creator_phone": "+91 98409 77881",
+      "creator_project": "OTT Anthology 'Madras Nights' Ep 3 Dubbing",
+      "booking_date": "2026-11-06",
+      "booking_type": "hourly",
+      "status": "requested",
+      "loyalty_perk_id": "perk-buffer-1hr",
+      "loyalty_perk_label": "+1 Bonus Buffer Hour (200 pts)",
+      "loyalty_points_redeemed": 200,
+      "subtotal_amount": 1800,
+      "discount_amount": 0,
+      "estimated_amount": 1800,
+      "advance_paid": 0,
+      "notes": "2 lead actors arriving at 1:45 PM. Please keep Neumann U87 ready.",
+      "created_at": "2026-11-06 00:45",
+      "slot_hours": [
+        14,
+        15
+      ]
+    },
+    {
+      "id": "bk-101",
+      "booking_code": "EVO-2026-801",
+      "studio_id": "stu-1",
+      "room_id": "rm-101",
+      "room_name": "Atmos Mix Stage A",
+      "creator_name": "Karthik Subbaraj",
+      "creator_phone": "+91 98401 22334",
+      "creator_project": "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
+      "booking_date": "2026-11-06",
+      "booking_type": "half_day",
+      "status": "confirmed",
+      "loyalty_perk_id": "perk-discount-10",
+      "loyalty_perk_label": "10% Partner Studio Discount (350 pts)",
+      "loyalty_points_redeemed": 350,
+      "subtotal_amount": 9000,
+      "discount_amount": 900,
+      "estimated_amount": 8100,
+      "advance_paid": 3000,
+      "notes": "Need 5.1 & Dolby Atmos DCP stems exported by 2 PM.",
+      "created_at": "2026-11-05 18:30",
+      "slot_hours": [
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "id": "bk-103",
+      "booking_code": "EVO-2026-794",
+      "studio_id": "stu-2",
+      "room_id": "rm-201",
+      "room_name": "4K DI Grading Theatre 1",
+      "creator_name": "Karthik Subbaraj",
+      "creator_phone": "+91 98401 22334",
+      "creator_project": "'Veyil' Indie Music Video — 4K HDR Grade",
+      "booking_date": "2026-11-06",
+      "booking_type": "hourly",
+      "status": "confirmed",
+      "loyalty_perk_id": null,
+      "loyalty_perk_label": null,
+      "loyalty_points_redeemed": 0,
+      "subtotal_amount": 6000,
+      "discount_amount": 0,
+      "estimated_amount": 6000,
+      "advance_paid": 2000,
+      "notes": "Bringing XML + Sony FX9 RAW drive.",
+      "created_at": "2026-11-04 15:20",
+      "slot_hours": [
+        11,
+        12
+      ]
+    }
+  ],
+  "invoices": [
+    {
+      "id": "inv-1002",
+      "invoice_number": "INV-EVO-1002",
+      "booking_id": "bk-101",
+      "studio_id": "stu-1",
+      "studio_name": "Kodambakkam Atmos & Dubbing Lab",
+      "studio_gstin": "33AABCK4829L1Z5",
+      "client_name": "Karthik Subbaraj",
+      "client_phone": "+91 98401 22334",
+      "project_title": "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
+      "room_name": "Atmos Mix Stage A",
+      "hours_or_shifts": "4-Hr Call Sheet (10:00 - 14:00)",
+      "subtotal": 9000,
+      "discount_amount": 900,
+      "gst_percentage": 18.0,
+      "gst_amount": 1458,
+      "total_amount": 9558,
+      "advance_paid": 3000,
+      "balance_due": 6558,
+      "payment_status": "partial",
+      "loyalty_points_awarded": 0,
+      "issued_at": "2026-11-05 20:00",
+      "paid_at": null
+    },
+    {
+      "id": "inv-1001",
+      "invoice_number": "INV-EVO-1001",
+      "booking_id": "bk-103",
+      "studio_id": "stu-2",
+      "studio_name": "Vadapalani Chroma DI & Color House",
+      "studio_gstin": "33AADCV9910E1Z2",
+      "client_name": "Karthik Subbaraj",
+      "client_phone": "+91 98401 22334",
+      "project_title": "'Veyil' Indie Music Video — 4K HDR Grade",
+      "room_name": "4K DI Grading Theatre 1",
+      "hours_or_shifts": "2 Hours (11:00 - 13:00)",
+      "subtotal": 6000,
+      "discount_amount": 0,
+      "gst_percentage": 18.0,
+      "gst_amount": 1080,
+      "total_amount": 7080,
+      "advance_paid": 7080,
+      "balance_due": 0,
+      "payment_status": "paid",
+      "loyalty_points_awarded": 140,
+      "issued_at": "2026-11-04 19:10",
+      "paid_at": "2026-11-04 19:45"
+    }
+  ],
+  "loyalty_ledger": [
+    {
+      "id": 4,
+      "creator_phone": "+91 98401 22334",
+      "studio_id": "stu-1",
+      "studio_name": "Kodambakkam Atmos & Dubbing Lab",
+      "transaction_type": "redeemed",
+      "points": -350,
+      "description": "Redeemed Cross-Platform Perk: 10% Partner Studio Discount (saved ₹900)",
+      "reference_code": "EVO-2026-801",
+      "created_at": "2026-11-05 18:30"
+    },
+    {
+      "id": 3,
+      "creator_phone": "+91 98401 22334",
+      "studio_id": "stu-2",
+      "studio_name": "Vadapalani Chroma DI & Color House",
+      "transaction_type": "earned",
+      "points": 140,
+      "description": "Paid Invoice: 'Veyil' Indie Music Video — 4K HDR Grade",
+      "reference_code": "INV-EVO-1001",
+      "created_at": "2026-11-04 19:45"
+    },
+    {
+      "id": 2,
+      "creator_phone": "+91 98401 22334",
+      "studio_id": "stu-1",
+      "studio_name": "Kodambakkam Atmos & Dubbing Lab",
+      "transaction_type": "earned",
+      "points": 330,
+      "description": "Paid Invoice: Song Mastering & 5.1 Pre-Mix",
+      "reference_code": "INV-EVO-0994",
+      "created_at": "2026-11-01 21:15"
+    },
+    {
+      "id": 1,
+      "creator_phone": "+91 98401 22334",
+      "studio_id": "stu-3",
+      "studio_name": "Saligramam Indie Edit & Vocal Hub",
+      "transaction_type": "earned",
+      "points": 500,
+      "description": "Early Creator Pilot Bonus + 3 Shift Dubbing Completion",
+      "reference_code": "INV-EVO-0988",
+      "created_at": "2026-10-28 17:00"
+    }
+  ],
+  "studio_tasks": [
+    {
+      "id": 4,
+      "studio_id": "stu-2",
+      "title": "Send 4K DI package quote to Dream Warrior Associate Producer",
+      "category": "client_call",
+      "due_label": "Today, 5:00 PM",
+      "client_name": "Vignesh P.",
+      "client_phone": "+91 98405 11223",
+      "is_done": 0
+    },
+    {
+      "id": 2,
+      "studio_id": "stu-1",
+      "title": "Confirm or release 2:00 PM Dubbing Booth 1 slot request (Nila Creations)",
+      "category": "follow_up",
+      "due_label": "Slot Hold Active",
+      "client_name": "Ananya Ramesh",
+      "client_phone": "+91 98409 77881",
+      "is_done": 0
+    },
+    {
+      "id": 1,
+      "studio_id": "stu-1",
+      "title": "Collect ₹6,558 balance on INV-EVO-1002 before handing over DCP stems",
+      "category": "payment_due",
+      "due_label": "Due Today, 2:00 PM",
+      "client_name": "Karthik Subbaraj",
+      "client_phone": "+91 98401 22334",
+      "is_done": 0
+    },
+    {
+      "id": 3,
+      "studio_id": "stu-1",
+      "title": "Calibrate Neumann U87 & headphone cue mix in Dubbing Booth 1",
+      "category": "room_prep",
+      "due_label": "Today, 1:15 PM",
+      "client_name": "Internal Engineer",
+      "client_phone": "",
+      "is_done": 1
+    }
+  ],
+  "loyalty_perks_catalog": [
+    {
+      "id": "perk-buffer-1hr",
+      "title": "+1 Bonus Buffer Hour",
+      "points_cost": 200,
+      "discount_type": "buffer",
+      "discount_value": 0,
+      "badge": "Popular",
+      "description": "Complimentary 1-hour buffer for stem exports, patch setup, or director review at any partner studio."
+    },
+    {
+      "id": "perk-discount-10",
+      "title": "10% Partner Studio Discount",
+      "points_cost": 350,
+      "discount_type": "percent_10_cap_1000",
+      "discount_value": 10,
+      "badge": "Savings",
+      "description": "Instant 10% reduction (up to ₹1,000) on room charges across any participating Tamil Nadu studio."
+    },
+    {
+      "id": "perk-priority-hold",
+      "title": "Zero-Advance Priority Hold",
+      "points_cost": 500,
+      "discount_type": "zero_advance",
+      "discount_value": 0,
+      "badge": "Pro Pass",
+      "description": "Hold prime-time dubbing or DI grading slots for 24 hours without upfront advance payment."
+    }
+  ]
+}

@@ -1,0 +1,741 @@
+#!/usr/bin/env python3
+"""
+Automated End-to-End Verification Suite for Evostudio PWA
+Verifies:
+1. Default-open Cinema-Style Slot Grid & Multi-Date Calendar Slot Blocking (Pro SaaS studios)
+2. Multi-Studio Session Cart Checkout across studios + 10% Token Advance + Loyalty Perk
+3. Free Tier Studio Rules (1-hr/day, max 10/month, auto-lock until midnight reset, Pro-only management tools)
+4. Post-Session 90% In-App Balance Payment (/api/bookings/pay-balance) + Automatic GST Invoice + EvoPoints Award + 90% Studio Bank Payout Scheduling
+5. Verified Creator Star Rating & Studio Review Engine (/api/studios/rate)
+6. Founder Admin 1-Click Batch Payout Settlement (/api/payouts/settle-all) & New Studio Partner Onboarding (/api/studios/claim-or-create)
+"""
+
+import hashlib
+import hmac
+import json
+import os
+from datetime import datetime, timedelta
+import server
+
+
+class MockHandler(server.EvostudioHandler):
+    """In-process HTTP handler harness for sandbox-safe testing without TCP socket binding."""
+
+    def __init__(self, headers=None):
+        self.response_status = 200
+        self.response_data = None
+        self.headers = headers or {}
+
+    def _send_json(self, data, status=200, headers=None):
+        self.response_status = status
+        self.response_data = data
+
+
+def api_get_state(date_str=None, role=None, token=None):
+    current_user = None
+    if token:
+        payload = server.verify_session_token(token)
+        if payload:
+            conn = server.get_db()
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (payload["uid"],)).fetchone()
+            conn.close()
+            if row:
+                current_user = dict(row)
+    return server.build_state_payload(date_str, role=role, current_user=current_user)
+
+
+def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if custom_headers:
+        headers.update(custom_headers)
+    h = MockHandler(headers=headers)
+    if endpoint == "/api/auth/login":
+        h.handle_auth_login(payload)
+    elif endpoint == "/api/auth/register":
+        h.handle_auth_register(payload)
+    elif endpoint == "/api/auth/logout":
+        h.handle_auth_logout()
+    elif endpoint == "/api/auth/me":
+        h.handle_auth_me()
+    elif endpoint == "/api/slots/toggle-block":
+        h.handle_toggle_block(payload)
+    elif endpoint == "/api/bookings/create":
+        h.handle_create_booking(payload)
+    elif endpoint == "/api/cart/checkout":
+        h.handle_cart_checkout(payload)
+    elif endpoint == "/api/bookings/status":
+        h.handle_booking_status(payload)
+    elif endpoint == "/api/bookings/check-in":
+        h.handle_check_in(payload)
+    elif endpoint == "/api/bookings/configure-delivery":
+        h.handle_configure_delivery(payload)
+    elif endpoint == "/api/bookings/pay-balance":
+        h.handle_pay_booking_balance(payload)
+    elif endpoint == "/api/payouts/settle":
+        h.handle_settle_payout(payload)
+    elif endpoint == "/api/payouts/settle-all":
+        h.handle_settle_all_payouts(payload)
+    elif endpoint == "/api/invoices/create":
+        h.handle_create_invoice(payload)
+    elif endpoint == "/api/invoices/mark-paid":
+        h.handle_mark_invoice_paid(payload)
+    elif endpoint == "/api/studios/upgrade-tier":
+        h.handle_upgrade_tier(payload)
+    elif endpoint == "/api/studios/update-tax-profile":
+        h.handle_update_tax_profile(payload)
+    elif endpoint == "/api/payments/webhook":
+        h.handle_payments_webhook(payload)
+    elif endpoint == "/api/studios/rate":
+        h.handle_rate_studio(payload)
+    elif endpoint == "/api/studios/claim-or-create":
+        h.handle_claim_or_create_studio(payload)
+    elif endpoint == "/api/admin/toggle-verify":
+        h.handle_admin_toggle_verify(payload)
+    else:
+        raise ValueError(f"Unknown endpoint {endpoint}")
+    assert h.response_status == expect_status, f"Endpoint {endpoint} returned {h.response_status}, expected {expect_status}: {h.response_data}"
+    return h.response_data
+
+
+def run_tests():
+    if os.path.exists(server.DB_PATH):
+        os.remove(server.DB_PATH)
+    server.init_db()
+
+    # 1. Verify initial state, Default-Open Slot Grid, and seeded Studio Reviews
+    state = api_get_state()
+    assert len(state["studios"]) >= 4, "Should seed 4 Chennai studios"
+    assert len(state["token_payouts"]) >= 3, "Should seed T+1 token payouts"
+    assert len(state["studio_reviews"]) >= 4, "Should seed verified creator reviews"
+
+    # 1b. Verify Users Table & Salted SHA-256 PIN Hashes
+    conn = server.get_db()
+    users = conn.execute("SELECT id, name, phone, pin_hash, role, studio_id, staff_role FROM users").fetchall()
+    conn.close()
+    assert len(users) == 9, f"Expected 9 seeded accounts, found {len(users)}"
+    for u in users:
+        assert "$" in u["pin_hash"], f"User {u['id']} pin_hash should be salted with salt$hash"
+
+    # 1c. Verify Authentication Endpoints (/api/auth/login, /api/auth/me, /api/auth/logout)
+    # Wrong PIN returns 401
+    api_post("/api/auth/login", {"phone": "9840122334", "pin": "0000"}, expect_status=401)
+
+    # Valid Creator Login
+    c_login = api_post("/api/auth/login", {"phone": "9840122334", "pin": "2334", "expected_role": "creator"}, expect_status=200)
+    creator_token = c_login["token"]
+    assert c_login["user"]["role"] == "creator"
+    assert "pin_hash" not in c_login["user"]
+
+    # Valid Studio 1 Engineer Login
+    eng_login = api_post("/api/auth/login", {"phone": "9840011099", "pin": "1099", "expected_role": "studio"}, expect_status=200)
+    stu1_eng_token = eng_login["token"]
+    assert eng_login["user"]["role"] == "studio"
+    assert eng_login["user"]["staff_role"] == "engineer"
+    assert server.resolve_studio_id(eng_login["user"]["studio_id"]) == "stu-1"
+
+    # Valid Studio 1 Owner Login
+    stu1_owner_login = api_post("/api/auth/login", {"phone": "9840011001", "pin": "1001", "expected_role": "studio"}, expect_status=200)
+    stu1_owner_token = stu1_owner_login["token"]
+    assert stu1_owner_login["user"]["staff_role"] == "owner"
+
+    # Valid Studio 2 Owner Login
+    stu2_owner_login = api_post("/api/auth/login", {"phone": "9840022002", "pin": "2002", "expected_role": "studio"}, expect_status=200)
+    stu2_owner_token = stu2_owner_login["token"]
+
+    # Valid Studio 4 Owner Login
+    stu4_owner_login = api_post("/api/auth/login", {"phone": "9840044004", "pin": "4404", "expected_role": "studio"}, expect_status=200)
+    stu4_owner_token = stu4_owner_login["token"]
+
+    # Valid Founder Admin Login
+    admin_login = api_post("/api/auth/login", {"phone": "9840000000", "pin": "9999", "expected_role": "admin"}, expect_status=200)
+    admin_token = admin_login["token"]
+    assert admin_login["user"]["role"] == "admin"
+
+    # Verify /api/auth/me
+    me_resp = api_post("/api/auth/me", {}, token=stu1_eng_token, expect_status=200)
+    assert me_resp["authenticated"] is True
+    assert me_resp["user"]["staff_role"] == "engineer"
+
+    unauth_me = api_post("/api/auth/me", {}, token=None, expect_status=200)
+    assert unauth_me["authenticated"] is False
+
+    # 1d. Verify Server-Side Gating: master_url & handoff_voucher are hidden from Creator until payment
+    creator_state = api_get_state(role="creator", token=creator_token)
+    bk101_creator = [b for b in creator_state["bookings"] if b["id"] == "bk-101"][0]
+    bk102_creator = [b for b in creator_state["bookings"] if b["id"] == "bk-102"][0]
+    bk103_creator = [b for b in creator_state["bookings"] if b["id"] == "bk-103"][0]
+    assert bk101_creator["master_url"] is None, "Unpaid confirmed booking must redact master_url"
+    assert bk101_creator["handoff_voucher"] is None, "Unpaid confirmed booking must redact handoff_voucher"
+    assert bk102_creator["master_url"] is None, "Unpaid requested booking must redact master_url"
+    assert bk102_creator["handoff_voucher"] is None, "Unpaid requested booking must redact handoff_voucher"
+    assert bk103_creator["master_url"] is not None, "Completed booking must reveal master_url"
+    assert bk103_creator["handoff_voucher"] == "EVO-7741-6W2N-9R4K-8P1M", "Completed booking must reveal release key"
+
+    # Gating check: Querying with ?role=studio WITHOUT an authenticated studio session MUST NOT reveal vouchers
+    unauth_studio_state = api_get_state(role="studio", token=None)
+    bk101_unauth = [b for b in unauth_studio_state["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_unauth["master_url"] is None, "Unauthenticated query with ?role=studio must NOT bypass security"
+    assert bk101_unauth["handoff_voucher"] is None, "Unauthenticated query with ?role=studio must NOT reveal voucher"
+
+    # Authenticated Studio 1 session sees the configured links & vouchers for Studio 1
+    studio_state = api_get_state(token=stu1_owner_token)
+    bk101_studio = [b for b in studio_state["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_studio["master_url"] is not None
+    assert bk101_studio["handoff_voucher"] == "EVO-8810-9K4M-7X2W-5B3Q"
+
+    # Cross-studio check: Studio 2 session sees Studio 2 bookings but CANNOT see Studio 1 unreleased vouchers
+    studio2_state = api_get_state(token=stu2_owner_token)
+    bk101_from_stu2 = [b for b in studio2_state["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_from_stu2["handoff_voucher"] is None, "Studio 2 must NOT see Studio 1 unreleased handoff voucher"
+
+    # 2. Verify Pro Studio (stu-1) Multi-Date Calendar Slot Blocking & Unblocking works on future dates
+    future_date = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
+    blocked_future = api_post(
+        "/api/slots/toggle-block",
+        {
+            "studio_id": "stu-1",
+            "room_id": "rm-101",
+            "slot_date": future_date,
+            "slot_hour": 14,
+            "reason": "Blocked via Multi-Date Studio Calendar",
+        },
+    )
+    slot_14_future = [s for s in blocked_future["studios"][0]["rooms"][0]["slot_grid"] if s["hour"] == 14][0]
+    assert slot_14_future["status"] == "blocked"
+
+    unblocked_future = api_post(
+        "/api/slots/toggle-block",
+        {
+            "studio_id": "stu-1",
+            "room_id": "rm-101",
+            "slot_date": future_date,
+            "slot_hour": 14,
+        },
+    )
+    slot_14_reopened = [s for s in unblocked_future["studios"][0]["rooms"][0]["slot_grid"] if s["hour"] == 14][0]
+    assert slot_14_reopened["status"] == "available"
+
+    # 3. Verify Free Tier Studio (stu-4) is restricted from Studio Management OS tools (HTTP 403)
+    api_post(
+        "/api/slots/toggle-block",
+        {
+            "studio_id": "stu-4",
+            "room_id": "rm-401",
+            "slot_date": state["selected_date"],
+            "slot_hour": 9,
+        },
+        expect_status=403,
+    )
+
+    # 4. Verify Free Tier Studio (stu-4) 1-hour booking cap & auto-lock for today while tomorrow stays open
+    api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Karthik Subbaraj",
+            "creator_phone": "+91 98401 22334",
+            "creator_project": "2-Hour Attempt on Free Studio",
+            "selected_date": state["selected_date"],
+            "items": [
+                {
+                    "studio_id": "stu-4",
+                    "room_id": "rm-401",
+                    "slot_date": state["selected_date"],
+                    "slot_hours": [10, 11],
+                }
+            ],
+        },
+        expect_status=409,
+    )
+
+    after_free_bk = api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Karthik Subbaraj",
+            "creator_phone": "+91 98401 22334",
+            "creator_project": "Alwarpet 1-Hr Preview Screening",
+            "selected_date": state["selected_date"],
+            "items": [
+                {
+                    "studio_id": "stu-4",
+                    "room_id": "rm-401",
+                    "slot_date": state["selected_date"],
+                    "slot_hours": [10],
+                }
+            ],
+        },
+    )
+    stu4_after = [s for s in after_free_bk["studios"] if s["id"] == "stu-4"][0]
+    assert stu4_after["free_daily_limit_reached"] is True
+    assert stu4_after["total_available_slots"] == 0
+    new_bk = [b for b in after_free_bk["bookings"] if b["creator_project"] == "Alwarpet 1-Hr Preview Screening"][0]
+    assert len(new_bk["check_in_pin"]) == 4, "Newly booked session must auto-generate 4-digit arrival PIN"
+    assert new_bk["handoff_voucher"] is None, "Newly booked session must hide voucher from Creator view before payment"
+
+    # Unauthenticated state query does NOT reveal voucher
+    new_bk_unauth = [b for b in api_get_state(role="studio")["bookings"] if b["creator_project"] == "Alwarpet 1-Hr Preview Screening"][0]
+    assert new_bk_unauth["handoff_voucher"] is None, "Unauthenticated state query must redact voucher"
+
+    # Authenticated Studio 4 user sees the voucher
+    new_bk_stu4 = [b for b in api_get_state(token=stu4_owner_token)["bookings"] if b["creator_project"] == "Alwarpet 1-Hr Preview Screening"][0]
+    assert new_bk_stu4["handoff_voucher"].startswith("EVO-"), "Newly booked session must auto-generate 14-char voucher in studio view"
+
+    # 4b. Verify 4-Digit Studio Arrival Check-In PIN Verification (/api/bookings/check-in)
+    # Unauthenticated returns 401
+    api_post(
+        "/api/bookings/check-in",
+        {"booking_id": "bk-102", "pin": "3815"},
+        expect_status=401,
+    )
+    # Cross-studio (Studio 2 trying to check in Studio 1 booking) returns 403
+    api_post(
+        "/api/bookings/check-in",
+        {"booking_id": "bk-102", "pin": "3815"},
+        token=stu2_owner_token,
+        expect_status=403,
+    )
+    # Wrong PIN returns 400
+    api_post(
+        "/api/bookings/check-in",
+        {"booking_id": "bk-102", "pin": "0000"},
+        token=stu1_eng_token,
+        expect_status=400,
+    )
+    # Right PIN (3815) with Studio 1 Engineer token marks checked_in = 1 and status confirmed (200)
+    checked_in_state = api_post(
+        "/api/bookings/check-in",
+        {"booking_id": "bk-102", "pin": "3815"},
+        token=stu1_eng_token,
+        expect_status=200,
+    )
+    bk102_checked = [b for b in checked_in_state["bookings"] if b["id"] == "bk-102"][0]
+    assert bk102_checked["checked_in"] == 1
+    assert bk102_checked["status"] == "confirmed"
+
+    # 5. Verify Editable Final Session Bill (Overtime Hours) & Pay-to-Release
+    bk101_before = [b for b in state["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_before["balance_due"] == 7290
+
+    # Configure delivery: unauthenticated returns 401
+    api_post(
+        "/api/bookings/configure-delivery",
+        {"booking_id": "bk-101", "adjusted_total_amount": 10500},
+        expect_status=401,
+    )
+    # Configure delivery: cross-studio returns 403
+    api_post(
+        "/api/bookings/configure-delivery",
+        {"booking_id": "bk-101", "adjusted_total_amount": 10500},
+        token=stu2_owner_token,
+        expect_status=403,
+    )
+    # Studio 1 Engineer adjusts total bill for +2 hours Atmos overtime (from ₹8,100 to ₹10,500)
+    adjusted_state = api_post(
+        "/api/bookings/configure-delivery",
+        {
+            "booking_id": "bk-101",
+            "adjusted_total_amount": 10500,
+            "overtime_notes": "+2 Hrs Dolby Atmos Stem QC Overtime",
+            "delivery_mode": "cloud_link",
+            "delivery_file_label": "Kadaloram_Trailer_Atmos_7.1.4_Master_V2 (21.2 GB)",
+            "preview_url": "https://vimeo.com/showcase/atmos-reel",
+            "master_url": "https://drive.google.com/drive/folders/kadaloram-master-v2",
+        },
+        token=stu1_eng_token,
+        expect_status=200,
+    )
+    bk101_adj = [b for b in adjusted_state["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_adj["estimated_amount"] == 10500
+    assert bk101_adj["balance_due"] == 10500 - 810  # 9690
+    assert bk101_adj["final_bill_approved"] == 1
+
+    # Creator pays the adjusted final balance
+    after_pay_bal = api_post(
+        "/api/bookings/pay-balance",
+        {"booking_id": "bk-101", "selected_date": state["selected_date"]},
+    )
+    bk101_after = [b for b in after_pay_bal["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_after["balance_due"] == 0
+    assert bk101_after["status"] == "completed"
+    assert after_pay_bal["points_just_awarded"] > 0
+    assert after_pay_bal["unlocked_master_url"] == "https://drive.google.com/drive/folders/kadaloram-master-v2"
+    assert after_pay_bal["unlocked_handoff_voucher"] is not None
+
+    # Now creator can see the unlocked release key and master link in /api/state
+    creator_state_after = api_get_state(role="creator", token=creator_token)
+    bk101_unlocked = [b for b in creator_state_after["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_unlocked["master_url"] == "https://drive.google.com/drive/folders/kadaloram-master-v2"
+    assert bk101_unlocked["handoff_voucher"] is not None
+
+    # 6. Verify Creator Star Rating & Review Submission (/api/studios/rate)
+    after_rate = api_post(
+        "/api/studios/rate",
+        {
+            "studio_id": "stu-1",
+            "booking_id": "bk-101",
+            "creator_name": "Karthik Subbaraj",
+            "creator_role": "Independent Filmmaker & Showrunner",
+            "project_title": "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
+            "rating": 5,
+            "comment": "Fantastic Atmos 7.1.4 translation and seamless 90% in-app completion checkout!",
+        },
+    )
+    stu1_rated = [s for s in after_rate["studios"] if s["id"] == "stu-1"][0]
+    assert stu1_rated["review_count"] == 39
+    assert any("seamless 90% in-app completion" in r["comment"] for r in after_rate["studio_reviews"])
+
+    # 7. Verify RBAC on /api/studios/upgrade-tier (Engineer blocked 403, Owner allowed 200)
+    api_post(
+        "/api/studios/upgrade-tier",
+        {"studio_id": "stu-1", "tier": "free"},
+        token=stu1_eng_token,
+        expect_status=403,
+    )
+    api_post(
+        "/api/studios/upgrade-tier",
+        {"studio_id": "stu-1", "tier": "pro_saas"},
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+
+    # 8. Verify Admin-Only Endpoints (/api/admin/toggle-verify & /api/payouts/settle-all)
+    # Toggle Verify: unauthenticated 401, creator 403, admin 200
+    api_post("/api/admin/toggle-verify", {"studio_id": "stu-1"}, expect_status=401)
+    api_post("/api/admin/toggle-verify", {"studio_id": "stu-1"}, token=creator_token, expect_status=403)
+    api_post("/api/admin/toggle-verify", {"studio_id": "stu-1"}, token=admin_token, expect_status=200)
+
+    # Batch Settlement: unauthenticated 401, creator 403, admin 200
+    api_post("/api/payouts/settle-all", {}, expect_status=401)
+    api_post("/api/payouts/settle-all", {}, token=creator_token, expect_status=403)
+    after_batch_settle = api_post("/api/payouts/settle-all", {}, token=admin_token, expect_status=200)
+    pending_payouts = [p for p in after_batch_settle["token_payouts"] if p["status"] == "scheduled_t1"]
+    assert len(pending_payouts) == 0, "All scheduled payouts should be settled"
+
+    # 9. Verify New Studio Signup from Login Page (/api/studios/claim-or-create)
+    after_signup = api_post(
+        "/api/studios/claim-or-create",
+        {
+            "name": "Mylapore Acoustic Scoring Stage",
+            "locality": "Alwarpet",
+            "primary_service": "Dolby Atmos Mixing",
+            "hourly_rate": 2800,
+            "phone": "+91 98400 77889",
+            "bank_account_label": "HDFC Bank Mylapore •••• 7788 (IFSC: HDFC0001204)",
+            "subscription_tier": "pro_saas",
+            "gst_registered": 1,
+            "gstin": "33AABCS8821M1Z5",
+        },
+    )
+    assert after_signup.get("created_studio_id") is not None
+    assert any(s["name"] == "Mylapore Acoustic Scoring Stage" for s in after_signup["studios"])
+
+    # 10. Verify GST vs Non-GST Invoicing (stu-4 Non-GST vs stu-1 GST)
+    # Upgrade stu-4 to pro_saas so it can issue invoices
+    api_post(
+        "/api/studios/upgrade-tier",
+        {"studio_id": "stu-4", "tier": "pro_saas"},
+        token=stu4_owner_token,
+        expect_status=200,
+    )
+    inv_stu4 = api_post(
+        "/api/invoices/create",
+        {
+            "studio_id": "stu-4",
+            "client_name": "Test Client Non-GST",
+            "client_phone": "+91 98401 22334",
+            "project_title": "Indie Doc Short",
+            "room_name": "25-Seater 4K Atmos Preview Theatre",
+            "hours_or_shifts": "2 Hours",
+            "subtotal": 9000,
+            "discount_amount": 0,
+            "advance_paid": 900,
+            "selected_date": state["selected_date"],
+        },
+        token=stu4_owner_token,
+        expect_status=200,
+    )
+    inv4 = [i for i in inv_stu4["invoices"] if i["client_name"] == "Test Client Non-GST"][0]
+    assert inv4["gst_amount"] == 0, f"Non-GST studio must have gst_amount == 0, got {inv4['gst_amount']}"
+    assert inv4["gst_percentage"] == 0.0, f"Non-GST studio must have gst_percentage == 0.0, got {inv4['gst_percentage']}"
+    assert inv4["is_bill_of_supply"] == 1, f"Non-GST studio must set is_bill_of_supply == 1, got {inv4['is_bill_of_supply']}"
+
+    inv_stu1 = api_post(
+        "/api/invoices/create",
+        {
+            "studio_id": "stu-1",
+            "client_name": "Test Client GST",
+            "client_phone": "+91 98401 22334",
+            "project_title": "Feature Atmos Dub",
+            "room_name": "Atmos Mix Stage A",
+            "hours_or_shifts": "2 Hours",
+            "subtotal": 10000,
+            "discount_amount": 1000,
+            "gst_percentage": 18.0,
+            "advance_paid": 900,
+            "selected_date": state["selected_date"],
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    inv1 = [i for i in inv_stu1["invoices"] if i["client_name"] == "Test Client GST"][0]
+    assert inv1["gst_amount"] == round(9000 * 0.18), f"GST studio must have 18% GST (1620), got {inv1['gst_amount']}"
+    assert inv1["is_bill_of_supply"] == 0
+
+    # 11. Verify /api/studios/update-tax-profile & RBAC
+    api_post("/api/studios/update-tax-profile", {"studio_id": "stu-1", "gst_registered": 0}, expect_status=401)
+    api_post("/api/studios/update-tax-profile", {"studio_id": "stu-1", "gst_registered": 0}, token=stu1_eng_token, expect_status=403)
+    res_tax = api_post("/api/studios/update-tax-profile", {"studio_id": "stu-1", "gst_registered": 0, "gstin": ""}, token=stu1_owner_token, expect_status=200)
+    assert res_tax["studio"]["gst_registered"] == 0
+    res_tax2 = api_post("/api/studios/update-tax-profile", {"studio_id": "stu-1", "gst_registered": 1, "gstin": "33AABCK4829L1Z5"}, token=stu1_owner_token, expect_status=200)
+    assert res_tax2["studio"]["gst_registered"] == 1
+    assert res_tax2["studio"]["gstin"] == "33AABCK4829L1Z5"
+
+    # 12. Verify Corporate Net-of-TDS Balance Settlement
+    api_post(
+        "/api/bookings/configure-delivery",
+        {
+            "booking_id": "bk-102",
+            "delivery_mode": "cloud_link",
+            "delivery_file_label": "MadrasNights_Ep3_Stems.zip",
+            "preview_url": "https://vimeo.com/showcase/madrasnights",
+            "master_url": "https://drive.google.com/drive/folders/madrasnights-stems",
+            "overtime_notes": "All stems checked",
+        },
+        token=stu1_eng_token,
+        expect_status=200,
+    )
+    after_tds_pay = api_post(
+        "/api/bookings/pay-balance",
+        {
+            "booking_id": "bk-102",
+            "tds_rate": 0.10,
+            "tds_pan": "AABCN9912K",
+            "selected_date": state["selected_date"],
+        },
+        expect_status=200,
+    )
+    bk102_after = [b for b in after_tds_pay["bookings"] if b["id"] == "bk-102"][0]
+    assert bk102_after["status"] == "completed"
+    assert bk102_after["paid_net_of_tds"] == 1
+    assert bk102_after["tds_rate"] == 0.10
+    assert bk102_after["tds_amount"] == 180
+    assert bk102_after["tds_pan"] == "AABCN9912K"
+    assert after_tds_pay["unlocked_master_url"] == "https://drive.google.com/drive/folders/madrasnights-stems"
+    assert after_tds_pay["unlocked_handoff_voucher"] is not None
+
+    # 13. Verify Razorpay Webhook & Route Split Settlement (/api/payments/webhook)
+    webhook_secret = "whsec_evostudio_dev_secret_2026"
+    test_payment_id = "pay_test_wh_route_9911"
+    webhook_body = {
+        "event": "payment.captured",
+        "payload": {
+            "payment": {
+                "entity": {
+                    "id": test_payment_id,
+                    "amount": 250000,
+                    "currency": "INR",
+                    "status": "captured",
+                    "notes": {
+                        "booking_id": "bk-101",
+                        "booking_code": "EVO-2026-801",
+                    },
+                }
+            }
+        },
+    }
+    raw_json = json.dumps(webhook_body, separators=(",", ":"))
+    raw_bytes = raw_json.encode("utf-8")
+    valid_sig = hmac.new(webhook_secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+
+    # Reject invalid signature (401)
+    api_post("/api/payments/webhook", webhook_body, expect_status=401, custom_headers={"X-Razorpay-Signature": "invalid_sig_abc123"})
+
+    # Process valid signature (200)
+    wh_res = api_post("/api/payments/webhook", webhook_body, expect_status=200, custom_headers={"X-Razorpay-Signature": valid_sig})
+    assert wh_res["status"] == "processed"
+    assert wh_res["payment_id"] == test_payment_id
+
+    # Verify Route split metadata in payouts table
+    conn = server.get_db()
+    po_row = conn.execute("SELECT * FROM payouts WHERE id = ?", (f"payout-{test_payment_id}",)).fetchone()
+    conn.close()
+    assert po_row is not None
+    assert po_row["route_transfer_id"].startswith("trf_rzp_")
+    assert po_row["studio_payout_amount"] > 0
+    assert po_row["platform_fee_amount"] > 0
+
+    # Replay of identical payment_id -> deduplicated (200, duplicate=True)
+    wh_replay = api_post("/api/payments/webhook", webhook_body, expect_status=200, custom_headers={"X-Razorpay-Signature": valid_sig})
+    assert wh_replay.get("duplicate") is True
+
+    # 14. Verify Post-Production Shift & Overnight Booking (Overnight DI / Atmos Shift)
+    next_day_iso = (datetime.strptime(state["selected_date"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    overnight_bk_res = api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Karthik Subbaraj",
+            "creator_phone": "+91 98401 22334",
+            "creator_project": "Kadaloram Overnight Atmos Shift",
+            "selected_date": state["selected_date"],
+            "items": [
+                {
+                    "studio_id": "stu-1",
+                    "room_id": "rm-101",
+                    "slot_date": state["selected_date"],
+                    "slot_hours": [21, 22, 23, 0, 1, 2, 3, 4],
+                    "booking_mode": "shift",
+                    "shift_id": "overnight",
+                    "shift_name": "Overnight DI / Atmos Shift (8h: 21:00–05:00 next day)",
+                }
+            ],
+        },
+        expect_status=200,
+    )
+    overnight_bk = [b for b in overnight_bk_res["bookings"] if b["creator_project"] == "Kadaloram Overnight Atmos Shift"][0]
+    assert overnight_bk["booking_mode"] == "shift"
+    assert "Overnight" in overnight_bk["shift_name"]
+    assert overnight_bk["subtotal_amount"] >= 16500
+
+    # Verify slots were reserved in room_slots on both date D (hours 21..23) and date D+1 (hours 0..4)
+    conn = server.get_db()
+    d1_held_slots = [r["slot_hour"] for r in conn.execute(
+        "SELECT slot_hour FROM room_slots WHERE room_id = 'rm-101' AND slot_date = ? AND slot_hour IN (21, 22, 23)",
+        (state["selected_date"],),
+    ).fetchall()]
+    d2_held_slots = [r["slot_hour"] for r in conn.execute(
+        "SELECT slot_hour FROM room_slots WHERE room_id = 'rm-101' AND slot_date = ? AND slot_hour IN (0, 1, 2, 3, 4)",
+        (next_day_iso,),
+    ).fetchall()]
+    conn.close()
+    assert sorted(d1_held_slots) == [21, 22, 23], "Overnight shift must hold hours 21, 22, 23 on Day 1"
+    assert sorted(d2_held_slots) == [0, 1, 2, 3, 4], "Overnight shift must hold hours 0..4 on Day 2"
+
+    # Conflicting booking on Day 2 during the overnight hours (e.g. 02:00) must return 409 Conflict
+    api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Ananya Ramesh",
+            "creator_phone": "+91 98409 77881",
+            "creator_project": "Conflicting Early Morning ADR",
+            "selected_date": next_day_iso,
+            "items": [
+                {
+                    "studio_id": "stu-1",
+                    "room_id": "rm-101",
+                    "slot_date": next_day_iso,
+                    "slot_hours": [2, 3],
+                }
+            ],
+        },
+        expect_status=409,
+    )
+
+    # 15. Verify Engineer Resource Scheduling & Overlap Conflict (409)
+    # Book engineer Arun Kumar (eng-1) in room rm-102
+    api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Karthik Subbaraj",
+            "creator_phone": "+91 98401 22334",
+            "creator_project": "Dubbing Session with Arun Kumar",
+            "selected_date": state["selected_date"],
+            "items": [
+                {
+                    "studio_id": "stu-1",
+                    "room_id": "rm-102",
+                    "slot_date": state["selected_date"],
+                    "slot_hours": [16, 17],
+                    "engineer_id": "eng-1",
+                }
+            ],
+        },
+        expect_status=200,
+    )
+
+    # Attempting to double-book Arun Kumar (eng-1) in a different room (rm-103) at overlapping hour 17 must return 409 Conflict
+    eng_conflict = api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Ananya Ramesh",
+            "creator_phone": "+91 98409 77881",
+            "creator_project": "Foley Session Attempt with Double-Booked Engineer",
+            "selected_date": state["selected_date"],
+            "items": [
+                {
+                    "studio_id": "stu-1",
+                    "room_id": "rm-103",
+                    "slot_date": state["selected_date"],
+                    "slot_hours": [17, 18],
+                    "engineer_id": "eng-1",
+                }
+            ],
+        },
+        expect_status=409,
+    )
+    assert "Arun Kumar is already booked" in eng_conflict["error"]
+
+    # 16. Verify PostgreSQL Overlap-Proof Constraints & RLS in supabase/schema.sql
+    schema_path = os.path.join(os.path.dirname(__file__), "supabase", "schema.sql")
+    with open(schema_path, "r", encoding="utf-8") as f:
+        schema_sql = f.read()
+
+    assert "CREATE EXTENSION IF NOT EXISTS btree_gist;" in schema_sql, "schema.sql must enable btree_gist extension"
+    assert "EXCLUDE USING gist" in schema_sql, "schema.sql must use EXCLUDE USING gist"
+    assert "room_id WITH =" in schema_sql and "slot_range WITH &&" in schema_sql, "schema.sql must enforce EXCLUDE USING gist on room_id"
+    assert "engineer_id WITH =" in schema_sql and "slot_range WITH &&" in schema_sql, "schema.sql must enforce EXCLUDE USING gist on engineer_id"
+    assert "ALTER TABLE bookings ENABLE ROW LEVEL SECURITY;" in schema_sql, "schema.sql must enable RLS on bookings"
+    assert "ALTER TABLE deliverables ENABLE ROW LEVEL SECURITY;" in schema_sql, "schema.sql must enable RLS on deliverables"
+
+    # 17. Verify Tamil / English (தமிழ் / EN) Toggle & 1-Click WhatsApp Sharing Integration
+    html_path = os.path.join(server.PUBLIC_DIR, "index.html")
+    with open(html_path, "r", encoding="utf-8") as f:
+        index_html = f.read()
+
+    assert 'id="headerLangToggleBtn"' in index_html, "index.html must have headerLangToggleBtn for Tamil/English toggle"
+    assert "toggleLanguage()" in index_html, "headerLangToggleBtn must call toggleLanguage()"
+
+    app_js_path = os.path.join(server.PUBLIC_DIR, "app.js")
+    with open(app_js_path, "r", encoding="utf-8") as f:
+        app_js = f.read()
+
+    assert "const I18N = {" in app_js, "app.js must define I18N dictionary"
+    assert "CURRENT_LANG" in app_js, "app.js must track CURRENT_LANG"
+    assert "evostudio_lang" in app_js, "app.js must persist language in localStorage under evostudio_lang"
+    assert "toggleLanguage()" in app_js, "app.js must define toggleLanguage()"
+
+    # Verify essential Tamil i18n keys
+    for req_key in [
+        "mode_hourly",
+        "mode_shift",
+        "share_studio_wa",
+        "wa_payment_preview",
+        "send_pin_wa",
+        "checkin_pin_label",
+        "checkin_pin_desc",
+        "checkin_verify_btn",
+        "verified_checkin",
+        "cart_confirm_btn",
+    ]:
+        assert f"{req_key}:" in app_js, f"app.js I18N dictionary must include key '{req_key}'"
+
+    # Verify WhatsApp action helpers
+    assert "function shareStudioOnWhatsApp" in app_js, "app.js must define shareStudioOnWhatsApp helper"
+    assert "function sendWhatsAppPaymentPreviewLink" in app_js, "app.js must define sendWhatsAppPaymentPreviewLink helper"
+    assert "function sendCheckInPinViaWhatsApp" in app_js, "app.js must define sendCheckInPinViaWhatsApp helper"
+    assert "https://wa.me/" in app_js, "app.js must construct https://wa.me/ links"
+
+    # Verify WhatsApp ?studio=<slug> deep-link handling in handleInitialRoute
+    assert "params.get('studio')" in app_js or 'params.get("studio")' in app_js, "handleInitialRoute must parse ?studio= query param"
+    assert "openStudioShowcaseBySlug" in app_js, "handleInitialRoute must navigate directly to shared studio"
+
+    # Reset DB back to clean initial state and export seed_state.js
+    os.remove(server.DB_PATH)
+    server.init_db()
+    clean_state = api_get_state()
+    with open(os.path.join(server.PUBLIC_DIR, "seed_state.js"), "w", encoding="utf-8") as f:
+        f.write("window.EVOSTUDIO_SEED_STATE = " + json.dumps(clean_state, ensure_ascii=False, indent=2) + ";\n")
+
+    print("ALL END-TO-END TESTS (CALENDAR VIEW, 90% IN-APP BALANCE PAY, STAR RATINGS, STUDIO SIGNUP, BATCH PAYOUTS) PASSED!")
+
+
+if __name__ == "__main__":
+    run_tests()

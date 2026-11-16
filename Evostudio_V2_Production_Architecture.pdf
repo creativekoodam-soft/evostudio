@@ -1,0 +1,117 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 6410 >>
+stream
+0.02 0.47 0.34 rg BT /F2 15.5 Tf 48.00 789.89 Td (EVOSTUDIO V2 - PRODUCTION ARCHITECTURE & PRIORITIZED FIX) Tj ET
+0.02 0.47 0.34 rg BT /F2 15.5 Tf 48.00 769.89 Td (ROADMAP) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.5 Tf 48.00 745.89 Td (Updated Specification Addressing Security, RBI Escrow, Editable Final Billing & Studio-First) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.5 Tf 48.00 731.39 Td (GTM) Tj ET
+0.39 0.45 0.55 rg BT /F1 8.5 Tf 48.00 712.89 Td (Prepared: November 2026 | Target Stack: Flutter / PWA + Supabase Postgres + Razorpay Route / Cashfree Easy Split) Tj ET
+0.85 0.88 0.92 RG 1 w 48 692.89 m 547.28 692.89 l S
+0.02 0.47 0.34 rg BT /F2 11.5 Tf 48.00 674.89 Td (1. EXECUTIVE SUMMARY OF V2 ARCHITECTURAL UPGRADES) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 653.39 Td (Following the external technical and business review of the V1 prototype, Evostudio V2 resolves the six) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 639.99 Td (critical production gaps before real money moves through the platform: \(1\) App-generated 14-character) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 626.59 Td (release keys with copy-only engineer UX and Counter QR default for physical drives, \(2\) Server-side) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 613.19 Td (redaction of master links and keys until webhook payment confirmation, \(3\) RBI-compliant gateway split) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 599.79 Td (escrow via Razorpay Route / Cashfree Easy Split with 4-digit Arrival Check-In PINs, \(4\) Editable Final) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 586.39 Td (Session Bills for overtime/early wraps, \(5\) Full-value GST calculation with a 0% Non-GST path for) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 572.99 Td (unregistered studios, and \(6\) 0% commission on a studio's own direct-link clients.) Tj ET
+0.02 0.47 0.34 rg BT /F2 11.5 Tf 48.00 547.59 Td (2. REWRITTEN DELIVERY FLOW: 2 UNIFIED TRACKS + COUNTER QR DEFAULT) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 526.09 Td (Instead of asking sound engineers to type short codes or spend 2 hours zipping 350 GB folders when the) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.4 Tf 48.00 512.69 Td (client is already standing at the desk, V2 streamlines delivery into two practical tracks:) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.2 Tf 48.00 490.29 Td (Track A - In-Studio Counter UPI QR \(Default for Physical SSD / HDD Hand-Off\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 472.29 Td (* When Used: Client is physically present at the studio with their Samsung T7 SSD / Seagate HDD after) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 459.29 Td (session wrap.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 442.29 Td (* Workflow: Engineer adjusts the Final Session Bill \(adding any overtime hours\) and displays the dynamic) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 429.29 Td (UPI QR on the Studio OS screen. Client scans and pays the balance on the spot. Once payment confirms,) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 416.29 Td (the engineer copies the raw, unarchived 310 GB ProRes/Atmos folder straight onto the SSD - saving 1 to 3) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 403.29 Td (hours of archiving time.) Tj ET
+0.06 0.09 0.16 rg BT /F2 10.2 Tf 48.00 382.29 Td (Track B - Remote / Take-Home Gated Delivery \(Unified Cloud Link & AES-256 Archive Flow\)) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 364.29 Td (* When Used: \(1\) Cloud delivery via Google Drive / Frame.io / WeTransfer, \(2\) Pre-sent WhatsApp/Drive) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 351.29 Td (stem package, or \(3\) Fallback when a client must leave with their physical SSD before paying.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 334.29 Td (* App-Generated 14-Character Key \(Zero Engineer Typos\): Evostudio automatically generates a high-entropy) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 321.29 Td (14-character key \(e.g., EVO-9K4M-7X2P-8Q\). The key field is read-only with a 1-click 'Copy Key' button) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 308.29 Td (so the engineer never types a password by hand and can never lock a client out with a typo.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 291.29 Td (* Honest Archiver Tooling \(AES-256\): Because built-in macOS Archive Utility and Windows Explorer ZIP) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 278.29 Td (lack strong encryption, Studio OS provides 1-click setup links for free Keka \(macOS\), macOS Disk Utility) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 265.29 Td (Encrypted DMG \(AES-256, built into macOS\), or 7-Zip \(Windows, AES-256\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 248.29 Td (* Strict Server-Side Gating: In production \(Supabase RLS / Backend API\), master_url and) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 235.29 Td (release_passphrase are stored in a protected table \(booking_secrets\) that only returns rows after the) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 222.29 Td (Razorpay/Cashfree webhook marks balance_payment_status = 'paid_full'.) Tj ET
+0.02 0.47 0.34 rg BT /F2 11.5 Tf 48.00 198.29 Td (3. RBI-COMPLIANT MONEY FLOW, CHECK-IN PIN & EDITABLE FINAL BILL) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 177.79 Td (* Gateway Split Escrow \(No Manual Holding of Funds\): Replace manual admin bank transfers with Razorpay) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 164.79 Td (Route or Cashfree Easy Split. Customer funds flow directly into the payment gateway's RBI-regulated) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 151.79 Td (nodal/escrow account and split automatically to the studio's linked account ID.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 134.79 Td (* 4-Digit Arrival Check-In PIN \(Solves Token Timing & Fake Studio No-Shows\):) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 118.79 Td (- The 10% Booking Token is held in gateway escrow until the session starts.) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 103.79 Td (- When the creator arrives at the studio, they give their 4-digit Check-In PIN \(e.g., 7492\) to the) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 91.29 Td (engineer, who enters it in Studio OS. This immediately releases the 10% token payout to the studio.) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 76.29 Td (- If a studio claims 'No-Show' without a Check-In PIN, the creator receives a WhatsApp prompt with a) Tj ET
+0.45 0.50 0.58 rg BT /F1 8 Tf 48 28 Td (Evostudio V2 Production Architecture & Fix Roadmap | Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 3415 >>
+stream
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 789.89 Td (24-hour dispute window \(and optional GPS check-in proof\) before the 10% token is forfeited.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 773.89 Td (* Editable Final Session Bill \(Not a Rigid 90%\): Post-production sessions frequently run +2 hours over) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 760.89 Td (or wrap early. Before requesting final payment, the studio edits the Final Session Value \(e.g., adding 2) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 747.89 Td (overtime hours or applying a studio discount\). The balance due dynamically updates to \(Final Session) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 734.89 Td (Value - 10% Token Paid\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 717.89 Td (* Compliant GST & Non-GST Invoicing:) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 701.89 Td (- Unregistered Studios: Studios without a GSTIN default to 0% Non-GST Bill of Supply.) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 686.89 Td (- Registered Studios \(18% GST\): GST is always computed on the full taxable session value \(Subtotal -) Tj ET
+0.25 0.31 0.40 rg BT /F1 8.9 Tf 72.00 674.39 Td (Discount\), and the 10% Token is deducted at the bottom as 'Less: Advance Paid'.) Tj ET
+0.02 0.47 0.34 rg BT /F2 11.5 Tf 48.00 651.39 Td (4. REVISED PRICING, COMMISSION & 90-DAY GO-TO-MARKET) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 630.89 Td (* 0% Fee on Studio's Own Direct Link \(evostudio.in/s/<slug>\): Bookings made through a studio's own) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 617.89 Td (shared WhatsApp link carry 0% marketplace commission with no artificial 1-hour/day cap, giving studios) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 604.89 Td (every reason to put all their regular clients through Evostudio.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 587.89 Td (* Marketplace Discovery Fee vs. Tiered Pro SaaS: Charge a 5% marketplace discovery fee only when a new) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 574.89 Td (client discovers the studio via the central Evostudio directory. Offer tiered SaaS plans: Indie Pod Plan) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 561.89 Td (\(Rs. 999/mo for 1-2 dubbing/edit suites\) and Premier Facility Plan \(Rs. 2,999/mo for multi-stage Dolby) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 548.89 Td (Atmos & 4K DI theatres\).) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 531.89 Td (* Studio-Funded vs. Platform-Funded Perks: Replace cross-studio 'free hours' in v1 with Studio-Opt-In) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 518.89 Td (Off-Peak Discounts \(funded by the studio to fill weekday morning slots\) and Platform-Funded Welcome) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 505.89 Td (Cashback.) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 488.89 Td (* 90-Day Pilot GTM \(Studio Tool First\): Onboard 10 Kodambakkam/Vadapalani studios with 6 months of free) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 475.89 Td (Pro SaaS in exchange for using Evostudio as their live call-sheet calendar. Creators onboard organically) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 462.89 Td (when studios send them their evostudio.in/s/<slug> link on WhatsApp to collect the 10% booking token and) Tj ET
+0.12 0.16 0.23 rg BT /F1 9.2 Tf 58.00 449.89 Td (90% delivery settlement.) Tj ET
+0.45 0.50 0.58 rg BT /F1 8 Tf 48 28 Td (Evostudio V2 Production Architecture & Fix Roadmap | Page 2 of 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000326 00000 n 
+0000006788 00000 n 
+0000006930 00000 n 
+0000010397 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+10539
+%%EOF

@@ -1,0 +1,5215 @@
+// ============================================================================
+// EVOSTUDIO — BookMyShow-Inspired Light Theme Client Controller (v7)
+// Features:
+// 1. Phone-Only Studio Partner OTP Login (auto-matches studio by mobile number) + Inline New Studio Signup on Login Screen
+// 2. Top-Right Account & Quick Menu Sheet (works on Mobile & Desktop with 1-tap Sign Out, Cart, and Navigation — never opens Invoice sheet!)
+// 3. Studio Partner OS Multi-Date 7-Day Interactive Calendar Strip + Full Date Picker for blocking/opening slots on any date
+// 4. Creator Post-Session 90% In-App Balance Payment + 1–5 ★ Star Rating & Review System
+// 5. Zero Plan Exposure to Creators/Clients (Free Tier 1-hr/day, 10/mo rules visible only inside Studio Partner OS & Admin)
+// 6. Redesigned Modern SaaS Founder Admin Console with 5 Working Upper-Menu Tabs, Visual Charts, Batch Payouts & Pricing Rules
+// ============================================================================
+
+let APP_STATE = null;
+let CURRENT_USER = null;
+let PENDING_LOGIN_ROLE = 'creator'; // 'creator' | 'studio'
+let CREATOR_SIGNUP_MODE = false;
+let STUDIO_SIGNUP_MODE = false; // false = existing studio login by phone, true = new studio registration
+let GENERATED_OTP = '482910';
+let SESSION_ROLE = null; // 'creator' | 'studio' | 'admin'
+let CURRENT_PAGE = 'explore';
+let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'invoices'
+let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
+let ACTIVE_STUDIO_ID = 'stu-1';
+let SHOWCASE_STUDIO_SLUG = null;
+let FILTER_SAVED_ONLY = false;
+let ACTIVE_STAR_RATING = 5;
+
+const SELECTED_SLOTS = {};
+const ROOM_BOOKING_MODE = {}; // roomId -> 'hourly' | 'shift'
+const SELECTED_SHIFT = {}; // roomId -> shift_id
+const SELECTED_ENGINEER = {}; // roomId -> engineer_id (or '' for 'room_only')
+let SESSION_CART = [];
+
+function setRoomBookingMode(roomId, mode) {
+  ROOM_BOOKING_MODE[roomId] = mode;
+  renderStudioShowcasePage();
+}
+
+function selectRoomShift(studioId, roomId, shiftId) {
+  SELECTED_SHIFT[roomId] = shiftId;
+  delete SELECTED_SLOTS[roomId];
+  renderStudioShowcasePage();
+}
+
+function selectRoomEngineer(roomId, engineerId) {
+  SELECTED_ENGINEER[roomId] = engineerId;
+  renderStudioShowcasePage();
+}
+
+// ============================================================================
+// TAMIL / ENGLISH (தமிழ் / EN) I18N DICTIONARY & HELPERS
+// ============================================================================
+let CURRENT_LANG = localStorage.getItem('evostudio_lang') || 'en';
+
+const I18N = {
+  en: {
+    lang_btn: 'தமிழ்',
+    brand_subtitle: 'It All Starts Here!',
+    partner_title: 'Evostudio Partner',
+    all_hubs: 'Chennai · All Hubs',
+    nav_home: 'Home',
+    nav_bookings: 'Bookings & 90% Pay',
+    nav_evoclub: 'EvoClub',
+    nav_profile: 'Profile',
+    nav_cart: 'Cart',
+    nav_signout: 'Sign Out',
+    nav_slot_cal: 'Slot Calendar',
+    nav_partner_bookings: 'Bookings',
+    nav_invoices: 'Invoices & T+1',
+    nav_public_page: 'Public Page',
+    hero_featured: 'Featured Chennai Studios',
+    hero_see_all: 'See All ›',
+    hero_browse_hub: 'BROWSE BY STUDIO HUB ›',
+    hero_browse_hub_sub: 'Filter open suites across Kodambakkam, Vadapalani, Saligramam & Alwarpet',
+    hero_all_facilities: 'All Post-Production Facilities',
+    search_placeholder: 'Search studio, Dolby Atmos, DaVinci Resolve, Neumann U87...',
+    all_services: 'All Services',
+    mode_hourly: '⏱ Hourly (09:00–20:00)',
+    mode_shift: '🌙 Shifts & Overnight',
+    tap_slots_hint: 'Tap green showtime slots',
+    select_shift_hint: 'Select post-production shift preset',
+    assigned_engineer: '🎧 Assigned Studio Engineer',
+    bring_own_eng: 'Bring Own Engineer / Room Only (₹0)',
+    engineer_subtitle: 'Bring your own engineer or assign a dedicated studio technician.',
+    clear: 'Clear',
+    add_to_cart: '+ Add to Cart',
+    pay_10_token: 'Pay 10% Token',
+    pay_90_balance: 'Pay 90% Balance in App',
+    token_now: '10% Token Now',
+    balance_in_app: '90% in App After Work',
+    avail_slots: 'open',
+    state_available: 'Available',
+    state_booked: 'Booked',
+    state_blocked: 'Blocked',
+    state_hold: 'On Hold',
+    state_selected: 'Selected',
+    verified_checkin: '✓ Studio Arrival Verified',
+    checkin_pin_label: '📍 Studio Arrival Check-In PIN:',
+    checkin_pin_desc: '(Share at studio desk to start session)',
+    checkin_verify_btn: 'Verify Check-In →',
+    send_pin_wa: '📲 Send Check-In PIN via WhatsApp',
+    evotrap_locked: '🔒 EvoTrap Locked',
+    master_link_active: '✓ Master Link Active',
+    pending_90: 'Pending 90% Completion',
+    download_master: '⬇ Download Master Output →',
+    watch_preview: '▶ Watch Watermarked Preview',
+    share_studio_wa: '📲 Share Studio Link on WhatsApp',
+    wa_payment_preview: '📲 WhatsApp Payment & Preview Link',
+    studio_os_title: 'Creator Bookings & Studio Arrival Check-In',
+    studio_invoices_title: 'Studio GST Invoices',
+    studio_payouts_title: 'Bank Transfers (10% Tokens & 90% Settlements)',
+    deliver_output: '🎬 Deliver Output',
+    output_settings: '🎬 Output Settings',
+    confirm: 'Confirm',
+    no_show: 'No-Show',
+    invoice: 'Invoice',
+    completed_badge: 'Completed ✓',
+    cart_title: 'Your Multi-Studio Session Cart',
+    cart_empty: 'Your Multi-Studio Session Cart is empty',
+    cart_total_value: 'Combined Session Value',
+    cart_token_due: '10% Booking Confirmation Token Due Now',
+    cart_balance_due: 'Remaining 90% Balance (Payable in App After Work Done)',
+    cart_confirm_btn: 'Pay 10% Token & Confirm →',
+  },
+  ta: {
+    lang_btn: 'English',
+    brand_subtitle: 'அனைத்தும் ஸ்டுடியோவில்தான் தொடங்குகிறது!',
+    partner_title: 'ஈவோஸ்டுடியோ பார்ட்னர்',
+    all_hubs: 'சென்னை · அனைத்து பகுதிகள்',
+    nav_home: 'முகப்பு',
+    nav_bookings: 'பதிவுகள் & 90% கட்டணம்',
+    nav_evoclub: 'ஈவோ கிளப்',
+    nav_profile: 'சுயவிவரம்',
+    nav_cart: 'கார்ட்',
+    nav_signout: 'வெளியேறு',
+    nav_slot_cal: 'ஸ்லாட் காலண்டர்',
+    nav_partner_bookings: 'பதிவுகள்',
+    nav_invoices: 'விலைப்பட்டியல் & T+1',
+    nav_public_page: 'பொதுப் பக்கம்',
+    hero_featured: 'சென்னையின் முன்னணி ஸ்டுடியோக்கள்',
+    hero_see_all: 'அனைத்தும் பார் ›',
+    hero_browse_hub: 'ஸ்டுடியோ பகுதிகள் வாரியாக தேடுக ›',
+    hero_browse_hub_sub: 'கோடம்பாக்கம், வடபழனி, சாலிகிராமம் & ஆழ்வார்பேட்டை அரங்குகள்',
+    hero_all_facilities: 'அனைத்து போஸ்ட்-புரொடக்ஷன் ஸ்டுடியோக்கள்',
+    search_placeholder: 'ஸ்டுடியோ, டால்பி அட்மோஸ், டாாவின்சி ரிசால்வ், நியூமன் மைக்...',
+    all_services: 'அனைத்து சேவைகள்',
+    mode_hourly: '⏱ மணிநேர பதிவு (09:00–20:00)',
+    mode_shift: '🌙 இரவு & ஷிப்ட் பதிவு',
+    tap_slots_hint: 'பச்சை நிற நேர ஸ்லாட்டுகளைத் தேர்வு செய்யவும்',
+    select_shift_hint: 'போஸ்ட்-புரொடக்ஷன் ஷிப்ட் தொகுப்பைத் தேர்வு செய்யவும்',
+    assigned_engineer: '🎧 நியமிக்கப்பட்ட ஸ்டுடியோ பொறியாளர்',
+    bring_own_eng: 'சொந்த பொறியாளர் / அறை மட்டும் (₹0)',
+    engineer_subtitle: 'உங்கள் சொந்த பொறியாளரை அழைத்து வாருங்கள் அல்லது ஸ்டுடியோ பொறியாளரை நியமியுங்கள்.',
+    clear: 'அழி',
+    add_to_cart: '+ கார்ட்டில் சேர்',
+    pay_10_token: '10% முன்பணம் செலுத்தவும்',
+    pay_90_balance: 'மீதி 90% கட்டணத்தை செயலியில் செலுத்தவும்',
+    token_now: '10% முன்பணம் இப்போது',
+    balance_in_app: '90% பணி முடிந்ததும் செயலியில்',
+    avail_slots: 'கிடைக்கும்',
+    state_available: 'கிடைக்கும்',
+    state_booked: 'பதிவு செய்யப்பட்டது',
+    state_blocked: 'தடுக்கப்பட்டது',
+    state_hold: 'முன்பதிவில் உள்ளது',
+    state_selected: 'தேர்வு செய்யப்பட்டது',
+    verified_checkin: '✓ ஸ்டுடியோ வருகை உறுதி செய்யப்பட்டது',
+    checkin_pin_label: '📍 ஸ்டுடியோ வருகை பதிவு பின் (PIN):',
+    checkin_pin_desc: '(அமர்வை தொடங்க ஸ்டுடியோ டெஸ்கில் பகிரவும்)',
+    checkin_verify_btn: 'வருகையை உறுதிசெய் →',
+    send_pin_wa: '📲 வருகை பின்னை வாட்ஸ்அப்பில் அனுப்புக',
+    evotrap_locked: '🔒 ஈவோட்ராப் பூட்டப்பட்டது',
+    master_link_active: '✓ மாஸ்டர் இணைப்பு தயார்',
+    pending_90: '90% கட்டணத்திற்காக காத்திருக்கிறது',
+    download_master: '⬇ மாஸ்டர் கோப்பை பதிவிறக்குக →',
+    watch_preview: '▶ வாட்டர்மார்க் முன்னோட்டம் பார்',
+    share_studio_wa: '📲 ஸ்டுடியோ இணைப்பை வாட்ஸ்அப்பில் பகிர்க',
+    wa_payment_preview: '📲 வாட்ஸ்அப் கட்டண & முன்னோட்ட இணைப்பு',
+    studio_os_title: 'படைப்பாளர் பதிவுகள் & வருகை சரிபார்ப்பு',
+    studio_invoices_title: 'ஸ்டுடியோ ஜிஎஸ்டி விலைப்பட்டியல்கள்',
+    studio_payouts_title: 'வங்கி பரிவர்த்தனைகள் (10% முன்பணம் & 90% தீர்வுகள்)',
+    deliver_output: '🎬 வெளியீட்டை வழங்குக',
+    output_settings: '🎬 வெளியீட்டு அமைப்புகள்',
+    confirm: 'உறுதிசெய்',
+    no_show: 'வரவில்லை',
+    invoice: 'விலைப்பட்டியல்',
+    completed_badge: 'நிறைவடைந்தது ✓',
+    cart_title: 'உங்கள் ஸ்டுடியோ அமர்வு கார்ட்',
+    cart_empty: 'உங்கள் ஸ்டுடியோ அமர்வு கார்ட் காலியாக உள்ளது',
+    cart_total_value: 'மொத்த அமர்வு மதிப்பு',
+    cart_token_due: '10% முன்பணம் இப்போது செலுத்த வேண்டியது',
+    cart_balance_due: 'மீதி 90% கட்டணம் (பணி முடிந்ததும் செலுத்தலாம்)',
+    cart_confirm_btn: '10% முன்பணம் செலுத்தி உறுதிசெய் →',
+  }
+};
+
+function t(key, fallback = '') {
+  const dict = I18N[CURRENT_LANG] || I18N.en;
+  return dict[key] || I18N.en[key] || fallback || key;
+}
+
+function toggleLanguage() {
+  CURRENT_LANG = CURRENT_LANG === 'ta' ? 'en' : 'ta';
+  localStorage.setItem('evostudio_lang', CURRENT_LANG);
+  updateLangToggleUI();
+  translateStaticDOM();
+  renderAll();
+  showToast(CURRENT_LANG === 'ta' ? 'தமிழ் மொழிக்கு மாற்றப்பட்டது' : 'Switched to English');
+}
+
+function updateLangToggleUI() {
+  const btn = document.getElementById('headerLangToggleBtn');
+  if (btn) {
+    btn.innerHTML = CURRENT_LANG === 'ta'
+      ? `<span style="color:var(--brand); font-weight:800;">தமிழ்</span> / EN`
+      : `தமிழ் / <span style="color:var(--brand); font-weight:800;">EN</span>`;
+    btn.title = CURRENT_LANG === 'ta' ? 'Switch to English' : 'தமிழுக்கு மாறுக';
+  }
+}
+
+function translateStaticDOM() {
+  const fTitle = document.getElementById('featuredStudiosTitle');
+  if (fTitle) fTitle.textContent = t('hero_featured');
+
+  const sBtn = document.getElementById('seeAllStudiosBtn');
+  if (sBtn) sBtn.textContent = t('hero_see_all');
+
+  const bTitle = document.getElementById('browseHubTitle');
+  if (bTitle) bTitle.textContent = t('hero_browse_hub');
+
+  const bSub = document.getElementById('browseHubSub');
+  if (bSub) bSub.textContent = t('hero_browse_hub_sub');
+
+  const aTitle = document.getElementById('allFacilitiesTitle');
+  if (aTitle) aTitle.textContent = t('hero_all_facilities');
+
+  const sInput = document.getElementById('searchInput');
+  if (sInput) sInput.placeholder = t('search_placeholder');
+}
+
+function shareStudioOnWhatsApp(slug) {
+  const st = APP_STATE?.studios.find((s) => s.slug === slug || s.id === slug) || APP_STATE?.studios[0];
+  if (!st) return;
+  const baseUrl = location.origin + location.pathname;
+  const shareUrl = `${baseUrl}?studio=${encodeURIComponent(st.slug)}`;
+  const text = CURRENT_LANG === 'ta'
+    ? `வணக்கம்! ${st.name} (${st.locality}, சென்னை) ஸ்டுடியோவின் நேரடி அறை கிடைக்கும் நேரம் மற்றும் வசதிகளை ஈவோஸ்டுடியோவில் பார்வையிடவும் & முன்பதிவு செய்யவும்:\n${shareUrl}`
+    : `Check out live room availability & technical specs for ${st.name} (${st.locality}, Chennai) on Evostudio:\n${shareUrl}`;
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
+function sendWhatsAppPaymentPreviewLink(bookingId) {
+  const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
+  if (!bk) return;
+  const st = (APP_STATE?.studios || []).find((s) => s.id === bk.studio_id);
+  const cleanPhone = (bk.creator_phone || '').replace(/[^0-9]/g, '');
+  const baseUrl = location.origin + location.pathname;
+  const studioParam = st ? `?studio=${encodeURIComponent(st.slug)}` : '';
+  const portalUrl = `${baseUrl}${studioParam}`;
+  const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
+
+  const text = CURRENT_LANG === 'ta'
+    ? `வணக்கம் ${bk.creator_name},\n\n${st ? st.name : 'எங்கள் ஸ்டுடியோவில்'} உங்கள் பணி முன்னோட்டம் தயாராக உள்ளது!\n\nதிட்டம்: ${bk.creator_project}\nபதிவு எண்: #${bk.booking_code}\nசெலுத்த வேண்டிய மீதித் தொகை: ₹${remBalance.toLocaleString('en-IN')}\n\nமுன்னோட்டத்தைப் பார்த்து பாதுகாப்பாக மீதி 90% கட்டணத்தை செலுத்த இங்கே கிளிக் செய்யவும்:\n${portalUrl}\n\n(கட்டணம் செலுத்தியவுடன் மாஸ்டர் கோப்புகள் தானாகவே திறக்கப்படும்).`
+    : `Hi ${bk.creator_name},\n\nYour post-production session at ${st ? st.name : 'the studio'} is ready for review!\n\nProject: ${bk.creator_project}\nBooking Code: #${bk.booking_code}\nBalance Due: ₹${remBalance.toLocaleString('en-IN')}\n\nWatch your preview and complete safe 90% payment on Evostudio:\n${portalUrl}\n\n(Master delivery files and vouchers unlock automatically once payment is completed in-app).`;
+
+  const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
+function sendCheckInPinViaWhatsApp(bookingId) {
+  const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
+  if (!bk) return;
+  const st = (APP_STATE?.studios || []).find((s) => s.id === bk.studio_id);
+  const studioPhone = (st?.whatsapp_number || st?.contact_phone || '').replace(/[^0-9]/g, '');
+  const pin = bk.check_in_pin || '7492';
+
+  const text = CURRENT_LANG === 'ta'
+    ? `வணக்கம் ${st ? st.name : 'ஸ்டுடியோ குழு'},\n\nநான் ஸ்டுடியோவுக்கு வந்துவிட்டேன்!\nதிட்டம்: ${bk.creator_project}\nபதிவு எண்: #${bk.booking_code}\nஎனது வருகை பதிவு பின் (Check-In PIN): ${pin}\n\nஅமர்வைத் தொடங்க Studio OS-இல் வருகையை உறுதிசெய்யவும்.`
+    : `Hi ${st ? st.name : 'Studio Team'},\n\nI have arrived at the studio for our scheduled session!\nProject: ${bk.creator_project}\nBooking Code: #${bk.booking_code}\nArrival Check-In PIN: ${pin}\n\nPlease verify my check-in on Studio OS to begin the session.`;
+
+  const waUrl = studioPhone ? `https://wa.me/${studioPhone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
+let PLATFORM_RULES = {
+  pro_monthly_price: 999,
+  free_daily_hour_limit: 1,
+  free_monthly_booking_limit: 10,
+  token_advance_percent: 10,
+  in_app_balance_pay_enabled: true,
+  loyalty_pts_per_100: 2,
+};
+
+const SERVICE_PILLS = [
+  { id: 'all', label: 'All Studios' },
+  { id: 'Dubbing', label: 'Dubbing' },
+  { id: 'Dolby Atmos Mixing', label: 'Dolby Atmos' },
+  { id: 'DI / Color Grading', label: 'DI & Color' },
+  { id: 'Editing', label: 'Editing' },
+  { id: 'SFX / Foley', label: 'SFX & Foley' },
+  { id: 'Preview Theatre', label: 'Preview Theatre' },
+];
+
+const CHENNAI_HUBS = ['all', 'Kodambakkam', 'Vadapalani', 'Saligramam', 'Alwarpet'];
+
+document.addEventListener('DOMContentLoaded', async () => {
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  loadCartFromStorage();
+  updateLangToggleUI();
+  translateStaticDOM();
+  await checkAuthSession();
+  await fetchState();
+  handleInitialRoute();
+  window.addEventListener('hashchange', handleHashRoute);
+});
+
+async function checkAuthSession() {
+  if (location.protocol.startsWith('http')) {
+    try {
+      const token = localStorage.getItem('evostudio_token');
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/auth/me', {
+        headers,
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.user) {
+          CURRENT_USER = data.user;
+          SESSION_ROLE = data.user.role;
+          if (data.user.role === 'studio' && data.user.studio_id) {
+            ACTIVE_STUDIO_ID = data.user.studio_id;
+          }
+        }
+      } else {
+        CURRENT_USER = null;
+      }
+    } catch (e) {
+      console.warn('Auth session check error:', e);
+    }
+  }
+}
+
+function loadCartFromStorage() {
+  try {
+    const raw = localStorage.getItem('evostudio_cart_v1');
+    if (raw) SESSION_CART = JSON.parse(raw);
+  } catch (e) {
+    SESSION_CART = [];
+  }
+}
+
+function saveCartToStorage() {
+  localStorage.setItem('evostudio_cart_v1', JSON.stringify(SESSION_CART));
+}
+
+async function apiCall(endpoint, payload = null, dateStr = null) {
+  if (location.protocol.startsWith('http')) {
+    try {
+      const token = localStorage.getItem('evostudio_token');
+      const authHeaders = {};
+      if (token) authHeaders['Authorization'] = `Bearer ${token}`;
+
+      if (!payload) {
+        const params = new URLSearchParams();
+        if (dateStr) params.set('date', dateStr);
+        if (SESSION_ROLE) params.set('role', SESSION_ROLE);
+        const query = params.toString() ? `?${params.toString()}` : '';
+        const res = await fetch(`${endpoint}${query}`, {
+          headers: authHeaders,
+          credentials: 'same-origin',
+        });
+        if (res.ok) return await res.json();
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      } else {
+        const bodyObj = { ...payload };
+        if (SESSION_ROLE && !bodyObj.role) bodyObj.role = SESSION_ROLE;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...authHeaders,
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify(bodyObj),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        return data;
+      }
+    } catch (err) {
+      if (payload && err.message && !err.message.includes('Failed to fetch')) {
+        throw err;
+      }
+    }
+  }
+  return localEngineDispatch(endpoint, payload, dateStr);
+}
+
+function getLocalStore() {
+  const saved = localStorage.getItem('evostudio_state_v9');
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (parsed && parsed.studios && parsed.token_payouts) {
+        return parsed;
+      }
+    } catch (e) {}
+  }
+  const initial = JSON.parse(JSON.stringify(window.EVOSTUDIO_SEED_STATE));
+  localStorage.setItem('evostudio_state_v9', JSON.stringify(initial));
+  return initial;
+}
+
+function saveLocalStore(state) {
+  localStorage.setItem('evostudio_state_v9', JSON.stringify(state));
+}
+
+function computeTier(points) {
+  if (points >= 1000) return 'Platinum';
+  if (points >= 500) return 'Gold';
+  return 'Silver';
+}
+
+function normalizePhoneDigits(phoneStr) {
+  const digits = String(phoneStr || '').replace(/[^0-9]/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function recomputeStudioSlots(st, state) {
+  if (!st) return;
+  const dateStr = state.selected_date || new Date().toISOString().slice(0, 10);
+  const monthPrefix = dateStr.slice(0, 7);
+
+  const activeDailyBookings = (state.bookings || []).filter(
+    (b) => b.studio_id === st.id && b.booking_date === dateStr && b.status !== 'cancelled' && b.status !== 'no_show'
+  ).length;
+
+  const activeMonthlyBookings = (state.bookings || []).filter(
+    (b) =>
+      b.studio_id === st.id &&
+      String(b.booking_date || '').slice(0, 7) === monthPrefix &&
+      b.status !== 'cancelled' &&
+      b.status !== 'no_show'
+  ).length;
+
+  const isFree = st.subscription_tier === 'free';
+  st.daily_bookings_count = activeDailyBookings;
+  st.monthly_bookings_count = activeMonthlyBookings;
+  st.daily_booking_limit = isFree ? PLATFORM_RULES.free_daily_hour_limit : null;
+  st.daily_max_slot_hours = isFree ? PLATFORM_RULES.free_daily_hour_limit : null;
+  st.monthly_booking_limit = isFree ? PLATFORM_RULES.free_monthly_booking_limit : null;
+  st.free_daily_limit_reached = isFree && activeDailyBookings >= PLATFORM_RULES.free_daily_hour_limit;
+  st.free_monthly_limit_reached = isFree && activeMonthlyBookings >= PLATFORM_RULES.free_monthly_booking_limit;
+  st.free_cap_reached = st.free_daily_limit_reached || st.free_monthly_limit_reached;
+  st.management_tools_enabled = !isFree;
+  st.daily_reset_label = '12:00 AM Midnight';
+  st.pro_monthly_price = PLATFORM_RULES.pro_monthly_price;
+  st.reviews = (state.studio_reviews || []).filter((r) => r.studio_id === st.id);
+
+  (st.rooms || []).forEach((rm) => {
+    const manualBlocksMap = (state.manual_blocks && state.manual_blocks[`${rm.id}_${dateStr}`]) || {};
+    const activeBookingsForRoomDate = (state.bookings || []).filter(
+      (b) => b.room_id === rm.id && b.booking_date === dateStr && b.status !== 'cancelled' && b.status !== 'no_show'
+    );
+
+    (rm.slot_grid || []).forEach((sl) => {
+      const hr = sl.hour;
+      const bkMatch = activeBookingsForRoomDate.find((b) => (b.slot_hours || []).includes(hr));
+      if (bkMatch) {
+        sl.status = bkMatch.status === 'confirmed' || bkMatch.status === 'completed' ? 'booked' : 'hold';
+        sl.locked_by_free_cap = false;
+        sl.booking_id = bkMatch.id;
+        sl.reason =
+          sl.status === 'booked'
+            ? `Confirmed: ${bkMatch.creator_project}`
+            : `10% Token Paid (${bkMatch.booking_code}): ${bkMatch.creator_project}`;
+      } else if (manualBlocksMap[hr]) {
+        sl.status = 'blocked';
+        sl.locked_by_free_cap = false;
+        sl.booking_id = null;
+        sl.reason = manualBlocksMap[hr];
+      } else if (st.free_cap_reached) {
+        sl.status = 'blocked';
+        sl.locked_by_free_cap = true;
+        sl.booking_id = null;
+        sl.reason = 'Slot unavailable for online booking today';
+      } else {
+        if (sl.locked_by_free_cap || (sl.booking_id && !bkMatch) || !manualBlocksMap[hr]) {
+          if (!sl.booking_id && sl.status === 'blocked' && ! state.manual_blocks_initialized) {
+            // Preserve seeded initial blocks on today's date
+          } else {
+            sl.status = 'available';
+            sl.locked_by_free_cap = false;
+            sl.booking_id = null;
+            sl.reason = 'Open for instant slot booking';
+          }
+        }
+      }
+    });
+    rm.available_slots_count = rm.slot_grid.filter((g) => g.status === 'available').length;
+  });
+  st.total_available_slots = (st.rooms || []).reduce((acc, r) => acc + r.available_slots_count, 0);
+}
+
+function ensureManualBlocksSeeded(state) {
+  if (state.manual_blocks_initialized) return;
+  state.manual_blocks = state.manual_blocks || {};
+  const d = state.selected_date;
+  (state.studios || []).forEach((st) => {
+    (st.rooms || []).forEach((rm) => {
+      const key = `${rm.id}_${d}`;
+      state.manual_blocks[key] = state.manual_blocks[key] || {};
+      (rm.slot_grid || []).forEach((sl) => {
+        if (sl.status === 'blocked' && !sl.booking_id && !sl.locked_by_free_cap) {
+          state.manual_blocks[key][sl.hour] = sl.reason || 'Blocked by Studio Owner';
+        }
+      });
+    });
+  });
+  state.manual_blocks_initialized = true;
+}
+
+function localEngineDispatch(endpoint, p, dateStr) {
+  const state = getLocalStore();
+  ensureManualBlocksSeeded(state);
+
+  if (dateStr && dateStr !== state.selected_date) {
+    state.selected_date = dateStr;
+  }
+  (state.bookings || []).forEach((b) => {
+    b.balance_due = Math.max(0, (b.estimated_amount || 0) - (b.advance_paid || 0));
+  });
+  (state.studios || []).forEach((st) => recomputeStudioSlots(st, state));
+
+  if (endpoint === '/api/state') {
+    saveLocalStore(state);
+    const isPrivileged = SESSION_ROLE === 'studio' || SESSION_ROLE === 'admin';
+    if (!isPrivileged) {
+      const cloned = JSON.parse(JSON.stringify(state));
+      (cloned.bookings || []).forEach((b) => {
+        if (b.status !== 'completed') {
+          b.master_url = null;
+          b.handoff_voucher = null;
+        }
+      });
+      return cloned;
+    }
+    return state;
+  }
+
+  if (endpoint === '/api/slots/toggle-block') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    if (st && st.subscription_tier === 'free') {
+      throw new Error(
+        'Manual Slot Blocking is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to unlock all Studio OS controls.'
+      );
+    }
+    const targetDate = p.slot_date || state.selected_date;
+    state.selected_date = targetDate;
+    const rm = st?.rooms.find((r) => r.id === p.room_id);
+    const hr = Number(p.slot_hour);
+    const key = `${p.room_id}_${targetDate}`;
+    state.manual_blocks[key] = state.manual_blocks[key] || {};
+
+    let action_taken = 'blocked';
+    if (state.manual_blocks[key][hr]) {
+      delete state.manual_blocks[key][hr];
+      action_taken = 'unblocked';
+    } else {
+      state.manual_blocks[key][hr] = p.reason || `Blocked by Studio Owner (${targetDate})`;
+      action_taken = 'blocked';
+    }
+    recomputeStudioSlots(st, state);
+    saveLocalStore(state);
+    return { ...state, action_taken };
+  }
+
+  if (endpoint === '/api/cart/checkout') {
+    const items = p.items || [];
+    const freeStudioDatesInCart = new Set();
+    const freeStudioMonthAdds = {};
+
+    for (const it of items) {
+      const st = state.studios.find((s) => s.id === it.studio_id);
+      const hours = (it.slot_hours || []).map(Number);
+      if (st && st.subscription_tier === 'free') {
+        if (hours.length > 1) {
+          throw new Error(
+            `${st.name} accepts 1-hour online slot bookings per session. Please select a single 1-hour slot or contact the studio for custom call sheets.`
+          );
+        }
+        const dKey = `${st.id}_${it.slot_date}`;
+        const mKey = `${st.id}_${String(it.slot_date).slice(0, 7)}`;
+        const projectedMonthly = (st.monthly_bookings_count || 0) + (freeStudioMonthAdds[mKey] || 0) + 1;
+
+        if (st.free_monthly_limit_reached || projectedMonthly > 10) {
+          throw new Error(
+            `Online slots for ${st.name} are currently filled. Please message the studio on WhatsApp for direct availability.`
+          );
+        }
+        if (st.free_daily_limit_reached || freeStudioDatesInCart.has(dKey)) {
+          throw new Error(
+            `Online slots for ${st.name} are filled for ${it.slot_date}. Please select tomorrow's date or contact the studio.`
+          );
+        }
+        freeStudioDatesInCart.add(dKey);
+        freeStudioMonthAdds[mKey] = (freeStudioMonthAdds[mKey] || 0) + 1;
+      }
+    }
+
+    let pts_redeemed = 0;
+    let perk_label = null;
+    if (p.loyalty_perk_id === 'perk-buffer-1hr') {
+      pts_redeemed = 200;
+      perk_label = '+1 Bonus Buffer Hour (200 pts)';
+    } else if (p.loyalty_perk_id === 'perk-discount-10') {
+      pts_redeemed = 350;
+      perk_label = '10% Partner Studio Discount (350 pts)';
+    } else if (p.loyalty_perk_id === 'perk-priority-hold') {
+      pts_redeemed = 500;
+      perk_label = 'Priority Multi-Suite Hold (500 pts)';
+    }
+
+    const orderGroupId = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+    const createdCodes = [];
+    let totalTokenPaid = 0;
+
+    items.forEach((it, idx) => {
+      const st = state.studios.find((s) => s.id === it.studio_id);
+      const rm = st?.rooms.find((r) => r.id === it.room_id);
+      const hours = it.slot_hours.map(Number).sort((a, b) => a - b);
+      const pricing = calculateSmartShiftPrice(rm, hours.length);
+      const discount_amount =
+        idx === 0 && p.loyalty_perk_id === 'perk-discount-10'
+          ? Math.min(1000, Math.round(pricing.subtotal * 0.1))
+          : 0;
+      const estimated_amount = Math.max(0, pricing.subtotal - discount_amount);
+      const token_amount = Math.max(100, Math.round(estimated_amount * 0.1));
+      totalTokenPaid += token_amount;
+
+      const booking_code = `EVO-2026-${810 + state.bookings.length}`;
+      const booking_id = `bk-${Date.now()}-${idx}`;
+      createdCodes.push(booking_code);
+
+      state.bookings.unshift({
+        id: booking_id,
+        booking_code,
+        order_group_id: orderGroupId,
+        studio_id: st.id,
+        room_id: rm.id,
+        room_name: rm.name,
+        creator_name: p.creator_name,
+        creator_phone: p.creator_phone,
+        creator_project: p.creator_project,
+        booking_date: it.slot_date,
+        slot_hours: hours,
+        booking_type: pricing.type,
+        status: 'requested',
+        loyalty_perk_id: idx === 0 ? p.loyalty_perk_id : null,
+        loyalty_perk_label: idx === 0 ? perk_label : null,
+        loyalty_points_redeemed: idx === 0 ? pts_redeemed : 0,
+        subtotal_amount: pricing.subtotal,
+        discount_amount,
+        estimated_amount,
+        token_amount,
+        token_payment_status: 'paid_escrow',
+        payout_status: 'scheduled_t1',
+        payout_date: 'Tomorrow 10:00 AM (T+1)',
+        advance_paid: token_amount,
+        balance_due: Math.max(0, estimated_amount - token_amount),
+        notes: p.notes || '',
+        created_at: 'Just now',
+      });
+
+      state.token_payouts.unshift({
+        id: `pay-${Date.now()}-${idx}`,
+        booking_id,
+        booking_code,
+        studio_id: st.id,
+        studio_name: st.name,
+        bank_account_label: st.bank_account_label || 'HDFC Bank •••• 8821 (IFSC: HDFC0001204)',
+        creator_name: p.creator_name,
+        session_total: estimated_amount,
+        token_amount,
+        payment_ref: `UPI-UTR-${Math.floor(10000000 + Math.random() * 90000000)}`,
+        scheduled_for: 'Tomorrow 10:00 AM (T+1)',
+        status: 'scheduled_t1',
+        settled_at: null,
+        created_at: 'Just now',
+      });
+
+      recomputeStudioSlots(st, state);
+    });
+
+    if (pts_redeemed > 0) {
+      state.wallet.loyalty_points -= pts_redeemed;
+      state.wallet.loyalty_tier = computeTier(state.wallet.loyalty_points);
+      state.loyalty_ledger.unshift({
+        creator_phone: state.wallet.phone,
+        studio_id: items[0].studio_id,
+        studio_name: 'Multi-Studio Session Cart',
+        transaction_type: 'redeemed',
+        points: -pts_redeemed,
+        description: `Redeemed Cross-Platform Perk: ${perk_label}`,
+        reference_code: createdCodes[0],
+        created_at: 'Just now',
+      });
+    }
+
+    saveLocalStore(state);
+    return {
+      ...state,
+      created_booking_code: createdCodes[0],
+      created_booking_codes: createdCodes,
+      total_token_paid: totalTokenPaid,
+    };
+  }
+
+  if (endpoint === '/api/bookings/status') {
+    const bk = state.bookings.find((b) => b.id === p.booking_id);
+    if (bk) {
+      const st = state.studios.find((s) => s.id === bk.studio_id);
+      if (st && st.subscription_tier === 'free') {
+        throw new Error('Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹999/mo).');
+      }
+      bk.status = p.status;
+      if (p.status === 'no_show') {
+        bk.payout_status = 'forfeited_to_studio';
+      }
+      recomputeStudioSlots(st, state);
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/bookings/check-in') {
+    const bk = state.bookings.find((b) => b.id === p.booking_id);
+    if (!bk) throw new Error('Booking not found');
+    const entered = String(p.pin || '').trim();
+    const actual = String(bk.check_in_pin || '').trim();
+    if (!entered || entered !== actual) {
+      throw new Error(`Invalid Studio Arrival PIN. Please ask the creator to open EvoStudio for booking ${bk.booking_code}.`);
+    }
+    bk.checked_in = 1;
+    if (bk.status === 'requested') {
+      bk.status = 'confirmed';
+    }
+    saveLocalStore(state);
+    return { ...state, updated_booking: bk };
+  }
+
+  if (endpoint === '/api/bookings/configure-delivery') {
+    const bk = state.bookings.find((b) => b.id === p.booking_id);
+    if (!bk) throw new Error('Booking not found');
+    if (p.delivery_mode) bk.delivery_mode = p.delivery_mode;
+    if (p.delivery_file_label) bk.delivery_file_label = p.delivery_file_label;
+    if (p.preview_url !== undefined) bk.preview_url = p.preview_url;
+    if (p.master_url !== undefined) bk.master_url = p.master_url;
+    if (p.handoff_voucher) bk.handoff_voucher = p.handoff_voucher;
+    if (!bk.handoff_voucher) {
+      bk.handoff_voucher = generateStrongEvoPassphrase();
+    }
+    if (p.adjusted_total_amount !== undefined && p.adjusted_total_amount !== null) {
+      const adj = Math.max(0, Number(p.adjusted_total_amount));
+      bk.estimated_amount = adj;
+      bk.subtotal_amount = adj;
+      bk.balance_due = Math.max(0, adj - (bk.advance_paid || 0));
+    }
+    if (p.overtime_notes !== undefined) bk.overtime_notes = p.overtime_notes;
+    saveLocalStore(state);
+    return { ...state, updated_booking: bk };
+  }
+
+  if (endpoint === '/api/bookings/pay-balance') {
+    const bk = state.bookings.find((b) => b.id === p.booking_id);
+    if (!bk) throw new Error('Booking not found');
+    const st = state.studios.find((s) => s.id === bk.studio_id);
+    const remaining = Math.max(0, (bk.estimated_amount || 0) - (bk.advance_paid || 0));
+
+    bk.status = 'completed';
+    bk.advance_paid = bk.estimated_amount;
+    bk.balance_due = 0;
+
+    if (remaining > 0 && st) {
+      state.token_payouts.unshift({
+        id: `pay-${Date.now()}-90pct`,
+        booking_id: bk.id,
+        booking_code: `${bk.booking_code}-90PCT`,
+        studio_id: st.id,
+        studio_name: st.name,
+        bank_account_label: st.bank_account_label || 'HDFC Bank •••• 8821 (IFSC: HDFC0001204)',
+        creator_name: bk.creator_name,
+        session_total: bk.estimated_amount,
+        token_amount: remaining,
+        payment_ref: `UPI-FINAL-${Math.floor(10000000 + Math.random() * 90000000)}`,
+        scheduled_for: 'Tomorrow 10:00 AM (90% Final Settlement)',
+        status: 'scheduled_t1',
+        settled_at: null,
+        created_at: 'Just now',
+      });
+    }
+
+    const pts_awarded = Math.max(50, Math.round((bk.estimated_amount || 0) / 50));
+    let inv = state.invoices.find((i) => i.booking_id === bk.id);
+    if (inv) {
+      inv.payment_status = 'paid';
+      inv.advance_paid = inv.total_amount;
+      inv.balance_due = 0;
+      inv.loyalty_points_awarded = pts_awarded;
+      inv.paid_at = 'Just now';
+    } else if (st) {
+      const invNum = `INV-EVO-${1001 + state.invoices.length}`;
+      const gst_amount = Math.round(bk.estimated_amount * 0.18);
+      const total_amount = bk.estimated_amount + gst_amount;
+      inv = {
+        id: `inv-${Date.now()}`,
+        invoice_number: invNum,
+        booking_id: bk.id,
+        studio_id: st.id,
+        studio_name: st.name,
+        studio_gstin: st.gstin,
+        client_name: bk.creator_name,
+        client_phone: bk.creator_phone,
+        project_title: bk.creator_project,
+        room_name: bk.room_name,
+        hours_or_shifts: `${(bk.slot_hours || []).length} Hrs (${formatHourList(bk.slot_hours)})`,
+        subtotal: bk.subtotal_amount,
+        discount_amount: bk.discount_amount,
+        gst_percentage: 18,
+        gst_amount,
+        total_amount,
+        advance_paid: total_amount,
+        balance_due: 0,
+        payment_status: 'paid',
+        loyalty_points_awarded: pts_awarded,
+        issued_at: 'Just now',
+        paid_at: 'Just now',
+      };
+      state.invoices.unshift(inv);
+    }
+
+    state.wallet.loyalty_points += pts_awarded;
+    state.wallet.loyalty_tier = computeTier(state.wallet.loyalty_points);
+    state.loyalty_ledger.unshift({
+      creator_phone: bk.creator_phone,
+      studio_id: bk.studio_id,
+      studio_name: st?.name || 'Partner Studio',
+      transaction_type: 'earned',
+      points: pts_awarded,
+      description: `90% Final Balance Paid in App: ${bk.creator_project}`,
+      reference_code: inv?.invoice_number || bk.booking_code,
+      created_at: 'Just now',
+    });
+
+    const rating = Number(p.rating || 0);
+    if (rating >= 1 && rating <= 5 && st) {
+      state.studio_reviews = state.studio_reviews || [];
+      state.studio_reviews.unshift({
+        id: `rev-${Date.now()}`,
+        studio_id: st.id,
+        booking_id: bk.id,
+        creator_name: bk.creator_name,
+        creator_project: bk.creator_project,
+        rating,
+        comment: (p.review_comment || '').trim() || 'Great studio session and smooth acoustic setup.',
+        created_at: state.selected_date,
+      });
+      const oldCnt = st.review_count || 1;
+      st.review_count = oldCnt + 1;
+      st.rating = Number((((st.rating * oldCnt) + rating) / st.review_count).toFixed(1));
+    }
+
+    if (st) recomputeStudioSlots(st, state);
+    saveLocalStore(state);
+    return {
+      ...state,
+      points_just_awarded: pts_awarded,
+      paid_balance_amount: remaining,
+      unlocked_master_url: bk.master_url,
+      unlocked_handoff_voucher: bk.handoff_voucher,
+      updated_booking: bk,
+    };
+  }
+
+  if (endpoint === '/api/studios/rate') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    const rating = Math.max(1, Math.min(5, Number(p.rating || 5)));
+    if (st) {
+      state.studio_reviews = state.studio_reviews || [];
+      state.studio_reviews.unshift({
+        id: `rev-${Date.now()}`,
+        studio_id: st.id,
+        booking_id: p.booking_id || null,
+        creator_name: p.creator_name || state.wallet?.full_name || 'Karthik Subbaraj',
+        creator_project: p.creator_project || 'Post-Production Session',
+        rating,
+        comment: (p.comment || '').trim() || 'Excellent studio session and engineer support.',
+        created_at: state.selected_date,
+      });
+      const oldCnt = st.review_count || 1;
+      st.review_count = oldCnt + 1;
+      st.rating = Number((((st.rating * oldCnt) + rating) / st.review_count).toFixed(1));
+      recomputeStudioSlots(st, state);
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/payouts/settle') {
+    const po = state.token_payouts.find((x) => x.id === p.payout_id);
+    if (po) {
+      po.status = 'settled_to_studio';
+      po.settled_at = 'Just now';
+      const bk = state.bookings.find((b) => b.id === po.booking_id);
+      if (bk) bk.payout_status = 'settled_to_studio';
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/payouts/settle-all') {
+    (state.token_payouts || []).forEach((po) => {
+      if (po.status === 'scheduled_t1') {
+        po.status = 'settled_to_studio';
+        po.settled_at = 'Just now';
+      }
+    });
+    (state.bookings || []).forEach((bk) => {
+      if (bk.payout_status === 'scheduled_t1') {
+        bk.payout_status = 'settled_to_studio';
+      }
+    });
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/invoices/create') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    if (st && st.subscription_tier === 'free') {
+      throw new Error(
+        'GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to issue invoices.'
+      );
+    }
+    const taxable = Math.max(0, p.subtotal - p.discount_amount);
+    const gst_amount = Math.round(taxable * (p.gst_percentage / 100));
+    const total_amount = taxable + gst_amount;
+    const balance_due = Math.max(0, total_amount - p.advance_paid);
+    const payment_status = balance_due === 0 ? 'paid' : p.advance_paid > 0 ? 'partial' : 'pending';
+    const invNum = `INV-EVO-${1001 + state.invoices.length}`;
+    const awarded = payment_status === 'paid' ? Math.max(50, Math.round(total_amount / 50)) : 0;
+
+    state.invoices.unshift({
+      id: `inv-${Date.now()}`,
+      invoice_number: invNum,
+      booking_id: p.booking_id,
+      studio_id: st.id,
+      studio_name: st.name,
+      studio_gstin: st.gstin,
+      client_name: p.client_name,
+      client_phone: p.client_phone,
+      project_title: p.project_title,
+      room_name: p.room_name,
+      hours_or_shifts: p.hours_or_shifts,
+      subtotal: p.subtotal,
+      discount_amount: p.discount_amount,
+      gst_percentage: p.gst_percentage,
+      gst_amount,
+      total_amount,
+      advance_paid: p.advance_paid,
+      balance_due,
+      payment_status,
+      loyalty_points_awarded: awarded,
+      issued_at: 'Just now',
+    });
+
+    if (awarded > 0) {
+      state.wallet.loyalty_points += awarded;
+      state.wallet.loyalty_tier = computeTier(state.wallet.loyalty_points);
+      state.loyalty_ledger.unshift({
+        creator_phone: p.client_phone,
+        studio_id: st.id,
+        studio_name: st.name,
+        transaction_type: 'earned',
+        points: awarded,
+        description: `Paid Invoice: ${p.project_title}`,
+        reference_code: invNum,
+        created_at: 'Just now',
+      });
+    }
+    saveLocalStore(state);
+    return { ...state, created_invoice_number: invNum };
+  }
+
+  if (endpoint === '/api/invoices/mark-paid') {
+    const inv = state.invoices.find((i) => i.id === p.invoice_id);
+    if (inv) {
+      const st = state.studios.find((s) => s.id === inv.studio_id);
+      if (st && st.subscription_tier === 'free') {
+        throw new Error('GST Invoice management requires the Pro SaaS Plan (₹999/mo).');
+      }
+    }
+    let awarded = 0;
+    if (inv && inv.payment_status !== 'paid') {
+      awarded = Math.max(50, Math.round(inv.total_amount / 50));
+      inv.payment_status = 'paid';
+      inv.advance_paid = inv.total_amount;
+      inv.balance_due = 0;
+      inv.loyalty_points_awarded = awarded;
+      state.wallet.loyalty_points += awarded;
+      state.wallet.loyalty_tier = computeTier(state.wallet.loyalty_points);
+      state.loyalty_ledger.unshift({
+        creator_phone: inv.client_phone,
+        studio_id: inv.studio_id,
+        studio_name: inv.studio_name,
+        transaction_type: 'earned',
+        points: awarded,
+        description: `Paid Invoice: ${inv.project_title}`,
+        reference_code: inv.invoice_number,
+        created_at: 'Just now',
+      });
+    }
+    saveLocalStore(state);
+    return { ...state, points_just_awarded: awarded };
+  }
+
+  if (endpoint === '/api/studios/claim-or-create') {
+    if (p.claim_studio_id) {
+      const st = state.studios.find((s) => s.id === p.claim_studio_id);
+      if (st) {
+        st.is_claimed = true;
+        st.is_verified = true;
+      }
+    } else {
+      const stuId = `stu-${Date.now()}`;
+      const rmId = `rm-${Date.now()}`;
+      const cover =
+        p.cover_photo ||
+        'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85';
+      const grid = [];
+      for (let hr = 9; hr < 21; hr++) {
+        grid.push({
+          hour: hr,
+          label: `${String(hr).padStart(2, '0')}:00`,
+          display: `${hr <= 12 ? hr : hr - 12}:00 ${hr < 12 ? 'AM' : 'PM'}`,
+          status: 'available',
+          reason: 'Open for instant slot booking',
+          booking_id: null,
+        });
+      }
+      const slug = p.name.toLowerCase().replace(/\s+/g, '-').replace(/&/g, 'and');
+      const newStudio = {
+        id: stuId,
+        name: p.name,
+        slug,
+        city: 'Chennai',
+        locality: p.locality,
+        address: `${p.locality} Main Road, Chennai`,
+        tagline: `Verified ${p.primary_service} Studio in ${p.locality}`,
+        description: `Newly listed ${p.primary_service} facility in ${p.locality} with default-open Cinema Slot Grid.`,
+        cover_photo: cover,
+        gallery: [cover],
+        services: [p.primary_service, 'Editing'],
+        languages: ['Tamil', 'English'],
+        equipment: ['Neumann U87', 'Pro Tools / DaVinci Resolve'],
+        portfolio: [],
+        budget_band: 'Mid-Tier Pro (₹₹)',
+        whatsapp_number: p.phone.replace(/[^0-9]/g, ''),
+        contact_phone: p.phone,
+        gstin: '33AABCE1122K1Z5',
+        bank_account_label: p.bank_account_label || 'HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)',
+        is_claimed: true,
+        is_verified: true,
+        loyalty_partner: true,
+        subscription_tier: p.subscription_tier || 'free',
+        rating: 5.0,
+        review_count: 1,
+        open_hour: 9,
+        close_hour: 21,
+        total_available_slots: 12,
+        min_hourly_rate: p.hourly_rate,
+        reviews: [],
+        rooms: [
+          {
+            id: rmId,
+            studio_id: stuId,
+            name: `Main ${p.primary_service} Suite 1`,
+            category: p.primary_service,
+            capacity: 5,
+            hourly_rate: p.hourly_rate,
+            half_day_rate: Math.round(p.hourly_rate * 3.6),
+            full_day_rate: Math.round(p.hourly_rate * 6.8),
+            photo_url: cover,
+            specs: ['Acoustic Floating Room', 'Engineer Included'],
+            available_slots_count: 12,
+            slot_grid: grid,
+          },
+        ],
+      };
+      recomputeStudioSlots(newStudio, state);
+      state.studios.unshift(newStudio);
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/studios/add-photo') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    if (st && st.subscription_tier === 'free') {
+      throw new Error('Gallery Photo Management requires the Pro SaaS Plan (₹999/mo).');
+    }
+    if (st && p.photo_url) {
+      st.cover_photo = p.photo_url;
+      st.gallery.unshift(p.photo_url);
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/studios/upgrade-tier') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    if (st) {
+      st.subscription_tier = p.tier;
+      recomputeStudioSlots(st, state);
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/admin/toggle-verify') {
+    const st = state.studios.find((s) => s.id === p.studio_id);
+    if (st) {
+      st.is_verified = !st.is_verified;
+      st.is_claimed = true;
+    }
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/creator/update-profile') {
+    state.wallet.full_name = p.full_name;
+    state.wallet.role_title = p.role_title;
+    state.wallet.company_or_channel = p.company_or_channel;
+    state.wallet.bio = p.bio;
+    state.wallet.imdb_url = p.imdb_url;
+    state.wallet.showreel_url = p.showreel_url;
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/creator/toggle-save') {
+    const saved = state.wallet.saved_studios || [];
+    const idx = saved.indexOf(p.studio_id);
+    if (idx >= 0) saved.splice(idx, 1);
+    else saved.push(p.studio_id);
+    state.wallet.saved_studios = saved;
+    saveLocalStore(state);
+    return state;
+  }
+
+  if (endpoint === '/api/creator/add-project') {
+    state.wallet.projects = state.wallet.projects || [];
+    state.wallet.projects.unshift({
+      id: `proj-${Date.now()}`,
+      title: p.title,
+      format: p.format,
+      stage: p.stage,
+      budget_allocated: Number(p.budget_allocated || 100000),
+      budget_spent: 0,
+      delivery_date: p.delivery_date,
+    });
+    saveLocalStore(state);
+    return state;
+  }
+
+  return state;
+}
+
+async function fetchState(dateStr) {
+  APP_STATE = await apiCall('/api/state', null, dateStr);
+  const dateInput = document.getElementById('globalDateInput');
+  const expDate = document.getElementById('exploreDateInput');
+  if (dateInput && APP_STATE.selected_date) dateInput.value = APP_STATE.selected_date;
+  if (expDate && APP_STATE.selected_date) expDate.value = APP_STATE.selected_date;
+}
+
+function getNextDateString(currentDateStr, offsetDays = 1) {
+  const base = currentDateStr ? new Date(`${currentDateStr}T00:00:00`) : new Date();
+  base.setDate(base.getDate() + offsetDays);
+  const yyyy = base.getFullYear();
+  const mm = String(base.getMonth() + 1).padStart(2, '0');
+  const dd = String(base.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function jumpToNextAvailableDay() {
+  const nextDate = getNextDateString(APP_STATE?.selected_date, 1);
+  onDateChange(nextDate);
+}
+
+function buildSevenDayCalendarStrip(selectedDateStr) {
+  const days = [];
+  const dowNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const startStr = new Date().toISOString().slice(0, 10);
+  const baseDate = new Date(`${startStr}T00:00:00`);
+
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(baseDate);
+    d.setDate(baseDate.getDate() + i);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const iso = `${yyyy}-${mm}-${dd}`;
+    days.push({
+      iso,
+      dow: i === 0 ? 'Today' : i === 1 ? 'Tmrw' : dowNames[d.getDay()],
+      label: `${dd} ${monthNames[d.getMonth()]}`,
+      isActive: iso === selectedDateStr,
+    });
+  }
+  return days;
+}
+
+// ============================================================================
+// 1. PRODUCTION SIGN-IN & ACCOUNT REGISTRATION
+// ============================================================================
+
+function showAuthError(msg) {
+  const el = document.getElementById('authErrorBanner');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+  } else {
+    el.textContent = msg;
+    el.style.display = 'block';
+  }
+}
+
+function setLoginRole(role) {
+  PENDING_LOGIN_ROLE = role;
+  showAuthError('');
+  document.getElementById('authRoleCreator')?.classList.toggle('active', role === 'creator');
+  document.getElementById('authRoleStudio')?.classList.toggle('active', role === 'studio');
+
+  const cFields = document.getElementById('authFieldsCreator');
+  const sFields = document.getElementById('authFieldsStudio');
+  if (cFields) cFields.style.display = role === 'creator' ? 'block' : 'none';
+  if (sFields) sFields.style.display = role === 'studio' ? 'block' : 'none';
+
+  STUDIO_SIGNUP_MODE = false;
+  CREATOR_SIGNUP_MODE = false;
+  toggleCreatorSignupMode(false);
+  toggleStudioSignupMode(false);
+}
+
+function toggleCreatorSignupMode(enableSignup) {
+  CREATOR_SIGNUP_MODE = Boolean(enableSignup);
+  showAuthError('');
+  const existingBox = document.getElementById('creatorLoginExistingBox');
+  const signupBox = document.getElementById('creatorSignupNewBox');
+  const btn = document.getElementById('sendOtpPrimaryBtn');
+
+  if (existingBox) existingBox.style.display = CREATOR_SIGNUP_MODE ? 'none' : 'block';
+  if (signupBox) signupBox.style.display = CREATOR_SIGNUP_MODE ? 'block' : 'none';
+  if (btn && PENDING_LOGIN_ROLE === 'creator') {
+    btn.textContent = CREATOR_SIGNUP_MODE ? 'Create Account & Sign In →' : 'Sign In →';
+  }
+}
+
+function toggleStudioSignupMode(enableSignup) {
+  STUDIO_SIGNUP_MODE = Boolean(enableSignup);
+  showAuthError('');
+  const existingBox = document.getElementById('studioLoginExistingBox');
+  const signupBox = document.getElementById('studioSignupNewBox');
+  const btn = document.getElementById('sendOtpPrimaryBtn');
+
+  if (existingBox) existingBox.style.display = STUDIO_SIGNUP_MODE ? 'none' : 'block';
+  if (signupBox) signupBox.style.display = STUDIO_SIGNUP_MODE ? 'block' : 'none';
+  if (btn && PENDING_LOGIN_ROLE === 'studio') {
+    btn.textContent = STUDIO_SIGNUP_MODE ? 'Register Studio & Sign In →' : 'Sign In to Studio OS →';
+  }
+}
+
+function backToOtpRequest() {
+  showAuthError('');
+}
+
+async function requestLoginOtp() {
+  showAuthError('');
+
+  if (PENDING_LOGIN_ROLE === 'creator') {
+    if (CREATOR_SIGNUP_MODE) {
+      const name = document.getElementById('loginCreatorName')?.value.trim();
+      const banner = document.getElementById('loginCreatorBanner')?.value.trim() || 'Independent Production';
+      const rawPhone = document.getElementById('signupCreatorPhone')?.value.trim();
+      const pin = document.getElementById('signupCreatorPin')?.value.trim();
+      const digits = normalizePhoneDigits(rawPhone);
+
+      if (!name || digits.length < 10 || !pin) {
+        showAuthError('Please enter your Full Name, 10-digit Mobile Number, and a 4-digit PIN.');
+        return;
+      }
+
+      if (location.protocol.startsWith('http')) {
+        try {
+          const res = await apiCall('/api/auth/register', {
+            name,
+            phone: rawPhone,
+            pin,
+            role: 'creator',
+            banner_or_company: banner,
+          });
+          if (res && res.token) {
+            localStorage.setItem('evostudio_token', res.token);
+            CURRENT_USER = res.user;
+          }
+        } catch (err) {
+          showAuthError(err.message || 'Registration failed');
+          return;
+        }
+      }
+
+      if (APP_STATE && APP_STATE.wallet) {
+        APP_STATE.wallet.full_name = name;
+        APP_STATE.wallet.company_or_channel = banner;
+        APP_STATE.wallet.phone = `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+        APP_STATE.wallet.loyalty_points = 250;
+        APP_STATE.wallet.loyalty_tier = 'Silver';
+        saveLocalStore(APP_STATE);
+      }
+      SESSION_ROLE = 'creator';
+      await fetchState();
+      document.getElementById('authGate').style.display = 'none';
+      document.getElementById('appShell').style.display = 'block';
+      navigateTo('explore');
+      showToast(`Welcome to Evostudio, ${name}!`);
+      return;
+    }
+
+    const enteredPhone = document.getElementById('loginCreatorPhone')?.value.trim();
+    const enteredPin = document.getElementById('loginCreatorPin')?.value.trim();
+    const digits = normalizePhoneDigits(enteredPhone);
+
+    if (location.protocol.startsWith('http')) {
+      try {
+        const res = await apiCall('/api/auth/login', {
+          phone: enteredPhone,
+          pin: enteredPin,
+          expected_role: 'creator',
+        });
+        if (res && res.token) {
+          localStorage.setItem('evostudio_token', res.token);
+          CURRENT_USER = res.user;
+        }
+        SESSION_ROLE = 'creator';
+        await fetchState();
+        document.getElementById('authGate').style.display = 'none';
+        document.getElementById('appShell').style.display = 'block';
+        navigateTo('explore');
+        showToast(`Signed in as ${res.user ? res.user.name : 'Creator'}`);
+        return;
+      } catch (err) {
+        showAuthError(err.message || 'Invalid mobile number or 4-digit PIN.');
+        return;
+      }
+    }
+
+    if (digits.length < 10 || enteredPin !== digits.slice(-4)) {
+      showAuthError('Invalid mobile number or 4-digit access PIN. Please check your credentials.');
+      return;
+    }
+
+    if (APP_STATE && APP_STATE.wallet) {
+      if (digits === '9840977881') {
+        APP_STATE.wallet.full_name = 'Ananya Ramesh';
+        APP_STATE.wallet.role_title = 'Creative Producer & Post Supervisor';
+        APP_STATE.wallet.company_or_channel = 'Nila Creations';
+        APP_STATE.wallet.phone = '+91 98409 77881';
+        APP_STATE.wallet.loyalty_points = 340;
+        APP_STATE.wallet.loyalty_tier = 'Silver';
+      } else if (digits === '9840566778') {
+        APP_STATE.wallet.full_name = 'Lokesh Kanagaraj';
+        APP_STATE.wallet.role_title = 'Feature Film Director & Producer';
+        APP_STATE.wallet.company_or_channel = 'G Squad Pictures';
+        APP_STATE.wallet.phone = '+91 98405 66778';
+        APP_STATE.wallet.loyalty_points = 1180;
+        APP_STATE.wallet.loyalty_tier = 'Platinum';
+      } else if (digits === '9840122334') {
+        APP_STATE.wallet.full_name = 'Karthik Subbaraj';
+        APP_STATE.wallet.role_title = 'Independent Filmmaker & Showrunner';
+        APP_STATE.wallet.company_or_channel = 'Madras Frame Works';
+        APP_STATE.wallet.phone = '+91 98401 22334';
+        APP_STATE.wallet.loyalty_points = 620;
+        APP_STATE.wallet.loyalty_tier = 'Gold';
+      } else {
+        showAuthError('Account not found. Please use a registered Creator account or create a new account.');
+        return;
+      }
+      saveLocalStore(APP_STATE);
+    }
+
+    SESSION_ROLE = 'creator';
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    navigateTo('explore');
+    showToast(`Signed in as ${APP_STATE.wallet.full_name} (${APP_STATE.wallet.company_or_channel})`);
+    return;
+  }
+
+  if (PENDING_LOGIN_ROLE === 'studio') {
+    if (STUDIO_SIGNUP_MODE) {
+      const name = document.getElementById('signupStuName')?.value.trim();
+      const locality = document.getElementById('signupStuLocality')?.value.trim() || 'Kodambakkam';
+      const primary_service = document.getElementById('signupStuService')?.value || 'Dubbing';
+      const hourly_rate = Number(document.getElementById('signupStuRate')?.value || 1500);
+      const rawPhone = document.getElementById('signupStuPhone')?.value.trim();
+      const pin = document.getElementById('signupStuPin')?.value.trim() || '0000';
+      const bank_account_label =
+        document.getElementById('signupStuBank')?.value.trim() || 'HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)';
+      const digits = normalizePhoneDigits(rawPhone);
+
+      if (!name || digits.length < 10) {
+        showAuthError('Please enter your Studio Facility Name and 10-digit Studio Mobile Number.');
+        return;
+      }
+
+      if (location.protocol.startsWith('http')) {
+        try {
+          const res = await apiCall('/api/auth/register', {
+            name,
+            phone: rawPhone,
+            pin,
+            role: 'studio',
+            studio_name: name,
+            locality,
+            primary_service,
+            hourly_rate,
+            bank_account_label,
+          });
+          if (res && res.token) {
+            localStorage.setItem('evostudio_token', res.token);
+            CURRENT_USER = res.user;
+          }
+          if (res && res.user && res.user.studio_id) {
+            ACTIVE_STUDIO_ID = res.user.studio_id;
+          }
+          SESSION_ROLE = 'studio';
+          STUDIO_SIGNUP_MODE = false;
+          STUDIO_SUBTAB = 'slots';
+          await fetchState();
+          document.getElementById('authGate').style.display = 'none';
+          document.getElementById('appShell').style.display = 'block';
+          navigateTo('studio-os');
+          showToast(`Registered ${name} — your studio workspace is now live.`);
+          return;
+        } catch (err) {
+          showAuthError(err.message || 'Studio registration failed');
+          return;
+        }
+      }
+
+      const formattedPhone = `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+      APP_STATE = await apiCall('/api/studios/claim-or-create', {
+        name,
+        locality,
+        primary_service,
+        hourly_rate,
+        phone: formattedPhone,
+        bank_account_label,
+        subscription_tier: 'free',
+        selected_date: APP_STATE.selected_date,
+      });
+
+      SESSION_ROLE = 'studio';
+      ACTIVE_STUDIO_ID = APP_STATE.studios[0].id;
+      STUDIO_SIGNUP_MODE = false;
+      STUDIO_SUBTAB = 'slots';
+      document.getElementById('authGate').style.display = 'none';
+      document.getElementById('appShell').style.display = 'block';
+      navigateTo('studio-os');
+      showToast(`Registered ${name} — your studio workspace is now live.`);
+      return;
+    }
+
+    const enteredPhone = document.getElementById('loginStudioPhone')?.value.trim();
+    const enteredPin = document.getElementById('loginStudioPin')?.value.trim();
+
+    if (location.protocol.startsWith('http')) {
+      try {
+        const res = await apiCall('/api/auth/login', {
+          phone: enteredPhone,
+          pin: enteredPin,
+          expected_role: 'studio',
+        });
+        if (res && res.token) {
+          localStorage.setItem('evostudio_token', res.token);
+          CURRENT_USER = res.user;
+        }
+        if (res && res.user && res.user.studio_id) {
+          ACTIVE_STUDIO_ID = res.user.studio_id;
+        }
+        SESSION_ROLE = 'studio';
+        STUDIO_SUBTAB = 'slots';
+        await fetchState();
+        document.getElementById('authGate').style.display = 'none';
+        document.getElementById('appShell').style.display = 'block';
+        navigateTo('studio-os');
+        showToast(`Signed in to Studio OS as ${res.user.name} (${res.user.staff_role === 'engineer' ? 'Sound Engineer' : 'Studio Owner'})`);
+        return;
+      } catch (err) {
+        showAuthError(err.message || 'Invalid studio credentials');
+        return;
+      }
+    }
+
+    const targetDigits = normalizePhoneDigits(enteredPhone);
+    const matchedStudio = APP_STATE.studios.find(
+      (s) =>
+        normalizePhoneDigits(s.contact_phone) === targetDigits ||
+        normalizePhoneDigits(s.whatsapp_number) === targetDigits
+    );
+
+    if (!matchedStudio || enteredPin !== targetDigits.slice(-4)) {
+      showAuthError('Invalid studio mobile number or 4-digit PIN. Please check your studio credentials.');
+      return;
+    }
+
+    SESSION_ROLE = 'studio';
+    ACTIVE_STUDIO_ID = matchedStudio.id;
+    STUDIO_SUBTAB = 'slots';
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    navigateTo('studio-os');
+    showToast(`Signed in to ${matchedStudio.name} (${matchedStudio.locality})`);
+  }
+}
+
+function onBrandClick() {
+  if (SESSION_ROLE === 'studio') navigateTo('studio-os');
+  else if (SESSION_ROLE === 'admin') navigateTo('admin-os');
+  else navigateTo('explore');
+}
+
+// ============================================================================
+// TOP-RIGHT PROFILE / ACCOUNT QUICK MENU (Fixes Mobile Top Menu & Sign Out!)
+// ============================================================================
+function onAvatarCircleClick() {
+  openAccountQuickModal();
+}
+
+function openAccountQuickModal() {
+  const body = document.getElementById('accountQuickModalBody');
+  if (!body || !APP_STATE) return;
+
+  const isMobileSim = document.body.classList.contains('mobile-sim-active');
+
+  if (SESSION_ROLE === 'studio') {
+    const st = APP_STATE.studios.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE.studios[0];
+    const isFree = st.subscription_tier === 'free';
+    body.innerHTML = `
+      <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:12px;">
+        <div style="font-size:0.7rem; font-weight:800; color:var(--brand); text-transform:uppercase;">
+          Studio Partner Account
+        </div>
+        <div style="font-weight:800; font-size:1rem; margin-top:2px;">${escapeHtml(st.name)}</div>
+        <div style="font-size:0.76rem; color:var(--text-secondary);">
+          ${escapeHtml(st.locality)} · ${escapeHtml(st.contact_phone)}
+        </div>
+        <div style="margin-top:8px;">
+          <span class="tag" style="background:${isFree ? '#fef3c7' : '#ecfdf5'}; color:${isFree ? '#92400e' : '#047857'}; border-color:${isFree ? '#f59e0b' : '#a7f3d0'}; font-weight:700;">
+            ${isFree ? `Free Plan (${st.monthly_bookings_count || 0}/10 Monthly Used)` : 'Pro SaaS Plan (₹999/mo)'}
+          </span>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); switchStudioSubtab('slots');">
+          📅 Slot Grid & Multi-Date Calendar
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); switchStudioSubtab('bookings');">
+          🎬 Creator Bookings & Token Status
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); switchStudioSubtab('invoices');">
+          🧾 GST Invoices & T+1 Bank Transfers
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); openStudioShowcaseBySlug('${st.slug}');">
+          🔗 View Public Studio Showcase Page
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); toggleMobileSimulator();">
+          📱 Switch to ${isMobileSim ? 'Desktop View' : 'Mobile View (iPhone 16 Pro)'}
+        </button>
+        <button class="btn btn-danger-ghost" style="width:100%; margin-top:6px; padding:10px;" onclick="closeModal('accountQuickModal'); logoutToLoginScreen();">
+          Sign Out of Studio Partner →
+        </button>
+      </div>
+    `;
+  } else {
+    const w = APP_STATE.wallet || {};
+    body.innerHTML = `
+      <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:12px;">
+        <div style="font-size:0.7rem; font-weight:800; color:var(--brand); text-transform:uppercase;">
+          Creator Account · ${escapeHtml(w.loyalty_tier || 'Gold')} Tier
+        </div>
+        <div style="font-weight:800; font-size:1rem; margin-top:2px;">${escapeHtml(w.full_name || 'Karthik Subbaraj')}</div>
+        <div style="font-size:0.76rem; color:var(--text-secondary);">
+          ${escapeHtml(w.company_or_channel || 'Madras Frame Works')} · ${escapeHtml(w.phone || '+91 98401 22334')}
+        </div>
+        <div style="font-size:0.76rem; font-weight:700; color:var(--gold); margin-top:4px;">
+          ★ ${w.loyalty_points || 620} EvoPoints Available
+        </div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button class="btn btn-emerald" style="width:100%;" onclick="closeModal('accountQuickModal'); openCartModal();">
+          🛒 Open Multi-Studio Cart (${SESSION_CART.length})
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); navigateTo('creator-profile');">
+          👤 Creator Profile, Projects & Saved Studios
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); navigateTo('creator-history');">
+          🎟️ My Bookings, Pay 90% Balance & Rate Studios
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); navigateTo('creator-loyalty');">
+          ★ EvoClub Perk Passes & Rewards
+        </button>
+        <button class="btn btn-ghost" style="justify-content:flex-start; width:100%;" onclick="closeModal('accountQuickModal'); toggleMobileSimulator();">
+          📱 Switch to ${isMobileSim ? 'Desktop View' : 'Mobile View (iPhone 16 Pro)'}
+        </button>
+        <button class="btn btn-danger-ghost" style="width:100%; margin-top:6px; padding:10px;" onclick="closeModal('accountQuickModal'); logoutToLoginScreen();">
+          Sign Out →
+        </button>
+      </div>
+    `;
+  }
+
+  document.getElementById('accountQuickModal').classList.add('open');
+}
+
+function cycleLocalityQuickFilter() {
+  if (SESSION_ROLE === 'studio') return;
+  const sel = document.getElementById('localityFilter');
+  if (!sel) return;
+  const currIdx = CHENNAI_HUBS.indexOf(sel.value);
+  const nextHub = CHENNAI_HUBS[(currIdx + 1) % CHENNAI_HUBS.length];
+  sel.value = nextHub;
+  const lbl = document.getElementById('headerLocalityLabel');
+  if (lbl) {
+    lbl.textContent = nextHub === 'all' ? 'Chennai · All Hubs' : `Chennai · ${nextHub}`;
+  }
+  if (CURRENT_PAGE !== 'explore') navigateTo('explore');
+  else renderExploreDirectory();
+  showToast(nextHub === 'all' ? 'Showing all Chennai studio hubs' : `Filtered to ${nextHub} studios`);
+}
+
+async function logoutToLoginScreen() {
+  if (location.protocol.startsWith('http')) {
+    try {
+      await apiCall('/api/auth/logout', {});
+    } catch (e) {}
+  }
+  localStorage.removeItem('evostudio_token');
+  CURRENT_USER = null;
+  SESSION_ROLE = null;
+  STUDIO_SIGNUP_MODE = false;
+  toggleStudioSignupMode(false);
+  backToOtpRequest();
+  if (location.hash) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  document.getElementById('appShell').style.display = 'none';
+  document.getElementById('authGate').style.display = 'grid';
+}
+
+function handleInitialRoute() {
+  if (document.getElementById('adminAuthGate')) {
+    return;
+  }
+
+  const params = new URLSearchParams(location.search);
+  const studioSlugFromQuery = params.get('studio');
+  const mobileParam = params.get('mobile');
+  const hash = location.hash || '';
+
+  if (mobileParam === '1') {
+    document.body.classList.add('mobile-sim-active');
+  }
+
+  if (studioSlugFromQuery) {
+    SESSION_ROLE = SESSION_ROLE || 'creator';
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    openStudioShowcaseBySlug(studioSlugFromQuery);
+    return;
+  }
+
+  if (hash.startsWith('#/studio/')) {
+    const slug = hash.replace('#/studio/', '').trim();
+    SESSION_ROLE = SESSION_ROLE || 'creator';
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    openStudioShowcaseBySlug(slug);
+    return;
+  }
+
+  if (SESSION_ROLE) {
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    if (SESSION_ROLE === 'studio') {
+      navigateTo('studio-os');
+    } else if (SESSION_ROLE === 'admin') {
+      navigateTo('admin-os');
+    } else {
+      navigateTo('explore');
+    }
+    return;
+  }
+
+  document.getElementById('authGate').style.display = 'grid';
+  document.getElementById('appShell').style.display = 'none';
+}
+
+function toggleMobileSimulator(enable) {
+  if (typeof enable === 'boolean') {
+    document.body.classList.toggle('mobile-sim-active', enable);
+  } else {
+    document.body.classList.toggle('mobile-sim-active');
+  }
+  renderHeaderNav();
+}
+
+function handleHashRoute() {
+  const hash = location.hash || '';
+  if (hash.startsWith('#/studio/')) {
+    const slug = hash.replace('#/studio/', '').trim();
+    SESSION_ROLE = SESSION_ROLE || 'creator';
+    document.getElementById('authGate').style.display = 'none';
+    document.getElementById('appShell').style.display = 'block';
+    openStudioShowcaseBySlug(slug);
+  }
+}
+
+function navigateTo(page, slug = null) {
+  CURRENT_PAGE = page;
+  if (slug) SHOWCASE_STUDIO_SLUG = slug;
+
+  const pages = [
+    'pageExplore',
+    'pageStudioShowcase',
+    'pageCreatorHistory',
+    'pageCreatorLoyalty',
+    'pageCreatorProfile',
+    'pageStudioOS',
+    'pageAdminOS',
+  ];
+  const map = {
+    explore: 'pageExplore',
+    'studio-showcase': 'pageStudioShowcase',
+    'creator-history': 'pageCreatorHistory',
+    'creator-loyalty': 'pageCreatorLoyalty',
+    'creator-profile': 'pageCreatorProfile',
+    'studio-os': 'pageStudioOS',
+    'admin-os': 'pageAdminOS',
+  };
+
+  pages.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = id === map[page] ? 'block' : 'none';
+  });
+
+  renderHeaderNav();
+  renderAll();
+  const wrap = document.querySelector('.page-wrap');
+  if (wrap) wrap.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function switchStudioSubtab(subtab) {
+  STUDIO_SUBTAB = subtab;
+  navigateTo('studio-os');
+}
+
+function switchAdminSubtab(subtab) {
+  ADMIN_SUBTAB = subtab;
+  const nav = document.getElementById('adminTopNav');
+  if (nav) {
+    nav.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-admin-tab') === subtab);
+    });
+  }
+  renderAdminOSPage();
+}
+
+function openStudioShowcaseBySlug(slug) {
+  const st = APP_STATE.studios.find((s) => s.slug === slug || s.id === slug);
+  if (!st) {
+    navigateTo('explore');
+    return;
+  }
+  SHOWCASE_STUDIO_SLUG = st.slug;
+  location.hash = `#/studio/${st.slug}`;
+  navigateTo('studio-showcase', st.slug);
+}
+
+function getShareableStudioUrl(slug) {
+  const base = location.href.split('?')[0].split('#')[0];
+  return `${base}?studio=${encodeURIComponent(slug)}#/studio/${encodeURIComponent(slug)}`;
+}
+
+async function copyStudioShareUrl(slug) {
+  const url = getShareableStudioUrl(slug);
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Studio Showcase URL copied to clipboard');
+  } catch (e) {
+    prompt('Copy this Studio Showcase URL to share with clients:', url);
+  }
+}
+
+// ============================================================================
+// BMS-STYLE COMPACT HEADER & FLOATING 5-BUTTON BOTTOM PILL DOCK
+// ============================================================================
+function renderHeaderNav() {
+  const nav = document.getElementById('mainNavLinks');
+  const mobNav = document.getElementById('mobileBottomNav');
+  const ptsBtn = document.getElementById('headerPointsBtn');
+  const badgeDot = document.getElementById('headerCartBadge');
+  const titleText = document.getElementById('headerTitleText');
+  const locLabel = document.getElementById('headerLocalityLabel');
+
+  if (!nav) return;
+
+  const w = APP_STATE?.wallet || { loyalty_points: 620 };
+  const ptsText = document.getElementById('headerPointsText');
+  if (ptsText) ptsText.textContent = `${w.loyalty_points}★`;
+
+  if (badgeDot) {
+    if (SESSION_CART.length > 0 && SESSION_ROLE !== 'studio') {
+      badgeDot.style.display = 'flex';
+      badgeDot.textContent = String(SESSION_CART.length);
+    } else {
+      badgeDot.style.display = 'none';
+    }
+  }
+
+  const activeStudio = APP_STATE?.studios.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios[0];
+
+  if (SESSION_ROLE === 'studio') {
+    if (titleText) titleText.textContent = t('partner_title');
+    if (locLabel && activeStudio) locLabel.textContent = `${activeStudio.name} · ${activeStudio.locality}`;
+    if (ptsBtn) ptsBtn.style.display = 'none';
+
+    nav.innerHTML = `
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'slots' ? 'active' : ''}" onclick="switchStudioSubtab('slots')">
+        ${t('nav_slot_cal')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'bookings' ? 'active' : ''}" onclick="switchStudioSubtab('bookings')">
+        ${t('nav_partner_bookings')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
+        ${t('nav_invoices')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-showcase' ? 'active' : ''}" onclick="openStudioShowcaseBySlug('${activeStudio.slug}')">
+        ${t('nav_public_page')}
+      </button>
+      <button class="nav-item" onclick="logoutToLoginScreen()">
+        ${t('nav_signout')}
+      </button>
+    `;
+
+    if (mobNav) {
+      mobNav.innerHTML = `
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'slots' ? 'active' : ''}" onclick="switchStudioSubtab('slots')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>${t('nav_slot_cal')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'bookings' ? 'active' : ''}" onclick="switchStudioSubtab('bookings')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span>${t('nav_partner_bookings')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>${t('nav_invoices')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-showcase' ? 'active' : ''}" onclick="openStudioShowcaseBySlug('${activeStudio.slug}')">
+          <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>${t('nav_public_page')}</span>
+        </button>
+        <button class="mob-tab" onclick="openAccountQuickModal()">
+          <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>${t('nav_profile')}</span>
+        </button>
+      `;
+    }
+  } else {
+    // CREATOR WORKSPACE
+    if (titleText) titleText.textContent = t('brand_subtitle');
+    const currLoc = document.getElementById('localityFilter')?.value || 'all';
+    if (locLabel) locLabel.textContent = currLoc === 'all' ? t('all_hubs') : `Chennai · ${currLoc}`;
+    if (ptsBtn) ptsBtn.style.display = 'inline-flex';
+
+    nav.innerHTML = `
+      <button class="nav-item ${CURRENT_PAGE === 'explore' || CURRENT_PAGE === 'studio-showcase' ? 'active' : ''}" onclick="navigateTo('explore')">
+        ${t('nav_home')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'creator-history' ? 'active' : ''}" onclick="navigateTo('creator-history')">
+        ${t('nav_bookings')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'creator-loyalty' ? 'active' : ''}" onclick="navigateTo('creator-loyalty')">
+        ${t('nav_evoclub')}
+      </button>
+      <button class="nav-item ${CURRENT_PAGE === 'creator-profile' ? 'active' : ''}" onclick="navigateTo('creator-profile')">
+        ${t('nav_profile')}
+      </button>
+      <button class="nav-item" onclick="openCartModal()">
+        ${t('nav_cart')} (${SESSION_CART.length})
+      </button>
+      <button class="nav-item" onclick="logoutToLoginScreen()">
+        ${t('nav_signout')}
+      </button>
+    `;
+
+    if (mobNav) {
+      mobNav.innerHTML = `
+        <button class="mob-tab ${CURRENT_PAGE === 'explore' || CURRENT_PAGE === 'studio-showcase' ? 'active' : ''}" onclick="navigateTo('explore')">
+          <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>${t('nav_home')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'creator-history' ? 'active' : ''}" onclick="navigateTo('creator-history')">
+          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>${t('nav_bookings')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'creator-loyalty' ? 'active' : ''}" onclick="navigateTo('creator-loyalty')">
+          <svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>${t('nav_evoclub')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'creator-profile' ? 'active' : ''}" onclick="navigateTo('creator-profile')">
+          <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span>${t('nav_profile')}</span>
+        </button>
+        <button class="mob-tab" onclick="openAccountQuickModal()">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>${CURRENT_LANG === 'ta' ? 'பட்டியல்' : 'Menu'}</span>
+        </button>
+      `;
+    }
+  }
+}
+
+function onDateChange(newDate) {
+  if (!newDate) return;
+  Object.keys(SELECTED_SLOTS).forEach((k) => delete SELECTED_SLOTS[k]);
+  fetchState(newDate).then(() => {
+    renderAll();
+    showToast(`Showing slot calendar for ${newDate}`);
+  });
+}
+
+function renderAll() {
+  if (!APP_STATE) return;
+  updateLangToggleUI();
+  translateStaticDOM();
+  renderHeaderNav();
+  renderExploreDirectory();
+  renderStudioShowcasePage();
+  renderCreatorHistoryPage();
+  renderCreatorLoyaltyPage();
+  renderCreatorProfilePage();
+  renderStudioOSPage();
+  renderAdminOSPage();
+}
+
+// ============================================================================
+// 2. CREATOR VIEW 1: BMS-STYLE PILLS, POSTER CAROUSEL & DIRECTORY
+// ============================================================================
+function selectServicePill(srvId) {
+  const srvSel = document.getElementById('serviceFilter');
+  if (srvSel) srvSel.value = srvId;
+  renderExploreDirectory();
+}
+
+function resetFilters() {
+  const s = document.getElementById('searchInput');
+  const l = document.getElementById('localityFilter');
+  const v = document.getElementById('serviceFilter');
+  if (s) s.value = '';
+  if (l) l.value = 'all';
+  if (v) v.value = 'all';
+  FILTER_SAVED_ONLY = false;
+  renderHeaderNav();
+  renderExploreDirectory();
+}
+
+function renderExploreDirectory() {
+  const grid = document.getElementById('directoryGrid');
+  const pillsBox = document.getElementById('bmsServicePills');
+  const posterBox = document.getElementById('bmsPosterCarousel');
+  if (!grid || !APP_STATE) return;
+
+  const q = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+  const loc = document.getElementById('localityFilter')?.value || 'all';
+  const srv = document.getElementById('serviceFilter')?.value || 'all';
+  const savedList = APP_STATE.wallet?.saved_studios || [];
+
+  if (pillsBox) {
+    pillsBox.innerHTML = SERVICE_PILLS.map(
+      (p) => `
+        <button
+          type="button"
+          class="bms-category-pill ${srv === p.id ? 'active' : ''}"
+          onclick="selectServicePill('${p.id}')"
+        >
+          ${escapeHtml(p.label)}
+        </button>
+      `
+    ).join('');
+  }
+
+  const filtered = APP_STATE.studios.filter((st) => {
+    if (FILTER_SAVED_ONLY && !savedList.includes(st.id)) return false;
+    if (loc !== 'all' && st.locality !== loc) return false;
+    if (srv !== 'all' && !st.services.includes(srv)) return false;
+    if (q) {
+      const hay = [st.name, st.locality, st.tagline, st.description, ...st.services, ...st.equipment]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (posterBox) {
+    const posterItems = filtered.length > 0 ? filtered : APP_STATE.studios;
+    posterBox.innerHTML = posterItems
+      .map((st, idx) => {
+        const minRate = st.min_hourly_rate || Math.min(...st.rooms.map((r) => r.hourly_rate));
+        const noSlotsToday = st.total_available_slots === 0;
+        return `
+          <div class="bms-poster-card" onclick="openStudioShowcaseBySlug('${st.slug}')">
+            <div class="bms-poster-img-wrap">
+              <img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />
+              ${idx < 2 ? `<span class="bms-promoted-tag">PROMOTED</span>` : `<span class="bms-promoted-tag" style="background:#059669;">VERIFIED</span>`}
+              <span class="bms-open-tag" style="${noSlotsToday ? 'color:#fbbf24;' : ''}">${noSlotsToday ? '● Booked Today · Next Day Open' : `● ${st.total_available_slots} slots open`}</span>
+            </div>
+            <div class="bms-poster-stats">
+              <span><strong style="color:var(--rose);">★</strong> <strong>${st.rating}</strong> (${st.review_count})</span>
+              <span>${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
+            </div>
+            <div class="bms-poster-name">${escapeHtml(st.name)}</div>
+            <div class="bms-poster-sub">${escapeHtml(st.locality)} · ₹${minRate}/hr</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `
+      <div class="card-box" style="grid-column:1/-1; text-align:center; padding:36px 20px;">
+        <h3 style="font-weight:700; font-size:1.05rem;">No studios match your current filter</h3>
+        <p style="color:var(--text-secondary); font-size:0.84rem; margin:6px 0 14px;">Reset filters to view all Chennai post-production facilities.</p>
+        <button class="btn btn-emerald" onclick="resetFilters()">Show All Studios</button>
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = filtered
+    .map((st) => {
+      const isSaved = savedList.includes(st.id);
+      const minRate = st.min_hourly_rate || Math.min(...st.rooms.map((r) => r.hourly_rate));
+      const noSlotsToday = st.total_available_slots === 0;
+      return `
+        <article class="studio-card">
+          <div class="card-media" onclick="openStudioShowcaseBySlug('${st.slug}')">
+            <img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />
+            <div class="media-overlay-top">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <span class="pill-dark">${escapeHtml(st.locality)}</span>
+                ${
+                  noSlotsToday
+                    ? `<span class="pill-dark" style="background:rgba(15,23,42,0.82); color:#fff;">● Booked Today · Next Day Open</span>`
+                    : `<span class="pill-open">● ${st.total_available_slots} slots open</span>`
+                }
+              </div>
+              <button
+                type="button"
+                class="save-heart-btn ${isSaved ? 'saved' : ''}"
+                title="${isSaved ? 'Remove from Saved' : 'Save Studio'}"
+                onclick="event.stopPropagation(); toggleSaveStudio('${st.id}')"
+              >
+                ${isSaved ? '♥' : '♡'}
+              </button>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <div class="card-meta-row">
+              <span>${escapeHtml(st.budget_band)} · ${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
+              <span><strong style="color:var(--rose);">★</strong> <strong>${st.rating}</strong> (${st.review_count} reviews)</span>
+            </div>
+
+            <h2 class="card-title" onclick="openStudioShowcaseBySlug('${st.slug}')">
+              ${escapeHtml(st.name)}
+            </h2>
+            <p class="card-tagline">${escapeHtml(st.tagline)}</p>
+
+            <div class="tag-list">
+              ${st.services.slice(0, 3).map((s) => `<span class="tag">${escapeHtml(s)}</span>`).join('')}
+              ${st.equipment.slice(0, 1).map((e) => `<span class="tag">${escapeHtml(e)}</span>`).join('')}
+            </div>
+
+            <div class="card-footer">
+              <div class="price-from">
+                From <strong>₹${minRate.toLocaleString('en-IN')}</strong> / hr
+                <div style="font-size:0.68rem; color:var(--brand); font-weight:600;">10% token · 90% in-app pay</div>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-ghost" onclick="copyStudioShareUrl('${st.slug}')" title="Copy Client Showcase Link">
+                  Share
+                </button>
+                <button class="btn btn-emerald" onclick="openStudioShowcaseBySlug('${st.slug}')">
+                  Book Slots →
+                </button>
+              </div>
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+async function toggleSaveStudio(studioId) {
+  APP_STATE = await apiCall('/api/creator/toggle-save', {
+    studio_id: studioId,
+    selected_date: APP_STATE.selected_date,
+  });
+  renderAll();
+  showToast('Updated your Saved Studios list');
+}
+
+// ============================================================================
+// 3. DEDICATED SHAREABLE STUDIO SHOWCASE PAGE (With Calendar Strip & Verified Creator Reviews)
+// ============================================================================
+function renderStudioShowcasePage() {
+  const container = document.getElementById('studioShowcaseContent');
+  if (!container || !APP_STATE) return;
+
+  const st =
+    APP_STATE.studios.find((s) => s.slug === SHOWCASE_STUDIO_SLUG || s.id === SHOWCASE_STUDIO_SLUG) ||
+    APP_STATE.studios[0];
+  if (!st) return;
+
+  const shareUrl = getShareableStudioUrl(st.slug);
+  const waShareUrl = `https://wa.me/?text=${encodeURIComponent(
+    `Check out ${st.name} (${st.locality}, Chennai) live room availability & specs on Evostudio: ${shareUrl}`
+  )}`;
+  const waDirectStudio = `https://wa.me/${st.whatsapp_number}?text=${encodeURIComponent(
+    `Hi ${st.name}, I am viewing your Evostudio showcase page for ${APP_STATE.selected_date} and would like to book a session.`
+  )}`;
+
+  const g0 = st.gallery?.[0] || st.cover_photo;
+  const g1 = st.gallery?.[1] || st.rooms?.[0]?.photo_url || st.cover_photo;
+  const g2 = st.gallery?.[2] || st.rooms?.[1]?.photo_url || st.cover_photo;
+
+  const tomorrowDate = getNextDateString(APP_STATE.selected_date, 1);
+  const calDays = buildSevenDayCalendarStrip(APP_STATE.selected_date);
+
+  const calStripHtml = `
+    <div class="cal-strip no-scrollbar">
+      ${calDays
+        .map(
+          (d) => `
+          <button type="button" class="cal-day-btn ${d.isActive ? 'active' : ''}" onclick="onDateChange('${d.iso}')">
+            <div class="cal-day-dow">${d.dow}</div>
+            <div class="cal-day-num">${d.label}</div>
+          </button>
+        `
+        )
+        .join('')}
+    </div>
+  `;
+
+  const creatorNextDayBanner = st.total_available_slots === 0
+    ? `
+      <div class="card-box" style="margin-bottom:16px; background:var(--surface-2); border-color:var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <div style="font-weight:800; font-size:0.9rem; color:var(--text);">
+            All Online Slots Are Filled for ${APP_STATE.selected_date}
+          </div>
+          <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
+            Tap tomorrow's date above or click below to view open green slots immediately, or message the studio on WhatsApp.
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-emerald" onclick="jumpToNextAvailableDay()">
+            Book Tomorrow (${tomorrowDate}) →
+          </button>
+          <a href="${waDirectStudio}" target="_blank" rel="noopener" class="btn btn-ghost" style="background:#fff;">
+            WhatsApp Studio
+          </a>
+        </div>
+      </div>
+    `
+    : '';
+
+  const suitesHtml = st.rooms
+    .map((rm) => {
+      const mode = ROOM_BOOKING_MODE[rm.id] || 'hourly';
+      const selSet = SELECTED_SLOTS[rm.id] || new Set();
+      const selectedHours = Array.from(selSet).sort((a, b) => a - b);
+      const selectedShiftId = SELECTED_SHIFT[rm.id] || null;
+      const selectedEngId = SELECTED_ENGINEER[rm.id] || '';
+
+      const studioEngineers = (APP_STATE.engineers || []).filter((e) => e.studio_id === st.id);
+      const roomShifts = rm.shifts || APP_STATE.shift_presets || [];
+      const selectedShift = roomShifts.find((s) => s.id === selectedShiftId);
+
+      const pricing = calculateSmartShiftPrice(rm, selectedHours.length);
+
+      let subtotal = 0;
+      let pricingLabel = '';
+      let hasSelection = false;
+
+      if (mode === 'shift' && selectedShift) {
+        subtotal = selectedShift.rate;
+        pricingLabel = selectedShift.name;
+        hasSelection = true;
+      } else if (mode === 'hourly' && selectedHours.length > 0) {
+        subtotal = pricing.subtotal;
+        pricingLabel = `${selectedHours.length} slot(s) selected (${formatHourList(selectedHours)}) — ${pricing.label}`;
+        hasSelection = true;
+      }
+
+      const tokenAmt = Math.max(100, Math.round(subtotal * 0.1));
+
+      const slotsHtml = rm.slot_grid
+        .map((sl) => {
+          const isSelected = selSet.has(sl.hour);
+          let cls = 'open';
+          let stateLabel = 'Available';
+          if (sl.status === 'booked' || sl.status === 'blocked') {
+            cls = 'unavailable';
+            stateLabel = sl.status === 'booked' ? 'Booked' : 'Blocked';
+          } else if (sl.status === 'hold') {
+            cls = 'hold';
+            stateLabel = 'On Hold';
+          } else if (isSelected) {
+            cls = 'selected';
+            stateLabel = 'Selected';
+          }
+          const canClick = sl.status === 'available';
+          return `
+            <button
+              type="button"
+              class="slot-cell ${cls}"
+              title="${escapeHtml(sl.reason)}"
+              ${canClick ? `onclick="toggleCreatorSlot('${st.id}', '${rm.id}', ${sl.hour})"` : 'disabled'}
+            >
+              ${sl.display}
+              <span class="slot-state">${stateLabel}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      const shiftsGridHtml = `
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:12px;">
+          ${roomShifts
+            .map((sh) => {
+              const isSel = selectedShiftId === sh.id;
+              const isAvail = sh.available;
+              return `
+                <div
+                  onclick="${isAvail ? `selectRoomShift('${st.id}', '${rm.id}', '${sh.id}')` : ''}"
+                  style="
+                    border: 2px solid ${isSel ? 'var(--brand)' : isAvail ? 'var(--border)' : '#fca5a5'};
+                    background: ${isSel ? 'rgba(16, 185, 129, 0.08)' : isAvail ? 'var(--surface)' : '#fef2f2'};
+                    border-radius: 8px;
+                    padding: 10px 12px;
+                    cursor: ${isAvail ? 'pointer' : 'not-allowed'};
+                    opacity: ${isAvail ? '1' : '0.75'};
+                    transition: all 0.15s ease;
+                  "
+                >
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+                    <div style="font-weight:700; font-size:0.84rem; color:var(--text);">${escapeHtml(sh.name)}</div>
+                    <span class="tag" style="${isAvail ? 'background:#ecfdf5; color:#047857; border-color:#a7f3d0;' : 'background:#fee2e2; color:#b91c1c; border-color:#fca5a5;'}">
+                      ${isAvail ? (isSel ? 'Selected ✓' : 'Available') : 'Unavailable'}
+                    </span>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                    <div style="font-size:0.72rem; color:var(--text-secondary);">
+                      ${sh.duration_hours}h · ${sh.spans_next_day ? 'Overnight (Next Day)' : 'Day Shift'}
+                    </div>
+                    <div style="font-weight:800; font-size:0.92rem; color:var(--brand);">
+                      ₹${sh.rate.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+
+      return `
+        <div class="suite-card">
+          <div class="suite-header">
+            <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+              <img
+                src="${escapeHtml(rm.photo_url || st.cover_photo)}"
+                alt="${escapeHtml(rm.name)}"
+                style="width:76px; height:54px; object-fit:cover; border-radius:8px; border:1px solid var(--border);"
+              />
+              <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <h3 style="font-size:0.98rem; font-weight:700;">${escapeHtml(rm.name)}</h3>
+                  <span class="pill-open" style="padding:2px 8px;">${rm.available_slots_count} ${t('avail_slots', 'open')}</span>
+                </div>
+                <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
+                  ${escapeHtml(rm.category)} · Up to ${rm.capacity} people · ${rm.specs.join(' · ')}
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:0.73rem;">
+              <span class="tag">Hourly: <strong style="color:var(--text);">₹${rm.hourly_rate.toLocaleString('en-IN')}</strong></span>
+              <span class="tag">4-Hr Call Sheet: <strong style="color:var(--text);">₹${rm.half_day_rate.toLocaleString('en-IN')}</strong></span>
+              <span class="tag">8-Hr Shift: <strong style="color:var(--text);">₹${rm.full_day_rate.toLocaleString('en-IN')}</strong></span>
+              <span class="tag">Overnight: <strong style="color:var(--text);">₹${(rm.overnight_rate || rm.full_day_rate).toLocaleString('en-IN')}</strong></span>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin:12px 0 8px; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; gap:6px; align-items:center;">
+              <span style="font-size:0.74rem; font-weight:700; color:var(--text-secondary);">Mode:</span>
+              <button
+                type="button"
+                class="btn ${mode === 'hourly' ? 'btn-emerald' : 'btn-ghost'}"
+                style="padding:4px 10px; font-size:0.74rem;"
+                onclick="setRoomBookingMode('${rm.id}', 'hourly')"
+              >
+                ${t('mode_hourly', '⏱ Hourly (09:00–20:00)')}
+              </button>
+              <button
+                type="button"
+                class="btn ${mode === 'shift' ? 'btn-emerald' : 'btn-ghost'}"
+                style="padding:4px 10px; font-size:0.74rem;"
+                onclick="setRoomBookingMode('${rm.id}', 'shift')"
+              >
+                ${t('mode_shift', '🌙 Shifts & Overnight')}
+              </button>
+            </div>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">
+              ${mode === 'hourly' ? `${t('tap_slots_hint', 'Tap green showtime slots')} (${APP_STATE.selected_date})` : t('select_shift_hint', 'Select post-production shift preset')}
+            </div>
+          </div>
+
+          ${mode === 'hourly' ? `
+            <div class="slot-matrix">
+              ${slotsHtml}
+            </div>
+          ` : shiftsGridHtml}
+
+          <div style="margin:10px 0; padding:10px 12px; background:var(--surface-2); border-radius:8px; border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div style="font-size:0.78rem; font-weight:700; color:var(--text);">${t('assigned_engineer', '🎧 Assigned Studio Engineer')}</div>
+              <div style="font-size:0.72rem; color:var(--text-secondary);">${t('engineer_subtitle', 'Bring your own engineer or assign a dedicated studio technician.')}</div>
+            </div>
+            <select class="field" style="width:auto; padding:5px 8px; font-size:0.75rem; font-weight:600;" onchange="selectRoomEngineer('${rm.id}', this.value)">
+              <option value="" ${selectedEngId === '' ? 'selected' : ''}>${t('bring_own_eng', 'Bring Own Engineer / Room Only (₹0)')}</option>
+              ${studioEngineers
+                .map(
+                  (e) => `
+                <option value="${e.id}" ${selectedEngId === e.id ? 'selected' : ''}>
+                  ${escapeHtml(e.name)} — ${escapeHtml(e.specialty)} (+₹${e.hourly_or_shift_rate}/session)
+                </option>
+              `
+                )
+                .join('')}
+            </select>
+          </div>
+
+          ${
+            hasSelection
+              ? `
+              <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                <div>
+                  <div style="font-weight:700; font-size:0.86rem; color:var(--brand);">
+                    ${pricingLabel} ${selectedEngId ? `· 🎧 ${escapeHtml((studioEngineers.find((e) => e.id === selectedEngId) || {}).name || '')}` : '· Room Only'}
+                  </div>
+                  <div style="font-size:0.76rem; color:var(--text-secondary);">
+                    Total: <strong>₹${subtotal.toLocaleString('en-IN')}</strong> · ${t('token_now', '10% Token Now')}: <strong style="color:var(--text);">₹${tokenAmt.toLocaleString('en-IN')}</strong> · ${t('balance_in_app', '90% in App After Work')}: ₹${(subtotal - tokenAmt).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button class="btn btn-ghost" onclick="clearRoomSelection('${rm.id}')">${t('clear', 'Clear')}</button>
+                  <button class="btn btn-ghost" onclick="addSelectedSlotsToCart('${st.id}', '${rm.id}', false)">
+                    ${t('add_to_cart', '+ Add to Cart')}
+                  </button>
+                  <button class="btn btn-emerald" onclick="addSelectedSlotsToCart('${st.id}', '${rm.id}', true)">
+                    ${t('pay_10_token', 'Pay 10% Token')} (₹${tokenAmt.toLocaleString('en-IN')}) →
+                  </button>
+                </div>
+              </div>
+            `
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  const reviewsList = st.reviews || [];
+  const reviewsSectionHtml = `
+    <div class="card-box" style="margin-top:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div>
+          <h2 style="font-size:1.05rem; font-weight:800;">
+            Verified Filmmaker & Creator Reviews (<span style="color:var(--rose);">★ ${st.rating}</span> · ${st.review_count} reviews)
+          </h2>
+          <p style="font-size:0.76rem; color:var(--text-secondary);">
+            Submitted by creators after completing post-production sessions at ${escapeHtml(st.name)}.
+          </p>
+        </div>
+        <button class="btn btn-ghost" onclick="openRateStudioModal('${st.id}')">
+          ★ Rate This Studio
+        </button>
+      </div>
+      ${
+        reviewsList.length === 0
+          ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No written reviews yet. Be the first creator to rate a session!</p>`
+          : reviewsList
+              .map(
+                (rv) => `
+              <div class="row-item">
+                <div>
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <strong style="font-size:0.86rem;">${escapeHtml(rv.creator_name)}</strong>
+                    <span class="tag" style="color:var(--gold); border-color:#fcd34d; background:#fffbeb;">
+                      ${'★'.repeat(rv.rating)}${'☆'.repeat(Math.max(0, 5 - rv.rating))} (${rv.rating}.0)
+                    </span>
+                    <span style="font-size:0.72rem; color:var(--text-secondary);">Project: ${escapeHtml(rv.creator_project)}</span>
+                  </div>
+                  <p style="font-size:0.8rem; color:var(--text); margin-top:4px;">"${escapeHtml(rv.comment)}"</p>
+                </div>
+                <span style="font-size:0.72rem; color:var(--text-muted);">${escapeHtml(rv.created_at)}</span>
+              </div>
+            `
+              )
+              .join('')
+      }
+    </div>
+  `;
+
+  container.innerHTML = `
+    <div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      ${
+        SESSION_ROLE === 'studio'
+          ? `<button class="btn btn-ghost" onclick="switchStudioSubtab('slots')">← Back to Studio OS</button>`
+          : `<button class="btn btn-ghost" onclick="navigateTo('explore')">← Back to Home</button>`
+      }
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-ghost" onclick="openRateStudioModal('${st.id}')">★ Rate Studio</button>
+        <a href="${waDirectStudio}" target="_blank" rel="noopener" class="btn btn-ghost">
+          WhatsApp Studio
+        </a>
+      </div>
+    </div>
+
+    <div class="url-share-bar">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:0.7rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase;">
+          Studio Link
+        </span>
+        <span class="url-code">evostudio.in/s/${escapeHtml(st.slug)}</span>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-ghost" onclick="copyStudioShareUrl('${st.slug}')">
+          Copy Link
+        </button>
+        <a href="${waShareUrl}" target="_blank" rel="noopener" class="btn btn-emerald">
+          Share on WhatsApp
+        </a>
+      </div>
+    </div>
+
+    <div class="showcase-gallery">
+      <div class="gallery-main">
+        <img src="${escapeHtml(g0)}" alt="${escapeHtml(st.name)} Main Stage" />
+      </div>
+      <div class="gallery-side">
+        <img src="${escapeHtml(g1)}" alt="${escapeHtml(st.name)} Suite View 1" />
+        <img src="${escapeHtml(g2)}" alt="${escapeHtml(st.name)} Suite View 2" />
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:20px;">
+      <div>
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+          <span class="tag">${escapeHtml(st.locality)}, ${escapeHtml(st.city)}</span>
+          <span class="tag">${escapeHtml(st.budget_band)}</span>
+          <span class="tag"><strong style="color:var(--rose);">★</strong> ${st.rating} (${st.review_count} reviews)</span>
+        </div>
+        <h1 style="font-size:1.45rem; font-weight:800; letter-spacing:-0.025em; margin-bottom:6px;">
+          ${escapeHtml(st.name)}
+        </h1>
+        <p style="color:var(--text-secondary); font-size:0.85rem; margin-bottom:10px;">
+          ${escapeHtml(st.description)}
+        </p>
+        <div style="font-size:0.78rem; color:var(--text-secondary);">
+          Address: <strong style="color:var(--text);">${escapeHtml(st.address)}</strong>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-secondary); font-weight:700; margin-bottom:8px;">
+          Installed Hardware & 10% Token + 90% App Pay
+        </div>
+        <div class="tag-list" style="margin-bottom:10px;">
+          ${st.equipment.map((eq) => `<span class="tag" style="color:var(--text);">${escapeHtml(eq)}</span>`).join('')}
+        </div>
+        <div style="font-size:0.75rem; color:var(--text-secondary);">
+          Lock your slot with a <strong>10% token advance</strong> now, and pay the remaining <strong>90% balance in-app</strong> once your session wraps to earn automatic EvoClub points.
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <h2 style="font-size:1.12rem; font-weight:800;">Select Date & Showtime Slots</h2>
+        <input
+          type="date"
+          class="field"
+          style="width:auto; padding:5px 10px; font-size:0.76rem; font-weight:700;"
+          value="${APP_STATE.selected_date}"
+          onchange="onDateChange(this.value)"
+        />
+      </div>
+      <span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
+        ✓ Verified Evostudio Facility · 10% Token Protection
+      </span>
+    </div>
+
+    ${calStripHtml}
+    ${creatorNextDayBanner}
+    ${suitesHtml}
+    ${reviewsSectionHtml}
+  `;
+}
+
+// ============================================================================
+// 4. CREATOR VIEW 2: BOOKING HISTORY, 90% IN-APP BALANCE PAY & STUDIO RATINGS
+// ============================================================================
+function renderCreatorHistoryPage() {
+  const container = document.getElementById('creatorHistoryContent');
+  if (!container || !APP_STATE) return;
+  if (typeof ensureThreeMethodDeliverablesSeeded === 'function') {
+    ensureThreeMethodDeliverablesSeeded();
+  }
+
+  container.innerHTML = `
+    <div class="bms-section-row" style="margin-top:0;">
+      <div>
+        <h1 class="bms-section-title" style="font-size:1.25rem;">My Studio Bookings, Output Deliverables & Invoices</h1>
+        <p style="font-size:0.78rem; color:var(--text-secondary);">
+          Track your booked studio sessions, settle final balances in-app, and access studio master deliverables.
+        </p>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-emerald" onclick="openCartModal()">
+          Cart (${SESSION_CART.length})
+        </button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card-box">
+        <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">Studio Session Bookings (${APP_STATE.bookings.length})</h2>
+        ${APP_STATE.bookings
+          .map((bk) => {
+            const st = APP_STATE.studios.find((s) => s.id === bk.studio_id);
+            const tokenAmt = bk.token_amount || Math.round(bk.estimated_amount * 0.1);
+            const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
+            const isCompleted = bk.status === 'completed' || remBalance === 0;
+            const potentialPts = Math.max(50, Math.round(bk.estimated_amount / 50));
+            const mode = bk.delivery_mode || (bk.id === 'bk-102' ? 'browser_file' : bk.id === 'bk-103' ? 'physical_hdd' : 'cloud_link');
+            const voucher = bk.handoff_voucher || (bk.id === 'bk-102' ? 'EVO-4920' : bk.id === 'bk-103' ? 'EVO-7741' : 'EVO-8810');
+            const fileLabel = bk.delivery_file_label || (bk.id === 'bk-102' ? 'MadrasNights_Ep3_24bit_WAV_Stems (4.2 GB)' : bk.id === 'bk-103' ? 'Veyil_4K_DI_ProRes4444_Master (310 GB on Client SSD)' : 'Kadaloram_Trailer_Atmos_7.1.4_Master (18.4 GB)');
+
+            let methodBoxHtml = '';
+            if (mode === 'cloud_link') {
+              methodBoxHtml = `
+                <div style="margin-top:8px; padding:10px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <span style="font-size:0.7rem; font-weight:800; color:#047857; text-transform:uppercase;">
+                      ☁️ Method 1: Cloud Master Link (Google Drive / Frame.io)
+                    </span>
+                    <span class="tag" style="background:#fff; font-weight:700; color:${isCompleted ? '#047857' : '#b45309'};">
+                      ${isCompleted ? t('master_link_active', '✓ Master Link Active') : t('pending_90', 'Pending 90% Completion')}
+                    </span>
+                  </div>
+                  <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                    <a href="${escapeHtml(bk.preview_url || 'https://vimeo.com/showcase/atmos-reel')}" target="_blank" rel="noopener" class="btn btn-ghost" style="padding:4px 9px; font-size:0.72rem; background:#fff;">
+                      ${t('watch_preview', '▶ Watch Watermarked Preview')}
+                    </a>
+                    ${
+                      isCompleted
+                        ? `<a href="${escapeHtml(bk.master_url || 'https://drive.google.com')}" target="_blank" rel="noopener" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;">
+                            ${t('download_master', '⬇ Download Master Output →')}
+                          </a>`
+                        : `<button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
+                            Pay 90% (₹${remBalance.toLocaleString('en-IN')}) to Activate Master Link →
+                          </button>`
+                    }
+                  </div>
+                </div>
+              `;
+            } else if (mode === 'browser_file') {
+              methodBoxHtml = `
+                <div style="margin-top:8px; padding:10px; border-radius:10px; background:#f5f3ff; border:1px solid #ddd6fe;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <span style="font-size:0.7rem; font-weight:800; color:#6d28d9; text-transform:uppercase;">
+                      📦 Studio Package + 14-Char Release Key
+                    </span>
+                    <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#6d28d9'};">
+                      Key: ${isCompleted ? voucher : 'EVO-••••-••••-••'}
+                    </span>
+                  </div>
+                  <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                    <button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem; background:#fff; border-color:#c4b5fd; color:#5b21b6; font-weight:700;" onclick="openDeliverySimulatorModal('${bk.id}')">
+                      🔑 ${isCompleted ? `View 14-Char Key (${voucher})` : 'Verify Key / Settle Final Bill →'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            } else {
+              methodBoxHtml = `
+                <div style="margin-top:8px; padding:10px; border-radius:10px; background:#fffbeb; border:1px solid #fde68a;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <span style="font-size:0.7rem; font-weight:800; color:#b45309; text-transform:uppercase;">
+                      💽 Physical SSD Handoff · Counter QR / 14-Char Key
+                    </span>
+                    <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#b45309'};">
+                      SSD Key: ${isCompleted ? voucher : 'EVO-••••-••••-••'}
+                    </span>
+                  </div>
+                  <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                    <button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem; background:#fff; border-color:#fcd34d; color:#92400e; font-weight:700;" onclick="openDeliverySimulatorModal('${bk.id}')">
+                      💽 ${isCompleted ? `View SSD Key (${voucher})` : 'Open SSD Handoff & Counter QR →'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            }
+
+            return `
+              <div class="row-item" style="flex-direction:column; align-items:stretch;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-weight:700; font-size:0.88rem;">
+                      ${escapeHtml(bk.creator_project)}
+                      <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isCompleted ? 'var(--brand)' : 'var(--gold)'};">${bk.status}</span>
+                      ${
+                        bk.evotrap_locked && !isCompleted
+                          ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:monospace;">${t('evotrap_locked', '🔒 EvoTrap Locked')} (${bk.evotrap_file_count || 1} files)</span>`
+                          : ''
+                      }
+                    </div>
+                    <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
+                      ${escapeHtml(st?.name || '')} · ${escapeHtml(bk.room_name)}
+                    </div>
+                    <div style="font-size:0.74rem; color:var(--text-secondary);">
+                      Date: ${bk.booking_date} · Slots: ${formatHourList(bk.slot_hours)} · #${bk.booking_code}
+                    </div>
+                    <div style="margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                      ${
+                        bk.checked_in || isCompleted
+                          ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
+                              ${t('verified_checkin', '✓ Studio Arrival Verified')} (PIN ${escapeHtml(bk.check_in_pin || '7492')})
+                            </span>`
+                          : `<span class="tag" style="background:#eff6ff; color:#1d4ed8; border-color:#93c5fd; font-weight:800;">
+                              ${t('checkin_pin_label', '📍 Studio Arrival Check-In PIN:')} <strong style="font-family:monospace; font-size:0.82rem; margin-left:3px;">${escapeHtml(bk.check_in_pin || '7492')}</strong> ${t('checkin_pin_desc', '(Share at studio desk to start session)')}
+                            </span>
+                            <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem; color:#047857; background:#fff; border-color:#a7f3d0; font-weight:700;" onclick="sendCheckInPinViaWhatsApp('${bk.id}')">
+                              ${t('send_pin_wa', '📲 Send Check-In PIN via WhatsApp')}
+                            </button>`
+                      }
+                    </div>
+                    <div style="font-size:0.74rem; color:var(--brand); font-weight:600; margin-top:4px;">
+                      ${
+                        isCompleted
+                          ? `✓ 100% Paid in App (₹${bk.estimated_amount.toLocaleString('en-IN')}) · Work Completed`
+                          : `10% Token Paid: ₹${tokenAmt.toLocaleString('en-IN')} · Remaining 90% Balance: ₹${remBalance.toLocaleString('en-IN')}`
+                      }
+                    </div>
+                  </div>
+                  <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
+                    <div style="font-weight:800; font-size:0.92rem;">₹${bk.estimated_amount.toLocaleString('en-IN')}</div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      ${
+                        !isCompleted && bk.status !== 'cancelled' && bk.status !== 'no_show'
+                          ? `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
+                              Pay 90% (₹${remBalance.toLocaleString('en-IN')}) & Earn +${potentialPts}★
+                            </button>`
+                          : ''
+                      }
+                      <button class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openRateStudioModal('${bk.studio_id}', '${bk.id}')">
+                        ★ Rate Studio
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                ${methodBoxHtml}
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div class="card-box">
+        <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">Studio Tax Invoices (${APP_STATE.invoices.length})</h2>
+        ${APP_STATE.invoices
+          .map((inv) => {
+            const isPaid = inv.payment_status === 'paid';
+            return `
+              <div class="row-item">
+                <div>
+                  <div style="font-weight:700; font-size:0.88rem;">
+                    ${inv.invoice_number} — ${escapeHtml(inv.studio_name)}
+                    <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isPaid ? 'var(--brand)' : 'var(--gold)'};">${inv.payment_status}</span>
+                  </div>
+                  <div style="font-size:0.76rem; color:var(--text-secondary);">
+                    ${escapeHtml(inv.project_title)} · ${escapeHtml(inv.room_name)}
+                  </div>
+                  <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+                    Total: ₹${inv.total_amount.toLocaleString('en-IN')} · Paid: ₹${inv.advance_paid.toLocaleString('en-IN')} · Due: ₹${inv.balance_due.toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${
+                    !isPaid && inv.booking_id
+                      ? `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${inv.booking_id}')">
+                          Pay Balance in App
+                        </button>`
+                      : ''
+                  }
+                  <button class="btn btn-ghost" style="padding:5px 10px; font-size:0.72rem;" onclick="openPrintableInvoice('${inv.id}')">
+                    PDF Invoice
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+let ACTIVE_DELIVERY_METHOD_TAB = 'cloud_link';
+
+function generateStrongEvoPassphrase() {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const seg = (n) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `EVO-${seg(4)}-${seg(4)}-${seg(4)}-${seg(4)}`;
+}
+
+function ensureThreeMethodDeliverablesSeeded() {
+  if (!APP_STATE || !APP_STATE.bookings) return;
+  const isPrivileged = SESSION_ROLE === 'studio' || SESSION_ROLE === 'admin';
+  APP_STATE.bookings.forEach((bk) => {
+    if (bk.id === 'bk-101') {
+      bk.check_in_pin = bk.check_in_pin || '7492';
+      bk.delivery_mode = bk.delivery_mode || 'cloud_link';
+      bk.delivery_file_label = bk.delivery_file_label || 'Kadaloram_Trailer_Atmos_7.1.4_Master (18.4 GB)';
+      bk.preview_url = bk.preview_url || 'https://vimeo.com/showcase/atmos-reel';
+      if (isPrivileged || bk.status === 'completed') {
+        bk.master_url = bk.master_url || 'https://vimeo.com/showcase/atmos-reel';
+        bk.handoff_voucher = bk.handoff_voucher || 'EVO-8810-9K4M-7X2W-5B3Q';
+      }
+    } else if (bk.id === 'bk-102') {
+      bk.check_in_pin = bk.check_in_pin || '3815';
+      bk.delivery_mode = bk.delivery_mode || 'browser_file';
+      bk.delivery_file_label = bk.delivery_file_label || 'MadrasNights_Ep3_24bit_WAV_Stems (4.2 GB)';
+      bk.preview_url = bk.preview_url || 'https://vimeo.com/showcase/atmos-reel';
+      if (isPrivileged || bk.status === 'completed') {
+        bk.master_url = bk.master_url || 'https://vimeo.com/showcase/atmos-reel';
+        bk.handoff_voucher = bk.handoff_voucher || 'EVO-4920-3P8Q-5M7K-2N9X';
+      }
+    } else if (bk.id === 'bk-103') {
+      bk.check_in_pin = bk.check_in_pin || '6204';
+      bk.delivery_mode = bk.delivery_mode || 'physical_hdd';
+      bk.delivery_file_label = bk.delivery_file_label || 'Veyil_4K_DI_ProRes4444_Master (310 GB on Client SSD)';
+      bk.preview_url = bk.preview_url || 'https://youtube.com/@chromadi-showreel';
+      if (isPrivileged || bk.status === 'completed') {
+        bk.master_url = bk.master_url || 'Physical Drive Hand-Off: Client Samsung T7 Shield 2TB SSD';
+        bk.handoff_voucher = bk.handoff_voucher || 'EVO-7741-6W2N-9R4K-8P1M';
+      }
+    } else {
+      bk.check_in_pin = bk.check_in_pin || '5190';
+    }
+  });
+}
+
+function resetThreeMethodDemoToPending() {
+  if (!APP_STATE || !APP_STATE.bookings) return;
+  ensureThreeMethodDeliverablesSeeded();
+  APP_STATE.bookings.forEach((bk) => {
+    if (bk.id === 'bk-101') {
+      bk.status = 'confirmed';
+      bk.estimated_amount = 8100;
+      bk.advance_paid = 810;
+      bk.balance_due = 7290;
+      bk.delivery_mode = 'cloud_link';
+    } else if (bk.id === 'bk-102') {
+      bk.status = 'confirmed';
+      bk.estimated_amount = 1800;
+      bk.advance_paid = 180;
+      bk.balance_due = 1620;
+      bk.delivery_mode = 'browser_file';
+    } else if (bk.id === 'bk-103') {
+      bk.status = 'confirmed';
+      bk.estimated_amount = 6000;
+      bk.advance_paid = 600;
+      bk.balance_due = 5400;
+      bk.delivery_mode = 'physical_hdd';
+    }
+  });
+  saveLocalStore(APP_STATE);
+  renderAll();
+  showToast('Reset all 3 Demo Bookings so you can test Counter QR, Cloud Link, and 14-Char Key Handoff!');
+}
+
+async function copyGeneratedVoucher(codeStr) {
+  try {
+    await navigator.clipboard.writeText(codeStr);
+    showToast(`Copied 14-char key (${codeStr}) — paste directly into Keka / 7-Zip (zero typo risk!)`);
+  } catch (e) {
+    prompt('Copy this auto-generated 14-character release key:', codeStr);
+  }
+}
+
+function regenerateBookingVoucher(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  bk.handoff_voucher = generateStrongEvoPassphrase();
+  saveLocalStore(APP_STATE);
+  renderDeliverOutputModalBody(bookingId);
+  showToast(`Generated new 14-character key: ${bk.handoff_voucher}`);
+}
+
+function openDeliverySimulatorModal(bookingId) {
+  ensureThreeMethodDeliverablesSeeded();
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId) || APP_STATE.bookings[0];
+  if (!bk) return;
+
+  const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
+  const isPaid = bk.status === 'completed' || remBalance === 0;
+  const voucher = bk.handoff_voucher || 'EVO-4920-3P8Q-5M';
+  const isSSD = bk.delivery_mode === 'physical_hdd';
+
+  const body = document.getElementById('deliverOutputModalBody') || document.getElementById('invoicePrintContent');
+  if (!body) return;
+
+  body.innerHTML = `
+    <div class="card-box" style="background:${isSSD ? '#fffbeb' : '#f5f3ff'}; border-color:${isSSD ? '#fde68a' : '#ddd6fe'}; box-shadow:none; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:0.72rem; font-weight:800; color:${isSSD ? '#b45309' : '#6d28d9'}; text-transform:uppercase;">
+          ${isSSD ? '💽 Physical SSD Counter QR or 14-Char Key Handoff' : '📦 Cloud / WhatsApp Package + 14-Char Release Key'}
+        </span>
+        <span class="tag" style="background:#fff; font-weight:800; color:${isPaid ? '#047857' : '#b45309'};">
+          ${isPaid ? '✓ Final Bill Settled' : `Final Balance Due: ₹${remBalance.toLocaleString('en-IN')}`}
+        </span>
+      </div>
+      <div style="font-weight:800; font-size:0.9rem; margin-top:4px;">
+        ${escapeHtml(bk.delivery_file_label || 'Studio Master Package')}
+      </div>
+      <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+        Booking #${bk.booking_code} · Arrival Check-In PIN: <strong>${escapeHtml(bk.check_in_pin || '7492')}</strong>
+      </div>
+    </div>
+
+    ${
+      isSSD && !isPaid
+        ? `<div class="card-box" style="background:#ecfdf5; border-color:#a7f3d0; box-shadow:none; margin-bottom:12px;">
+            <div style="font-size:0.72rem; font-weight:800; color:#047857; text-transform:uppercase;">
+              ⚡ Recommended In-Studio Fast Track (Saves 2+ Hours of Archiving 310 GB)
+            </div>
+            <div style="font-size:0.78rem; color:#065f46; margin-top:3px;">
+              Standing at the studio desk? Click <strong>Pay Final Bill Now</strong> below via UPI QR so the engineer can copy the raw 310 GB folder straight to your SSD without waiting to archive it!
+            </div>
+          </div>`
+        : ''
+    }
+
+    <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:12px;">
+      <div style="font-size:0.74rem; font-weight:800; text-transform:uppercase; color:var(--text-secondary); margin-bottom:6px;">
+        Step 1: Server-Gated 14-Character Release Key Status
+      </div>
+      ${
+        isPaid
+          ? `<div style="padding:10px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:0.8rem; color:#065f46; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <div>
+                ✅ <strong>Final Bill Settled!</strong> App-Generated 14-Char Key:
+                <span style="font-family:monospace; font-size:0.95rem; font-weight:800; background:#fff; padding:2px 8px; border-radius:6px; margin-left:4px; border:1px solid #6ee7b7;">${voucher}</span>
+              </div>
+              <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem; background:#fff;" onclick="copyGeneratedVoucher('${voucher}')">
+                Copy Key
+              </button>
+            </div>`
+          : `<div style="padding:10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:0.8rem; color:#92400e;">
+              ⏳ <strong>Held on Server Until Final Bill Settlement:</strong> <code>EVO-••••-••••-••</code> — Settle the final balance (<strong>₹${remBalance.toLocaleString('en-IN')}</strong>) to release the key.
+            </div>`
+      }
+    </div>
+
+    <div class="form-row">
+      <label>Step 2: Enter 14-Character Key to Verify Master Deliverable</label>
+      <div style="display:flex; gap:8px;">
+        <input
+          type="text"
+          id="simVoucherInput"
+          class="field"
+          value="${isPaid ? voucher : ''}"
+          placeholder="Try typing EVO-1111 before paying, or pay to auto-fill!"
+          style="font-family:monospace; font-weight:800; font-size:0.9rem;"
+        />
+        <button type="button" class="btn btn-emerald" onclick="verifySimulatorVoucher('${bk.id}')">
+          Verify →
+        </button>
+      </div>
+    </div>
+
+    <div id="simVoucherResultBox" style="margin-top:10px;"></div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-ghost" style="font-size:0.72rem; padding:5px 9px;" onclick="openDeliverySimulatorModal('bk-102')">
+          Test Method 2 (Package)
+        </button>
+        <button type="button" class="btn btn-ghost" style="font-size:0.72rem; padding:5px 9px;" onclick="openDeliverySimulatorModal('bk-103')">
+          Test Method 3 (Physical SSD)
+        </button>
+      </div>
+      ${
+        !isPaid
+          ? `<button type="button" class="btn btn-emerald" onclick="closeModal('deliverOutputModal'); openPayBalanceModal('${bk.id}');">
+              Pay Final Bill (₹${remBalance.toLocaleString('en-IN')}) Now →
+            </button>`
+          : `<button type="button" class="btn btn-ghost" onclick="closeModal('deliverOutputModal')">Done</button>`
+      }
+    </div>
+  `;
+
+  document.getElementById('deliverOutputModal')?.classList.add('open');
+}
+
+function verifySimulatorVoucher(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  const entered = (document.getElementById('simVoucherInput')?.value || '').trim().toUpperCase();
+  const box = document.getElementById('simVoucherResultBox');
+  if (!bk || !box) return;
+
+  const expected = (bk.handoff_voucher || 'EVO-4920-3P8Q-5M').toUpperCase();
+  if (entered === expected) {
+    box.innerHTML = `
+      <div style="padding:12px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:0.8rem;">
+        <div style="font-weight:800; font-size:0.88rem; margin-bottom:4px;">
+          ✅ 14-Character Key Verified (${expected})!
+        </div>
+        <div style="margin-bottom:6px;">
+          <strong>${escapeHtml(bk.delivery_file_label)}</strong> is verified and ready for your NLE / DAW timeline.
+        </div>
+        <div style="font-family:monospace; font-size:0.74rem; background:#fff; padding:8px; border-radius:6px; border:1px solid #a7f3d0;">
+          Manifest #${bk.booking_code} · 24-bit WAV / 4K ProRes 4444 Checksum OK
+        </div>
+      </div>
+    `;
+  } else {
+    box.innerHTML = `
+      <div style="padding:12px; border-radius:10px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:0.8rem;">
+        <strong>Key Not Matched:</strong> Entered <code>${escapeHtml(entered || '(empty)')}</code>. Complete the final bill settlement in Evostudio to receive the server-released 14-character key.
+      </div>
+    `;
+  }
+}
+
+function openDeliverOutputModal(bookingId, initialMode) {
+  ensureThreeMethodDeliverablesSeeded();
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId) || APP_STATE.bookings[0];
+  if (!bk) return;
+  ACTIVE_DELIVERY_METHOD_TAB = initialMode || bk.delivery_mode || 'cloud_link';
+  renderDeliverOutputModalBody(bk.id);
+  document.getElementById('deliverOutputModal').classList.add('open');
+}
+
+function switchDeliverMethodTab(bookingId, mode) {
+  ACTIVE_DELIVERY_METHOD_TAB = mode;
+  renderDeliverOutputModalBody(bookingId);
+}
+
+async function verifyStudioCheckInPin(bookingId, inputElId) {
+  if (typeof ensureThreeMethodDeliverablesSeeded === 'function') {
+    ensureThreeMethodDeliverablesSeeded();
+  }
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  const entered = (document.getElementById(inputElId)?.value || '').trim();
+  if (!entered) {
+    showToast('Please enter the 4-digit Creator Arrival PIN.');
+    return;
+  }
+
+  try {
+    const res = await apiCall('/api/bookings/check-in', {
+      booking_id: bookingId,
+      pin: entered,
+      selected_date: APP_STATE.selected_date,
+    });
+    if (res && res.bookings) {
+      APP_STATE = res;
+    } else {
+      bk.checked_in = 1;
+      if (bk.status === 'requested') bk.status = 'confirmed';
+      saveLocalStore(APP_STATE);
+    }
+    renderAll();
+    if (document.getElementById('deliverOutputModal')?.classList.contains('open')) {
+      renderDeliverOutputModalBody(bookingId);
+    }
+    showToast(`✓ Creator Arrival Verified (PIN ${entered})! 10% Token released & false No-Show blocked.`);
+  } catch (err) {
+    showToast(err.message || `Invalid Check-In PIN (${entered}). Ask the Creator for their 4-digit Arrival PIN.`);
+  }
+}
+
+function renderDeliverOutputModalBody(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  const body = document.getElementById('deliverOutputModalBody');
+  if (!bk || !body) return;
+
+  const mode = ACTIVE_DELIVERY_METHOD_TAB;
+  if (!bk.handoff_voucher || bk.handoff_voucher.length < 12) {
+    bk.handoff_voucher = generateStrongEvoPassphrase();
+  }
+  const voucher = bk.handoff_voucher;
+  const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
+  const isCheckedIn = Boolean(bk.checked_in || bk.status === 'completed');
+
+  body.innerHTML = `
+    <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:12px; padding:10px 12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <div style="font-weight:800; font-size:0.88rem;">${escapeHtml(bk.creator_project)}</div>
+        ${
+          isCheckedIn
+            ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
+                ✓ Client Checked In (PIN ${escapeHtml(bk.check_in_pin || '7492')})
+              </span>`
+            : `<div style="display:flex; align-items:center; gap:6px;">
+                <input
+                  type="text"
+                  id="modalCheckInPin_${bk.id}"
+                  class="field"
+                  maxlength="4"
+                  placeholder="4-Digit PIN"
+                  style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:monospace; font-weight:800; text-align:center;"
+                />
+                <button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="verifyStudioCheckInPin('${bk.id}', 'modalCheckInPin_${bk.id}')">
+                  Verify Check-In
+                </button>
+              </div>`
+        }
+      </div>
+      <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+        Client: <strong>${escapeHtml(bk.creator_name)}</strong> · 10% Token Paid: ₹${bk.advance_paid.toLocaleString('en-IN')} · Current Balance Due: <strong style="color:var(--brand);">₹${remBalance.toLocaleString('en-IN')}</strong>
+      </div>
+    </div>
+
+    <!-- EDITABLE FINAL SESSION BILL (Supports Session Overruns / Extra Hours / Discounts) -->
+    <div class="card-box" style="background:#fffbeb; border-color:#fde68a; box-shadow:none; margin-bottom:12px; padding:10px 12px;">
+      <div style="font-size:0.72rem; font-weight:800; color:#92400e; text-transform:uppercase; margin-bottom:6px;">
+        ⚡ Editable Final Session Bill (Adjust for Overtime Hours or Early Wrap)
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Final Total Session Value (₹)</label>
+          <input type="number" id="delivFinalBillInput" class="field" value="${bk.estimated_amount}" style="background:#fff; font-weight:800;" />
+        </div>
+        <div>
+          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Overtime / Final Bill Note</label>
+          <input type="text" id="delivOvertimeNote" class="field" value="${escapeHtml(bk.notes || 'Standard call sheet hours')}" style="background:#fff;" />
+        </div>
+      </div>
+    </div>
+
+    <!-- ⚡ EvoTrap (Copy-on-Export AES-256-GCM) STATUS BOX -->
+    <div class="card-box" style="background:#0f172a; border-color:#334155; box-shadow:none; margin-bottom:12px; padding:10px 12px; color:#f8fafc;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <div style="font-size:0.75rem; font-weight:800; color:#38bdf8; text-transform:uppercase; display:flex; align-items:center; gap:6px;">
+          ⚡ EvoTrap (Copy-on-Export AES-256-GCM Cinema Locker)
+        </div>
+        ${
+          bk.evotrap_locked
+            ? `<span class="tag" style="background:rgba(239, 68, 68, 0.2); color:#fca5a5; border-color:#ef4444; font-weight:800; font-family:monospace;">
+                🔒 EXPORTED & LOCKED (${bk.evotrap_file_count || 1} files)
+              </span>`
+            : `<span class="tag" style="background:rgba(148, 163, 184, 0.15); color:#94a3b8; border-color:#475569; font-weight:700;">
+                Ready to Export
+              </span>`
+        }
+      </div>
+      <div style="font-size:0.74rem; color:#cbd5e1; margin-bottom:6px;">
+        ${
+          bk.evotrap_locked
+            ? `Encrypted .evotrap package generated with 20-char KDM key <code style="color:#6ee7b7; font-family:monospace; font-weight:800;">${escapeHtml(voucher)}</code>. Client balance: <strong>₹${remBalance.toLocaleString('en-IN')}</strong>. Original master files untouched.`
+            : `Non-destructively export to client SSD with AES-256-GCM. Original master files remain 100% untouched:`
+        }
+      </div>
+      <div style="display:flex; gap:6px; align-items:center; background:#020617; border:1px solid #1e293b; border-radius:6px; padding:6px 10px;">
+        <code style="font-family:monospace; font-size:0.73rem; color:#34d399; flex:1; overflow-x:auto; white-space:nowrap;">
+          python3 evotrap.py export "&lt;SOURCE_MASTER&gt;" "&lt;CLIENT_SSD&gt;" --booking ${bk.id}
+        </code>
+        <button type="button" class="btn btn-ghost" style="padding:2px 8px; font-size:0.68rem; background:#1e293b; color:#f8fafc; border-color:#334155; flex-shrink:0;" onclick="navigator.clipboard.writeText('python3 evotrap.py export &quot;&lt;SOURCE_MASTER&gt;&quot; &quot;&lt;CLIENT_SSD&gt;&quot; --booking ${bk.id}'); showToast('Copied EvoTrap CLI Command!');">
+          📋 Copy
+        </button>
+      </div>
+      <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:0.7rem; color:#94a3b8;">Prefer GUI with native Finder picker?</span>
+        <a href="/evotrap.html?booking=${bk.id}" target="_blank" rel="noopener" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem; text-decoration:none; display:inline-flex; align-items:center; gap:6px; border-radius:6px; font-weight:700;">
+          🚀 Open EvoTrap Desktop UI →
+        </a>
+      </div>
+    </div>
+
+    <div class="role-tabs" style="margin-bottom:12px;">
+      <button type="button" class="role-tab ${mode === 'physical_hdd' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'physical_hdd')">
+        1. Counter QR (Physical SSD)
+      </button>
+      <button type="button" class="role-tab ${mode === 'cloud_link' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'cloud_link')">
+        2. Cloud Link (Remote)
+      </button>
+      <button type="button" class="role-tab ${mode === 'browser_file' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'browser_file')">
+        3. EvoTrap KDM Export (AES-256)
+      </button>
+    </div>
+
+    <div class="form-row">
+      <label>Deliverable File Name & Size</label>
+      <input type="text" id="delivFileLabel" class="field" value="${escapeHtml(bk.delivery_file_label || '')}" />
+    </div>
+
+    ${
+      mode === 'cloud_link'
+        ? `
+        <div class="form-row">
+          <label>Watermarked Preview Link (Client Can Watch Anytime)</label>
+          <input type="text" id="delivPreviewUrl" class="field" value="${escapeHtml(bk.preview_url || 'https://vimeo.com/showcase/atmos-reel')}" />
+        </div>
+        <div class="form-row">
+          <label>Master Download Link (Server-Gated Until Final Bill Is Paid)</label>
+          <input type="text" id="delivMasterUrl" class="field" value="${escapeHtml(bk.master_url || 'https://vimeo.com/showcase/atmos-reel')}" />
+        </div>
+      `
+        : `
+        <div class="form-row">
+          <label>App-Generated 20-Char KDM Key (Read-Only — For EvoTrap AES-256-GCM / 7-Zip / Keka)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="delivVoucherInput" class="field" value="${escapeHtml(voucher)}" readonly style="font-family:monospace; font-weight:800; background:var(--surface-2); color:#047857;" />
+            <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
+              📋 Copy Key
+            </button>
+            <button type="button" class="btn btn-ghost" style="flex-shrink:0;" onclick="regenerateBookingVoucher('${bk.id}')">
+              ↻ New
+            </button>
+          </div>
+          <div style="font-size:0.7rem; color:var(--text-secondary); margin-top:4px;">
+            ${
+              mode === 'physical_hdd'
+                ? '💡 Flow 1: If client is in the studio, scan & pay via Counter UPI QR before copying — 0 encryption needed!'
+                : '💡 Flow 3: EvoTrap Copy-on-Export writes encrypted .evotrap files to client SSD with this 20-char KDM key.'
+            }
+          </div>
+        </div>
+      `
+    }
+
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+      <button type="button" class="btn btn-ghost" onclick="closeModal('deliverOutputModal')">Cancel</button>
+      <button type="button" class="btn btn-emerald" onclick="saveStudioDeliverableConfig('${bk.id}')">
+        Save Final Bill & Delivery Setup →
+      </button>
+    </div>
+  `;
+}
+
+async function saveStudioDeliverableConfig(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  const mode = ACTIVE_DELIVERY_METHOD_TAB;
+  const newTotal = Number(document.getElementById('delivFinalBillInput')?.value || bk.estimated_amount);
+  const note = (document.getElementById('delivOvertimeNote')?.value || '').trim();
+  const lbl = (document.getElementById('delivFileLabel')?.value || '').trim();
+  const prev = (document.getElementById('delivPreviewUrl')?.value || '').trim();
+  const mast = (document.getElementById('delivMasterUrl')?.value || '').trim();
+  const vc = (document.getElementById('delivVoucherInput')?.value || '').trim();
+
+  try {
+    const res = await apiCall('/api/bookings/configure-delivery', {
+      booking_id: bookingId,
+      delivery_mode: mode,
+      delivery_file_label: lbl,
+      preview_url: prev,
+      master_url: mast,
+      handoff_voucher: vc,
+      adjusted_total_amount: newTotal,
+      overtime_notes: note,
+      selected_date: APP_STATE.selected_date,
+    });
+    if (res && res.bookings) {
+      APP_STATE = res;
+    } else {
+      bk.delivery_mode = mode;
+      if (newTotal >= bk.advance_paid) {
+        bk.estimated_amount = newTotal;
+        bk.balance_due = Math.max(0, newTotal - bk.advance_paid);
+      }
+      if (note) bk.notes = note;
+      if (lbl) bk.delivery_file_label = lbl;
+      if (prev) bk.preview_url = prev;
+      if (mast) bk.master_url = mast;
+      if (vc) bk.handoff_voucher = vc;
+      saveLocalStore(APP_STATE);
+    }
+    closeModal('deliverOutputModal');
+    renderAll();
+    const updatedBk = (APP_STATE.bookings || []).find((b) => b.id === bookingId) || bk;
+    showToast(`Saved Final Bill (₹${updatedBk.estimated_amount.toLocaleString('en-IN')}) & delivery setup for #${updatedBk.booking_code}`);
+  } catch (err) {
+    alert(err.message || 'Could not save delivery setup');
+  }
+}
+
+// ============================================================================
+// PAY REMAINING 90% BALANCE IN-APP & STAR RATING MODALS
+// ============================================================================
+function setStarRating(stars) {
+  ACTIVE_STAR_RATING = stars;
+  document.querySelectorAll('.star-btn').forEach((btn) => {
+    const val = Number(btn.getAttribute('data-star'));
+    btn.classList.toggle('active', val <= stars);
+  });
+}
+
+function openPayBalanceModal(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  const st = APP_STATE.studios.find((s) => s.id === bk.studio_id);
+  const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
+
+  const subtotal = (bk.subtotal_amount || bk.estimated_amount) - (bk.discount_amount || 0);
+  const gstAmount = isGst ? Math.round(subtotal * 0.18) : 0;
+  const grandTotal = subtotal + gstAmount;
+  const tokenPaid = bk.advance_paid || 0;
+  const balanceBeforeTds = Math.max(0, grandTotal - tokenPaid);
+  const ptsToEarn = Math.max(50, Math.round(grandTotal / 50));
+  ACTIVE_STAR_RATING = 5;
+
+  const body = document.getElementById('payBalanceModalBody');
+
+  window._updatePayBalanceTds = function() {
+    const rateVal = parseFloat(document.getElementById('payBalanceTdsRate')?.value || '0');
+    const tdsAmount = rateVal > 0 ? Math.round(subtotal * rateVal) : 0;
+    const payableNow = Math.max(0, balanceBeforeTds - tdsAmount);
+
+    const tdsLine = document.getElementById('payBalanceTdsLine');
+    if (tdsLine) {
+      if (tdsAmount > 0) {
+        tdsLine.style.display = 'flex';
+        tdsLine.innerHTML = `
+          <span>Less: Corporate TDS (${(rateVal * 100).toFixed(0)}% under Sec 194C/J)</span>
+          <span>-₹${tdsAmount.toLocaleString('en-IN')}</span>
+        `;
+      } else {
+        tdsLine.style.display = 'none';
+      }
+    }
+
+    const panBox = document.getElementById('payBalanceTdsPanBox');
+    if (panBox) {
+      panBox.style.display = rateVal > 0 ? 'block' : 'none';
+    }
+
+    const payNowEl = document.getElementById('payBalancePayableNow');
+    if (payNowEl) {
+      payNowEl.textContent = `₹${payableNow.toLocaleString('en-IN')}`;
+    }
+
+    const isHighValue = payableNow > 100000;
+    const smartCollectBox = document.getElementById('payBalanceSmartCollectBox');
+    const standardUpiBox = document.getElementById('payBalanceStandardUpiBox');
+    const payBtn = document.getElementById('payBalanceSubmitBtn');
+
+    if (smartCollectBox && standardUpiBox && payBtn) {
+      if (isHighValue) {
+        smartCollectBox.style.display = 'block';
+        standardUpiBox.style.display = 'none';
+        payBtn.textContent = `Confirm Smart Collect RTGS Settlement (₹${payableNow.toLocaleString('en-IN')}) →`;
+        payBtn.className = 'btn btn-brand';
+      } else {
+        smartCollectBox.style.display = 'none';
+        standardUpiBox.style.display = 'block';
+        payBtn.textContent = `Pay ₹${payableNow.toLocaleString('en-IN')} via UPI & Complete →`;
+        payBtn.className = 'btn btn-emerald';
+      }
+    }
+  };
+
+  body.innerHTML = `
+    <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:14px;">
+      <div style="font-weight:800; font-size:0.94rem;">${escapeHtml(st?.name || 'Studio Session')} — ${escapeHtml(bk.room_name)}</div>
+      <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
+        Project: <strong>${escapeHtml(bk.creator_project)}</strong> · ${bk.booking_date} (${formatHourList(bk.slot_hours)})
+      </div>
+      <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:0.8rem;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <span style="color:var(--text-secondary);">Taxable Session Subtotal</span>
+          <strong>₹${subtotal.toLocaleString('en-IN')}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <span style="color:var(--text-secondary);">${isGst ? 'GST (18% On Taxable Value)' : 'GST (0% — Bill of Supply)'}</span>
+          <strong>₹${gstAmount.toLocaleString('en-IN')}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-weight:700;">
+          <span>Grand Total Session Value</span>
+          <span>₹${grandTotal.toLocaleString('en-IN')}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px; color:var(--brand);">
+          <span>Less: 10% Confirmation Token Already Paid</span>
+          <span>-₹${tokenPaid.toLocaleString('en-IN')}</span>
+        </div>
+        <div id="payBalanceTdsLine" style="display:none; justify-content:space-between; margin-bottom:4px; color:#d97706; font-weight:700;">
+        </div>
+        <div style="display:flex; justify-content:space-between; font-size:0.95rem; font-weight:800; padding-top:6px; border-top:1px solid var(--border);">
+          <span>Net Balance Payable Now</span>
+          <span id="payBalancePayableNow" style="color:var(--brand);">₹${balanceBeforeTds.toLocaleString('en-IN')}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Corporate TDS Deduction Selector -->
+    <div class="card-box" style="margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; padding:12px;">
+      <div style="font-weight:700; font-size:0.82rem; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+        <span>Corporate / Production TDS Deduction</span>
+        <span class="tag" style="font-size:0.65rem;">Sec 194C / 194J</span>
+      </div>
+      <div class="form-row" style="margin-bottom:8px;">
+        <select id="payBalanceTdsRate" class="select-field" style="font-size:0.8rem;" onchange="window._updatePayBalanceTds()">
+          <option value="0">Individual / No TDS Deduction (0%)</option>
+          <option value="0.02">Section 194C — Production / Contractor (2% TDS on Taxable Subtotal)</option>
+          <option value="0.10">Section 194J — Professional / Technical (10% TDS on Taxable Subtotal)</option>
+        </select>
+      </div>
+      <div id="payBalanceTdsPanBox" style="display:none;">
+        <div class="form-row" style="margin-bottom:0;">
+          <label style="font-size:0.75rem;">Company / Deductor PAN or TAN (Required for TDS Credit):</label>
+          <input
+            type="text"
+            id="payBalanceTdsPan"
+            class="field"
+            maxlength="10"
+            placeholder="e.g. AABCM1234K"
+            style="text-transform:uppercase; font-family:monospace; font-weight:700; font-size:0.82rem;"
+          />
+        </div>
+        <div style="font-size:0.7rem; color:var(--text-secondary); margin-top:4px;">
+          Under CBDT Circular 23/2017, TDS is computed strictly on the base taxable value excluding GST. Deliverable locks will release immediately upon settling the net payable balance.
+        </div>
+      </div>
+    </div>
+
+    <!-- Smart Collect vs Standard UPI container -->
+    <div id="payBalanceSmartCollectBox" style="display:none; margin-bottom:14px; background:linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border:1px solid #93c5fd; border-radius:10px; padding:12px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+        <span style="font-size:0.75rem; font-weight:800; color:#1e40af; text-transform:uppercase;">⚡ Razorpay Smart Collect — Virtual Account</span>
+        <span class="tag" style="background:#bfdbfe; color:#1e3a8a; border:none; font-weight:700;">RTGS / NEFT / IMPS</span>
+      </div>
+      <div style="font-size:0.74rem; color:#1e3a8a; margin-bottom:8px;">
+        NPCI restricts standard consumer UPI payments to <strong>₹1,00,000 per transaction</strong>. For high-value cinema productions, transfer directly via Corporate NetBanking / RTGS to this unique session escrow account:
+      </div>
+      <div style="background:#ffffff; border-radius:8px; padding:10px; font-size:0.78rem; border:1px solid #bfdbfe;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+          <span style="color:var(--text-secondary);">Virtual Account Number:</span>
+          <strong style="font-family:monospace; letter-spacing:0.04em;">EVO2026${bk.booking_code.replace(/[^A-Za-z0-9]/g, '')}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+          <span style="color:var(--text-secondary);">IFSC Code:</span>
+          <strong style="font-family:monospace;">RAZR0000001</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+          <span style="color:var(--text-secondary);">Beneficiary Name:</span>
+          <strong>Evostudio Payments — Client Escrow</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between;">
+          <span style="color:var(--text-secondary);">Escrow Bank:</span>
+          <strong>RBL Bank / Razorpay Route</strong>
+        </div>
+      </div>
+    </div>
+
+    <div id="payBalanceStandardUpiBox" class="bms-club-banner" style="padding:10px 12px; margin-bottom:14px;">
+      <div style="font-size:0.76rem; color:#78350f;">
+        <strong>Instant EvoClub Reward:</strong> Completing this payment in-app credits <strong>+${ptsToEarn} EvoPoints</strong> to your wallet and issues your official tax invoice / bill of supply automatically!
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label>Rate Your Studio Experience (1 to 5 Stars)</label>
+      <div class="star-picker">
+        ${[1, 2, 3, 4, 5]
+          .map(
+            (n) => `
+            <button type="button" class="star-btn ${n <= 5 ? 'active' : ''}" data-star="${n}" onclick="setStarRating(${n})">
+              ${n} ★
+            </button>
+          `
+          )
+          .join('')}
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label>Creator Review Note (Optional)</label>
+      <input
+        type="text"
+        id="payBalanceReviewInput"
+        class="field"
+        placeholder="e.g., Great acoustic isolation and fast Pro Tools stem bounce!"
+      />
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+      <button class="btn btn-ghost" onclick="closeModal('payBalanceModal')">Cancel</button>
+      <button id="payBalanceSubmitBtn" class="btn btn-emerald" onclick="submitPayBookingBalance('${bk.id}')">
+        Pay ₹${balanceBeforeTds.toLocaleString('en-IN')} via UPI & Complete →
+      </button>
+    </div>
+  `;
+
+  document.getElementById('payBalanceModal').classList.add('open');
+  window._updatePayBalanceTds();
+}
+
+async function submitPayBookingBalance(bookingId) {
+  const comment = document.getElementById('payBalanceReviewInput')?.value || '';
+  const tdsRate = parseFloat(document.getElementById('payBalanceTdsRate')?.value || '0');
+  const tdsPan = (document.getElementById('payBalanceTdsPan')?.value || '').trim().toUpperCase();
+
+  if (tdsRate > 0 && !tdsPan) {
+    alert('Please enter your Company / Deductor PAN or TAN to claim TDS deduction credit.');
+    return;
+  }
+
+  try {
+    const data = await apiCall('/api/bookings/pay-balance', {
+      booking_id: bookingId,
+      rating: ACTIVE_STAR_RATING,
+      review_comment: comment,
+      tds_rate: tdsRate,
+      tds_pan: tdsPan,
+      selected_date: APP_STATE.selected_date,
+    });
+    closeModal('payBalanceModal');
+    APP_STATE = data;
+    renderAll();
+    const keyMsg = data.unlocked_handoff_voucher ? ` · 🔓 Release Key Unlocked: ${data.unlocked_handoff_voucher}` : '';
+    const tdsMsg = data.tds_deducted > 0 ? ` · TDS Deducted: ₹${data.tds_deducted.toLocaleString('en-IN')}` : '';
+    showToast(
+      `Balance Settled! Credited +${data.points_just_awarded} EvoPoints & saved your ${ACTIVE_STAR_RATING}★ review.${tdsMsg}${keyMsg}`
+    );
+  } catch (e) {
+    alert(e.message || 'Could not process balance payment');
+  }
+}
+
+function openRateStudioModal(studioId, bookingId = null) {
+  const st = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
+  const bk = bookingId ? APP_STATE.bookings.find((b) => b.id === bookingId) : null;
+  ACTIVE_STAR_RATING = 5;
+
+  const body = document.getElementById('rateStudioModalBody');
+  body.innerHTML = `
+    <div style="margin-bottom:12px;">
+      <div style="font-weight:800; font-size:0.95rem;">${escapeHtml(st.name)} (${escapeHtml(st.locality)})</div>
+      <div style="font-size:0.75rem; color:var(--text-secondary);">Current Studio Rating: ★ ${st.rating} (${st.review_count} reviews)</div>
+    </div>
+
+    <div class="form-row">
+      <label>Select Star Rating</label>
+      <div class="star-picker">
+        ${[1, 2, 3, 4, 5]
+          .map(
+            (n) => `
+            <button type="button" class="star-btn ${n <= 5 ? 'active' : ''}" data-star="${n}" onclick="setStarRating(${n})">
+              ${n} ★
+            </button>
+          `
+          )
+          .join('')}
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label>Your Name / Production House</label>
+      <input type="text" id="rateCreatorName" class="field" value="${escapeHtml(APP_STATE.wallet?.full_name || 'Karthik Subbaraj')}" />
+    </div>
+
+    <div class="form-row">
+      <label>Project / Film Title</label>
+      <input type="text" id="rateProjectTitle" class="field" value="${escapeHtml(bk?.creator_project || 'Feature Film Post Session')}" />
+    </div>
+
+    <div class="form-row">
+      <label>Your Experience (Acoustics, Engineer, Equipment)</label>
+      <input type="text" id="rateCommentInput" class="field" placeholder="e.g., Crystal clear Neumann U87 chain and zero metro noise." />
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+      <button class="btn btn-ghost" onclick="closeModal('rateStudioModal')">Cancel</button>
+      <button class="btn btn-emerald" onclick="submitStudioRating('${st.id}', '${bookingId || ''}')">
+        Submit ★ Review →
+      </button>
+    </div>
+  `;
+
+  document.getElementById('rateStudioModal').classList.add('open');
+}
+
+async function submitStudioRating(studioId, bookingId) {
+  const creator_name = document.getElementById('rateCreatorName')?.value || 'Karthik Subbaraj';
+  const creator_project = document.getElementById('rateProjectTitle')?.value || 'Post-Production Session';
+  const comment =
+    document.getElementById('rateCommentInput')?.value ||
+    'Excellent acoustics, calibrated monitoring, and smooth workflow.';
+
+  APP_STATE = await apiCall('/api/studios/rate', {
+    studio_id: studioId,
+    booking_id: bookingId || null,
+    creator_name,
+    creator_project,
+    rating: ACTIVE_STAR_RATING,
+    comment,
+    selected_date: APP_STATE.selected_date,
+  });
+  closeModal('rateStudioModal');
+  renderAll();
+  showToast(`Thank you! Your ${ACTIVE_STAR_RATING}★ review has been published.`);
+}
+
+// ============================================================================
+// 5. CREATOR VIEW 3: DEDICATED EVOCLUB LOYALTY & PERK PASS PAGE
+// ============================================================================
+function renderCreatorLoyaltyPage() {
+  const container = document.getElementById('creatorLoyaltyContent');
+  if (!container || !APP_STATE) return;
+
+  const w = APP_STATE.wallet || { loyalty_points: 620, loyalty_tier: 'Gold' };
+
+  container.innerHTML = `
+    <div class="bms-club-banner" style="margin-bottom:20px;">
+      <div>
+        <div style="font-size:0.72rem; font-weight:800; text-transform:uppercase; color:#92400e;">
+          Evostudio <span style="background:#f59e0b; color:#fff; padding:1px 6px; border-radius:4px;">CLUB</span> · ${escapeHtml(w.loyalty_tier)} Member
+        </div>
+        <div style="font-weight:800; font-size:1.3rem; color:#0f172a; margin-top:4px;">
+          ${w.loyalty_points} EvoPoints Available
+        </div>
+        <div style="font-size:0.78rem; color:#78350f;">
+          Earned automatically whenever you pay your 90% session balance in-app or settle a studio GST invoice.
+        </div>
+      </div>
+      <button class="bms-club-btn" onclick="navigateTo('explore')">
+        Book & Redeem →
+      </button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card-box">
+        <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">Available Cross-Studio Perk Passes</h2>
+        ${APP_STATE.loyalty_perks_catalog
+          .map((pk) => {
+            const canRedeem = w.loyalty_points >= pk.points_cost;
+            return `
+              <div class="row-item">
+                <div style="flex:1; min-width:0;">
+                  <div style="font-weight:700; font-size:0.88rem;">
+                    ${escapeHtml(pk.title)}
+                    <span class="tag" style="margin-left:4px; color:var(--gold);">${pk.points_cost} pts</span>
+                  </div>
+                  <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
+                    ${escapeHtml(pk.description)}
+                  </div>
+                </div>
+                <button class="btn ${canRedeem ? 'btn-emerald' : 'btn-ghost'}" onclick="navigateTo('explore'); showToast('Select green slots at any studio and apply this Perk Pass in your Cart!');">
+                  ${canRedeem ? 'Use in Cart →' : `${pk.points_cost} pts`}
+                </button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div class="card-box">
+        <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">EvoPoints Activity Ledger</h2>
+        ${APP_STATE.loyalty_ledger
+          .map(
+            (l) => `
+            <div class="row-item">
+              <div style="flex:1; min-width:0;">
+                <div style="font-weight:600; font-size:0.84rem;">${escapeHtml(l.description)}</div>
+                <div style="font-size:0.74rem; color:var(--text-secondary);">
+                  ${escapeHtml(l.studio_name)} · Ref: ${escapeHtml(l.reference_code)}
+                </div>
+              </div>
+              <strong style="font-size:0.9rem; color:${l.points > 0 ? 'var(--brand)' : 'var(--gold)'};">
+                ${l.points > 0 ? `+${l.points}` : l.points} pts
+              </strong>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// 6. CREATOR VIEW 4: DEDICATED CREATOR PROFILE, PROJECTS & SAVED STUDIOS
+// ============================================================================
+function renderCreatorProfilePage() {
+  const container = document.getElementById('creatorProfileContent');
+  if (!container || !APP_STATE) return;
+
+  const w = APP_STATE.wallet || {};
+  const projects = w.projects || [];
+  const savedIds = w.saved_studios || [];
+  const savedStudios = APP_STATE.studios.filter((s) => savedIds.includes(s.id));
+
+  container.innerHTML = `
+    <div class="card-box" style="margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+        <img
+          src="${escapeHtml(w.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80')}"
+          alt="${escapeHtml(w.full_name)}"
+          style="width:58px; height:58px; border-radius:50%; object-fit:cover; border:2px solid var(--brand);"
+        />
+        <div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <h1 style="font-size:1.18rem; font-weight:800;">${escapeHtml(w.full_name)}</h1>
+            <span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">${escapeHtml(w.loyalty_tier)} Creator</span>
+          </div>
+          <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:2px;">
+            ${escapeHtml(w.role_title || 'Filmmaker')} · <strong>${escapeHtml(w.company_or_channel)}</strong>
+          </div>
+          <p style="font-size:0.76rem; color:var(--text-secondary); margin-top:4px; max-width:540px;">
+            ${escapeHtml(w.bio || '')}
+          </p>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn btn-ghost" onclick="openEditProfileModal()">Edit Profile</button>
+        <button class="btn btn-emerald" onclick="openAddProjectModal()">+ Add Project</button>
+        <button class="btn btn-danger-ghost" onclick="logoutToLoginScreen()">Sign Out</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h2 style="font-size:0.98rem; font-weight:700;">Active Post-Production Projects (${projects.length})</h2>
+          <button class="btn btn-ghost" style="padding:4px 9px; font-size:0.72rem;" onclick="openAddProjectModal()">+ New</button>
+        </div>
+        ${projects
+          .map((p) => {
+            const pct = Math.min(100, Math.round(((p.budget_spent || 0) / Math.max(1, p.budget_allocated)) * 100));
+            return `
+              <div class="row-item" style="flex-direction:column; align-items:stretch; gap:6px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
+                  <div>
+                    <div style="font-weight:700; font-size:0.88rem;">${escapeHtml(p.title)}</div>
+                    <div style="font-size:0.73rem; color:var(--text-secondary);">${escapeHtml(p.format)} · Delivery: ${escapeHtml(p.delivery_date)}</div>
+                  </div>
+                  <span class="pill-open" style="font-size:0.66rem;">${escapeHtml(p.stage)}</span>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:0.73rem; color:var(--text-secondary);">
+                  <span>Spend: ₹${(p.budget_spent || 0).toLocaleString('en-IN')} / ₹${(p.budget_allocated || 0).toLocaleString('en-IN')} (${pct}%)</span>
+                  <a href="#" onclick="navigateTo('explore'); return false;" style="color:var(--brand); font-weight:600;">Book Suite →</a>
+                </div>
+                <div style="height:5px; background:var(--surface-2); border-radius:99px; overflow:hidden;">
+                  <div style="height:100%; width:${pct}%; background:var(--brand);"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div class="card-box">
+        <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">Saved / Shortlisted Studios (${savedStudios.length})</h2>
+        ${
+          savedStudios.length === 0
+            ? `<p style="font-size:0.8rem; color:var(--text-secondary);">Tap the heart icon on any studio card to shortlist it here.</p>`
+            : savedStudios
+                .map(
+                  (st) => `
+              <div class="row-item">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <img src="${escapeHtml(st.cover_photo)}" style="width:44px; height:36px; border-radius:6px; object-fit:cover;" />
+                  <div>
+                    <div style="font-weight:700; font-size:0.84rem;">${escapeHtml(st.name)}</div>
+                    <div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(st.locality)} · ${st.total_available_slots} slots open</div>
+                  </div>
+                </div>
+                <button class="btn btn-ghost" onclick="openStudioShowcaseBySlug('${st.slug}')">Book →</button>
+              </div>
+            `
+                )
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// 7. STUDIO PARTNER OS (With 7-Day Multi-Date Calendar Strip, Phone-Bound Studio & Pro Tool Gating)
+// ============================================================================
+function renderStudioOSPage() {
+  const container = document.getElementById('studioOSContent');
+  if (!container || !APP_STATE) return;
+
+  const studio = APP_STATE.studios.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE.studios[0];
+  if (!studio) return;
+
+  const isFreeTier = studio.subscription_tier === 'free';
+  const studioBookings = APP_STATE.bookings.filter((b) => b.studio_id === studio.id);
+  const studioInvoices = APP_STATE.invoices.filter((i) => i.studio_id === studio.id);
+  const studioPayouts = (APP_STATE.token_payouts || []).filter((p) => p.studio_id === studio.id);
+
+  const totalRevenue = studioInvoices.reduce((acc, i) => acc + i.total_amount, 0);
+  const tokenProtectedTotal = studioPayouts.reduce((acc, p) => acc + p.token_amount, 0);
+
+  const calDays = buildSevenDayCalendarStrip(APP_STATE.selected_date);
+  const calendarControlStripHtml = `
+    <div style="margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+        <div>
+          <span style="font-size:0.74rem; font-weight:800; color:var(--text-secondary); text-transform:uppercase;">
+            Studio Slot Calendar · Active Date: <strong style="color:var(--brand);">${APP_STATE.selected_date}</strong>
+          </span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span style="font-size:0.74rem; color:var(--text-secondary);">Jump to date:</span>
+          <input
+            type="date"
+            class="field"
+            style="width:auto; padding:4px 8px; font-size:0.75rem; font-weight:700;"
+            value="${APP_STATE.selected_date}"
+            onchange="onDateChange(this.value)"
+          />
+        </div>
+      </div>
+      <div class="cal-strip no-scrollbar">
+        ${calDays
+          .map(
+            (d) => `
+            <button type="button" class="cal-day-btn ${d.isActive ? 'active' : ''}" onclick="onDateChange('${d.iso}')">
+              <div class="cal-day-dow">${d.dow}</div>
+              <div class="cal-day-num">${d.label}</div>
+            </button>
+          `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  const proLockBannerHtml = isFreeTier
+    ? `
+      <div class="card-box" style="margin-bottom:16px; background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-color:#f59e0b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div style="max-width:680px;">
+          <div style="font-size:0.7rem; font-weight:800; text-transform:uppercase; color:#92400e;">
+            🔒 Free Plan Studio · ${studio.daily_bookings_count || 0}/1 Daily Booking · ${studio.monthly_bookings_count || 0}/10 Monthly Quota
+          </div>
+          <div style="font-weight:800; font-size:0.98rem; color:#0f172a; margin-top:2px;">
+            Unlock Full Studio Management OS with Pro (₹999/month)
+          </div>
+          <div style="font-size:0.76rem; color:#78350f; margin-top:2px;">
+            Your Free Plan includes your public showcase URL and 1-hour booking/day (max 10/month). Upgrade to <strong>Pro SaaS (₹999/mo)</strong> to unlock multi-date manual slot blocking, booking confirmations, GST invoicing, and unlimited multi-hour sessions.
+          </div>
+        </div>
+        <button class="btn btn-emerald" style="padding:9px 14px; font-size:0.8rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">
+          Upgrade to Pro (₹999/mo) →
+        </button>
+      </div>
+    `
+    : '';
+
+  const roomsControlHtml = studio.rooms
+    .map((rm) => {
+      const cells = rm.slot_grid
+        .map((sl) => {
+          let cls = 'open';
+          let stateText = 'Open';
+          if (sl.status === 'booked') {
+            cls = 'unavailable';
+            stateText = 'Booked';
+          } else if (sl.status === 'blocked') {
+            cls = 'unavailable';
+            stateText = sl.locked_by_free_cap ? '12 AM Reset' : 'Blocked';
+          } else if (sl.status === 'hold') {
+            cls = 'hold';
+            stateText = 'Token Hold';
+          }
+          return `
+            <button
+              type="button"
+              class="slot-cell ${cls}"
+              title="${isFreeTier ? 'Upgrade to Pro (₹999/mo) to manually block/unblock walk-in slots' : `Tap to toggle block/open for ${APP_STATE.selected_date}`}"
+              onclick="studioToggleSlotBlock('${studio.id}', '${rm.id}', ${sl.hour})"
+            >
+              ${sl.display}
+              <span class="slot-state">${stateText}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="suite-card" style="padding:12px; ${isFreeTier ? 'opacity:0.85;' : ''}">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+            <div style="font-weight:700; font-size:0.88rem;">${escapeHtml(rm.name)}</div>
+            <span class="pill-open" style="font-size:0.68rem;">${rm.available_slots_count} / 12 open on ${APP_STATE.selected_date}</span>
+          </div>
+          <div class="slot-matrix">${cells}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const bookingsSectionHtml = `
+    <div class="card-box" style="margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
+        <h2 style="font-size:0.96rem; font-weight:700;">${t('studio_os_title', 'Creator Bookings & Studio Arrival Check-In')}</h2>
+        ${
+          isFreeTier
+            ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Required for Confirm / No-Show</span>`
+            : ''
+        }
+      </div>
+      ${
+        studioBookings.length === 0
+          ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No bookings yet for this facility.</p>`
+          : studioBookings
+              .map((bk) => {
+                const tokenAmt = bk.token_amount || Math.round(bk.estimated_amount * 0.1);
+                const isCheckedIn = Boolean(bk.checked_in || bk.status === 'completed');
+                return `
+                  <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                      <div style="flex:1; min-width:0;">
+                        <div style="font-weight:700; font-size:0.86rem;">
+                          ${escapeHtml(bk.creator_project)}
+                          <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
+                          ${
+                            isCheckedIn
+                              ? `<span class="tag" style="margin-left:4px; background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">✓ Checked In</span>`
+                              : ''
+                          }
+                          ${
+                            bk.evotrap_locked && bk.status !== 'completed'
+                              ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:monospace;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
+                              : ''
+                          }
+                        </div>
+                        <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+                          ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)}) · ${escapeHtml(bk.room_name)}
+                        </div>
+                        <div style="font-size:0.72rem; color:var(--text-secondary);">
+                          Date: <strong>${bk.booking_date}</strong> · Mode: <strong>${escapeHtml(bk.shift_name || (bk.booking_mode === 'shift' ? 'Shift' : 'Hourly'))}</strong> · Slots: ${formatHourList(bk.slot_hours)} · #${bk.booking_code}
+                        </div>
+                        ${
+                          bk.engineer_name
+                            ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:600; margin-top:2px;">
+                                🎧 Assigned Engineer: <strong>${escapeHtml(bk.engineer_name)}</strong>
+                              </div>`
+                            : ''
+                        }
+                        <div style="font-size:0.72rem; color:var(--brand); font-weight:600; margin-top:2px;">
+                          Paid in App: ₹${bk.advance_paid.toLocaleString('en-IN')} / ₹${bk.estimated_amount.toLocaleString('en-IN')} (10% Token: ₹${tokenAmt.toLocaleString('en-IN')})
+                        </div>
+                      </div>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        ${
+                          isFreeTier
+                            ? `<button class="btn btn-ghost" style="font-size:0.7rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Upgrade ₹999</button>`
+                            : bk.status === 'requested'
+                            ? `
+                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'confirmed')">${t('confirm', 'Confirm')}</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('deliver_output', '🎬 Deliver Output')}</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
+                            ${!isCheckedIn ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'no_show')">${t('no_show', 'No-Show')}</button>` : ''}
+                          `
+                            : bk.status === 'confirmed'
+                            ? `
+                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('deliver_output', '🎬 Deliver Output')}</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openCreateInvoiceModal('${bk.id}')">${t('invoice', 'Invoice')}</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
+                            ${!isCheckedIn ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'no_show')">${t('no_show', 'No-Show')}</button>` : ''}
+                          `
+                            : `
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('output_settings', '🎬 Output Settings')}</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
+                            <span class="pill-open" style="font-size:0.68rem;">${t('completed_badge', 'Completed ✓')}</span>
+                          `
+                        }
+                      </div>
+                    </div>
+
+                    ${
+                      !isFreeTier && !isCheckedIn && bk.status !== 'cancelled' && bk.status !== 'no_show'
+                        ? `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 10px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);">
+                            <span style="font-size:0.73rem; color:var(--text-secondary);">
+                              📍 <strong>Client Arrival Check-In:</strong> Enter the Creator's 4-digit PIN when they arrive at the studio desk (releases 10% token &amp; blocks false No-Show):
+                            </span>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                              <input
+                                type="text"
+                                id="rowCheckInPin_${bk.id}"
+                                class="field"
+                                maxlength="4"
+                                placeholder="4-Digit PIN"
+                                style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:monospace; font-weight:800; text-align:center; background:#fff;"
+                              />
+                              <button type="button" class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="verifyStudioCheckInPin('${bk.id}', 'rowCheckInPin_${bk.id}')">
+                                ${t('checkin_verify_btn', 'Verify Check-In →')}
+                              </button>
+                            </div>
+                          </div>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `;
+
+  const invoicesSectionHtml = `
+    <div class="card-box" style="margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
+        <h2 style="font-size:0.96rem; font-weight:700;">${t('studio_invoices_title', 'Studio GST Invoices')}</h2>
+        ${
+          isFreeTier
+            ? `<button class="btn btn-ghost" style="padding:5px 10px; font-size:0.72rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Pro Only (₹999/mo)</button>`
+            : `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openCreateInvoiceModal()">+ New Invoice</button>`
+        }
+      </div>
+      ${
+        isFreeTier
+          ? `<div style="padding:12px; border-radius:10px; background:var(--surface-2); font-size:0.78rem; color:var(--text-secondary);">
+              GST Invoicing and WhatsApp PDF billing are exclusive to <strong>Pro SaaS (₹999/mo)</strong> studios.
+            </div>`
+          : studioInvoices.length === 0
+          ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No invoices issued yet.</p>`
+          : studioInvoices
+              .map((inv) => {
+                const isPaid = inv.payment_status === 'paid';
+                const waMsg = encodeURIComponent(
+                  `Invoice ${inv.invoice_number} from ${inv.studio_name}\nProject: ${inv.project_title}\nTotal: ₹${inv.total_amount} (Paid: ₹${inv.advance_paid} · Balance Due: ₹${inv.balance_due})`
+                );
+                return `
+                  <div class="row-item">
+                    <div style="flex:1; min-width:0;">
+                      <div style="font-weight:700; font-size:0.86rem;">
+                        ${inv.invoice_number} — ₹${inv.total_amount.toLocaleString('en-IN')}
+                        <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isPaid ? 'var(--brand)' : 'var(--gold)'};">${inv.payment_status}</span>
+                      </div>
+                      <div style="font-size:0.74rem; color:var(--text-secondary);">
+                        ${escapeHtml(inv.client_name)} · ${escapeHtml(inv.project_title)}
+                      </div>
+                      <div style="font-size:0.72rem; color:var(--text-secondary);">
+                        Paid: ₹${inv.advance_paid.toLocaleString('en-IN')} · Due: ₹${inv.balance_due.toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      ${
+                        !isPaid
+                          ? `<button class="btn btn-emerald" style="padding:5px 9px; font-size:0.72rem;" onclick="markInvoicePaid('${inv.id}')">Mark Paid</button>`
+                          : ''
+                      }
+                      <button class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openPrintableInvoice('${inv.id}')">PDF</button>
+                      <a href="https://wa.me/${inv.client_phone.replace(/[^0-9]/g, '')}?text=${waMsg}" target="_blank" class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;">WhatsApp</a>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
+
+    <div class="card-box">
+      <h2 style="font-size:0.96rem; font-weight:700; margin-bottom:10px;">${t('studio_payouts_title', 'Bank Transfers (10% Tokens & 90% Settlements)')}</h2>
+      ${studioPayouts
+        .map(
+          (po) => `
+          <div class="row-item">
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:700; font-size:0.82rem;">
+                Payout: ₹${po.token_amount.toLocaleString('en-IN')} (#${po.booking_code})
+              </div>
+              <div style="font-size:0.72rem; color:var(--text-secondary);">
+                ${escapeHtml(po.bank_account_label)}
+              </div>
+            </div>
+            <span class="tag" style="color:${po.status === 'settled_to_studio' ? 'var(--brand)' : 'var(--gold)'};">
+              ${po.status === 'settled_to_studio' ? `Settled ✓` : po.scheduled_for}
+            </span>
+          </div>
+        `
+        )
+        .join('')}
+    </div>
+  `;
+
+  container.innerHTML = `
+    <div class="card-box" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h1 style="font-size:1.15rem; font-weight:800;">${escapeHtml(studio.name)}</h1>
+          <span class="tag">${escapeHtml(studio.locality)}</span>
+          <span class="tag" style="color:var(--rose);">★ ${studio.rating} (${studio.review_count})</span>
+          ${
+            CURRENT_USER?.staff_role === 'engineer'
+              ? `<span class="tag" style="background:#e0e7ff; color:#3730a3; border-color:#c7d2fe; font-weight:800;">🎧 Sound Engineer Staff</span>`
+              : `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#fde68a; font-weight:700;">Studio Owner</span>`
+          }
+        </div>
+        <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
+          Registered Mobile: <strong>${escapeHtml(studio.contact_phone)}</strong> · Bank: ${escapeHtml(studio.bank_account_label)} · Tax Profile: <strong style="color:${studio.gst_registered ? 'var(--brand)' : 'var(--text-secondary)'};">${studio.gst_registered ? `GST Registered (${escapeHtml(studio.gstin || 'Active')})` : 'Bill of Supply (Non-GST)'}</strong>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn btn-ghost" onclick="copyStudioShareUrl('${studio.slug}')">Share URL</button>
+        <button class="btn btn-ghost" style="color:#047857; font-weight:700;" onclick="shareStudioOnWhatsApp('${studio.slug}')">📲 ${t('share_studio_wa', 'WhatsApp Share')}</button>
+        <button class="btn btn-ghost" onclick="openStudioTaxProfileModal('${studio.id}')">Tax &amp; GST Profile</button>
+        ${
+          isFreeTier
+            ? `<button class="btn btn-emerald" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">${CURRENT_USER?.staff_role === 'engineer' ? 'Upgrade Pro (Owner Only)' : 'Upgrade Pro (₹999/mo)'}</button>`
+            : `<button class="btn btn-emerald" onclick="openCreateInvoiceModal()">+ GST Invoice</button>`
+        }
+        <button class="btn btn-danger-ghost" onclick="logoutToLoginScreen()">Sign Out</button>
+      </div>
+    </div>
+
+    ${proLockBannerHtml}
+
+    <div class="grid-4" style="margin-bottom:16px;">
+      <div class="card-box">
+        <div style="font-size:0.7rem; color:var(--text-secondary);">Open Slots (${APP_STATE.selected_date.slice(5)})</div>
+        <div style="font-size:1.3rem; font-weight:800; color:var(--brand); margin-top:2px;">${studio.total_available_slots}</div>
+      </div>
+      <div class="card-box">
+        <div style="font-size:0.7rem; color:var(--text-secondary);">App Payouts</div>
+        <div style="font-size:1.3rem; font-weight:800; color:var(--gold); margin-top:2px;">₹${tokenProtectedTotal.toLocaleString('en-IN')}</div>
+      </div>
+      <div class="card-box">
+        <div style="font-size:0.7rem; color:var(--text-secondary);">Monthly Quota</div>
+        <div style="font-size:1.3rem; font-weight:800; margin-top:2px;">
+          ${studio.monthly_bookings_count || 0}${isFreeTier ? '/10' : ' (Pro)'}
+        </div>
+      </div>
+      <div class="card-box">
+        <div style="font-size:0.7rem; color:var(--text-secondary);">Total Billed</div>
+        <div style="font-size:1.3rem; font-weight:800; color:var(--rose); margin-top:2px;">₹${totalRevenue.toLocaleString('en-IN')}</div>
+      </div>
+    </div>
+
+    ${
+      STUDIO_SUBTAB === 'bookings'
+        ? bookingsSectionHtml
+        : STUDIO_SUBTAB === 'invoices'
+        ? invoicesSectionHtml
+        : `
+          <div class="grid-2">
+            <div>
+              <div class="card-box" style="margin-bottom:18px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
+                  <h2 style="font-size:0.98rem; font-weight:700;">Multi-Date Slot Calendar & 1-Tap Blocker</h2>
+                  ${
+                    isFreeTier
+                      ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Tool (₹999/mo)</span>`
+                      : `<span class="pill-open" style="font-size:0.66rem;">Tap Any Hour to Block/Open</span>`
+                  }
+                </div>
+                <p style="font-size:0.74rem; color:var(--text-secondary); margin-bottom:10px;">
+                  Select any date on the calendar below and tap an hour slot to block or open it for walk-in sessions.
+                </p>
+                ${calendarControlStripHtml}
+                ${roomsControlHtml}
+              </div>
+              ${bookingsSectionHtml}
+            </div>
+            <div>
+              ${invoicesSectionHtml}
+            </div>
+          </div>
+        `
+    }
+  `;
+}
+
+// ============================================================================
+// 8. REDESIGNED MODERN SAAS FOUNDER ADMIN CONSOLE (5 Working Tabs + Visual Analytics)
+// ============================================================================
+function renderAdminOSPage() {
+  const container = document.getElementById('adminOSContent');
+  if (!container || !APP_STATE) return;
+
+  const payouts = APP_STATE.token_payouts || [];
+  const bookings = APP_STATE.bookings || [];
+  const studios = APP_STATE.studios || [];
+  const reviews = APP_STATE.studio_reviews || [];
+
+  const gbv = bookings.reduce((acc, b) => acc + b.estimated_amount, 0);
+  const pendingPayoutsList = payouts.filter((p) => p.status === 'scheduled_t1');
+  const pendingEscrow = pendingPayoutsList.reduce((acc, p) => acc + p.token_amount, 0);
+  const settledTokens = payouts
+    .filter((p) => p.status === 'settled_to_studio')
+    .reduce((acc, p) => acc + p.token_amount, 0);
+  const proStudiosCount = studios.filter((s) => s.subscription_tier === 'pro_saas').length;
+  const freeStudiosCount = studios.length - proStudiosCount;
+  const mrr = proStudiosCount * PLATFORM_RULES.pro_monthly_price;
+
+  // Sub-components for the 5 Admin Tabs
+  const kpiHeaderHtml = `
+    <div class="grid-4" style="margin-bottom:20px;">
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-top">
+          <span>Gross Booking Volume (GMV)</span>
+          <span class="pill-open" style="font-size:0.64rem;">+24% MoM</span>
+        </div>
+        <div class="admin-kpi-val">₹${gbv.toLocaleString('en-IN')}</div>
+        <div style="font-size:0.73rem; color:var(--text-secondary);">Across ${bookings.length} studio sessions</div>
+      </div>
+
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-top">
+          <span>Pending Bank Escrow (T+1 & 90%)</span>
+          <span class="tag" style="color:var(--gold);">${pendingPayoutsList.length} Queued</span>
+        </div>
+        <div class="admin-kpi-val" style="color:var(--gold);">₹${pendingEscrow.toLocaleString('en-IN')}</div>
+        <div style="font-size:0.73rem; color:var(--text-secondary);">Ready for NEFT/IMPS settlement</div>
+      </div>
+
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-top">
+          <span>Settled Studio Bank Payouts</span>
+          <span class="pill-open" style="font-size:0.64rem;">100% On-Time</span>
+        </div>
+        <div class="admin-kpi-val" style="color:var(--brand);">₹${settledTokens.toLocaleString('en-IN')}</div>
+        <div style="font-size:0.73rem; color:var(--text-secondary);">Transferred to studio bank accounts</div>
+      </div>
+
+      <div class="admin-kpi-card">
+        <div class="admin-kpi-top">
+          <span>Studio SaaS MRR (₹${PLATFORM_RULES.pro_monthly_price}/mo)</span>
+          <span class="tag">${proStudiosCount} Pro · ${freeStudiosCount} Free</span>
+        </div>
+        <div class="admin-kpi-val">₹${mrr.toLocaleString('en-IN')}<span style="font-size:0.82rem; font-weight:600; color:var(--text-secondary);">/mo</span></div>
+        <div style="font-size:0.73rem; color:var(--text-secondary);">ARR Run-Rate: ₹${(mrr * 12).toLocaleString('en-IN')}/yr</div>
+      </div>
+    </div>
+  `;
+
+  const studioAnalyticsChartHtml = `
+    <div class="card-box" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <div>
+          <h2 style="font-size:1.02rem; font-weight:800;">Chennai Studio Performance & Slot Utilization Matrix</h2>
+          <p style="font-size:0.76rem; color:var(--text-secondary);">
+            Live booking revenue, slot occupancy, and SaaS tier status across Chennai post-production hubs.
+          </p>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-ghost" onclick="switchAdminSubtab('studios')">Manage Studios →</button>
+          <button class="btn btn-emerald" onclick="openOnboardStudioModal()">+ Onboard Studio</button>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px;">
+        ${studios
+          .map((st) => {
+            const stBookings = bookings.filter((b) => b.studio_id === st.id);
+            const stRev = stBookings.reduce((acc, b) => acc + b.estimated_amount, 0);
+            const totalSlots = st.rooms.length * 12;
+            const occupiedSlots = Math.max(0, totalSlots - st.total_available_slots);
+            const occPct = Math.min(100, Math.round((occupiedSlots / Math.max(1, totalSlots)) * 100));
+            const isPro = st.subscription_tier === 'pro_saas';
+
+            return `
+              <div style="border:1px solid var(--border); border-radius:12px; padding:12px; background:var(--surface-2);">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                  <div>
+                    <div style="font-weight:800; font-size:0.88rem;">${escapeHtml(st.name)}</div>
+                    <div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(st.locality)} · ★ ${st.rating} (${st.review_count})</div>
+                  </div>
+                  <span class="tag" style="background:${isPro ? '#ecfdf5' : '#fef3c7'}; color:${isPro ? '#047857' : '#92400e'}; border-color:${isPro ? '#a7f3d0' : '#f59e0b'};">
+                    ${isPro ? 'Pro ₹999' : `Free (${st.monthly_bookings_count || 0}/10)`}
+                  </span>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:0.75rem; margin-top:10px;">
+                  <span>Volume: <strong>₹${stRev.toLocaleString('en-IN')}</strong></span>
+                  <span>Occupancy: <strong>${occPct}%</strong> (${occupiedSlots}/${totalSlots} slots)</span>
+                </div>
+                <div class="admin-bar-track">
+                  <div class="admin-bar-fill" style="width:${Math.max(12, occPct)}%;"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  const payoutsTabHtml = `
+    <div class="card-box" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div>
+          <h2 style="font-size:1.05rem; font-weight:800;">Studio Bank Payout Queue (10% Advances & 90% Final Settlements)</h2>
+          <p style="font-size:0.76rem; color:var(--text-secondary);">
+            Approve T+1 10% booking tokens and 90% in-app completion payments to transfer funds via NEFT/IMPS.
+          </p>
+        </div>
+        ${
+          pendingPayoutsList.length > 0
+            ? `<button class="btn btn-emerald" onclick="adminSettleAllPayouts()">
+                ✓ Settle All Pending (${pendingPayoutsList.length} · ₹${pendingEscrow.toLocaleString('en-IN')})
+              </button>`
+            : `<span class="pill-open">All Bank Payouts Settled ✓</span>`
+        }
+      </div>
+
+      ${payouts
+        .map((po) => {
+          const isSettled = po.status === 'settled_to_studio';
+          return `
+            <div class="row-item">
+              <div style="flex:1; min-width:0;">
+                <div style="font-weight:700; font-size:0.9rem;">
+                  ${escapeHtml(po.studio_name)} — <span style="color:var(--brand);">₹${po.token_amount.toLocaleString('en-IN')}</span>
+                  <span style="font-size:0.74rem; color:var(--text-secondary); font-weight:500;">(Session Total: ₹${po.session_total.toLocaleString('en-IN')} · #${po.booking_code})</span>
+                </div>
+                <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
+                  Destination Bank: <strong>${escapeHtml(po.bank_account_label)}</strong>
+                </div>
+                <div style="font-size:0.72rem; color:var(--text-secondary);">
+                  Creator: ${escapeHtml(po.creator_name)} · UTR/Ref: ${po.payment_ref} · Window: ${po.scheduled_for}
+                </div>
+                ${
+                  po.route_transfer_id
+                    ? `<div style="font-size:0.7rem; color:#1e40af; background:#eff6ff; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:2px;">
+                        Razorpay Route Split: Studio ₹${(po.studio_payout_amount || 0).toLocaleString('en-IN')} · Fee ₹${(po.platform_fee_amount || 0).toLocaleString('en-IN')} (Trf: ${escapeHtml(po.route_transfer_id)})
+                      </div>`
+                    : ''
+                }
+              </div>
+              <div>
+                ${
+                  isSettled
+                    ? `<span class="pill-open">Settled to Bank ✓ (${escapeHtml(po.settled_at || 'Done')})</span>`
+                    : `<button class="btn btn-emerald" onclick="adminSettlePayout('${po.id}')">Settle to Bank Now →</button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const studiosTabHtml = `
+    <div class="card-box" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <div>
+          <h2 style="font-size:1.05rem; font-weight:800;">Studio Supply, Verification & SaaS Plan Matrix</h2>
+          <p style="font-size:0.76rem; color:var(--text-secondary);">
+            Manage studio verification badges, switch between Free Plan (1-hr/day, 10/mo) and Pro SaaS (₹999/mo), or onboard new studios.
+          </p>
+        </div>
+        <button class="btn btn-emerald" onclick="openOnboardStudioModal()">+ Onboard New Studio</button>
+      </div>
+
+      ${studios
+        .map(
+          (st) => `
+          <div class="row-item">
+            <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:0;">
+              <img src="${escapeHtml(st.cover_photo)}" style="width:56px; height:42px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
+              <div>
+                <div style="font-weight:800; font-size:0.9rem;">
+                  ${escapeHtml(st.name)} (${escapeHtml(st.locality)})
+                  <span style="color:var(--rose); font-size:0.78rem; margin-left:6px;">★ ${st.rating} (${st.review_count})</span>
+                </div>
+                <div style="font-size:0.74rem; color:var(--text-secondary);">
+                  Phone: <strong>${escapeHtml(st.contact_phone)}</strong> · URL: evostudio.in/s/${escapeHtml(st.slug)} · ${st.rooms.length} Suites
+                </div>
+                <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:2px;">
+                  ${
+                    st.subscription_tier === 'pro_saas'
+                      ? '<span style="color:var(--brand); font-weight:700;">Pro SaaS (₹999/mo) · All Studio Management Tools Active · Unlimited Bookings</span>'
+                      : `<span style="color:#92400e; font-weight:700;">Free Plan · Daily: ${st.daily_bookings_count || 0}/1 · Monthly: ${st.monthly_bookings_count || 0}/10 · Studio OS Locked</span>`
+                  }
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="adminToggleVerifyStudio('${st.id}')">
+                ${st.is_verified ? '✓ Verified' : 'Verify Studio'}
+              </button>
+              <button class="btn ${st.subscription_tier === 'pro_saas' ? 'btn-ghost' : 'btn-emerald'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminToggleStudioSaaS('${st.id}', '${st.subscription_tier}')">
+                ${st.subscription_tier === 'pro_saas' ? 'Switch to Free' : 'Upgrade to Pro (₹999/mo)'}
+              </button>
+            </div>
+          </div>
+        `
+        )
+        .join('')}
+    </div>
+  `;
+
+  const bookingsAndReviewsTabHtml = `
+    <div class="grid-2">
+      <div class="card-box">
+        <h2 style="font-size:1.02rem; font-weight:800; margin-bottom:12px;">All Platform Bookings (${bookings.length})</h2>
+        ${bookings
+          .map((bk) => {
+            const st = studios.find((s) => s.id === bk.studio_id);
+            return `
+              <div class="row-item">
+                <div>
+                  <div style="font-weight:700; font-size:0.86rem;">
+                    #${bk.booking_code} — ${escapeHtml(bk.creator_project)}
+                    <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
+                  </div>
+                  <div style="font-size:0.74rem; color:var(--text-secondary);">
+                    ${escapeHtml(st?.name || '')} · ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})
+                  </div>
+                  <div style="font-size:0.72rem; color:var(--brand); font-weight:600;">
+                    Date: ${bk.booking_date} · Paid: ₹${bk.advance_paid.toLocaleString('en-IN')} / ₹${bk.estimated_amount.toLocaleString('en-IN')}
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div class="card-box">
+        <h2 style="font-size:1.02rem; font-weight:800; margin-bottom:12px;">Verified Creator Reviews (${reviews.length})</h2>
+        ${reviews
+          .map((rv) => {
+            const st = studios.find((s) => s.id === rv.studio_id);
+            return `
+              <div class="row-item">
+                <div>
+                  <div style="font-weight:700; font-size:0.86rem;">
+                    ${escapeHtml(st?.name || 'Studio')} — <span style="color:var(--gold);">${'★'.repeat(rv.rating)} (${rv.rating}.0)</span>
+                  </div>
+                  <div style="font-size:0.74rem; color:var(--text-secondary);">
+                    By <strong>${escapeHtml(rv.creator_name)}</strong> on "${escapeHtml(rv.creator_project)}"
+                  </div>
+                  <div style="font-size:0.78rem; margin-top:3px;">"${escapeHtml(rv.comment)}"</div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  const settingsTabHtml = `
+    <div class="grid-2">
+      <div class="card-box">
+        <h2 style="font-size:1.05rem; font-weight:800; margin-bottom:6px;">SaaS Pricing & Free Tier Quota Rules</h2>
+        <p style="font-size:0.76rem; color:var(--text-secondary); margin-bottom:14px;">
+          Configure platform-wide SaaS subscription pricing, Free Tier booking caps, and 10% Token + 90% In-App settlement rules.
+        </p>
+
+        <div class="form-row">
+          <label>Studio Pro SaaS Monthly Subscription (₹ / month)</label>
+          <input type="number" id="ruleProPrice" class="field" value="${PLATFORM_RULES.pro_monthly_price}" />
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div class="form-row">
+            <label>Free Plan Daily Slot Cap (Hours / Day)</label>
+            <input type="number" id="ruleFreeDaily" class="field" value="${PLATFORM_RULES.free_daily_hour_limit}" />
+          </div>
+          <div class="form-row">
+            <label>Free Plan Monthly Cap (Bookings / Month)</label>
+            <input type="number" id="ruleFreeMonthly" class="field" value="${PLATFORM_RULES.free_monthly_booking_limit}" />
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div class="form-row">
+            <label>Creator Booking Confirmation Token (%)</label>
+            <input type="number" id="ruleTokenPct" class="field" value="${PLATFORM_RULES.token_advance_percent}" />
+          </div>
+          <div class="form-row">
+            <label>EvoClub Loyalty Earn Rate (Pts per ₹100)</label>
+            <input type="number" id="ruleLoyaltyRate" class="field" value="${PLATFORM_RULES.loyalty_pts_per_100}" />
+          </div>
+        </div>
+
+        <button class="btn btn-emerald" style="margin-top:8px;" onclick="savePlatformRulesFromAdmin()">
+          Save Platform Rules & Apply Live →
+        </button>
+      </div>
+
+      <div class="card-box">
+        <h2 style="font-size:1.05rem; font-weight:800; margin-bottom:10px;">Active Marketplace Policy Summary</h2>
+        <div class="row-item">
+          <div>
+            <div style="font-weight:700; font-size:0.86rem;">Zero Plan Exposure to Creators</div>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">Clients never see if a studio is on the Free Tier; only the studio owner sees plan quotas inside Studio Partner OS.</div>
+          </div>
+          <span class="pill-open">Active ✓</span>
+        </div>
+        <div class="row-item">
+          <div>
+            <div style="font-weight:700; font-size:0.86rem;">10% Token Now + 90% In-App Completion Pay</div>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">Creators lock slots with a 10% token and can pay the remaining 90% in-app after session wrap to earn EvoPoints and rate the studio.</div>
+          </div>
+          <span class="pill-open">Active ✓</span>
+        </div>
+        <div class="row-item">
+          <div>
+            <div style="font-weight:700; font-size:0.86rem;">Pro-Only Studio Management Tools (₹${PLATFORM_RULES.pro_monthly_price}/mo)</div>
+            <div style="font-size:0.74rem; color:var(--text-secondary);">Multi-date manual slot blocking, booking confirmations, and GST invoice PDF generation are gated to Pro SaaS studios.</div>
+          </div>
+          <span class="pill-open">Active ✓</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  let activeBodyHtml = '';
+  if (ADMIN_SUBTAB === 'payouts') {
+    activeBodyHtml = payoutsTabHtml;
+  } else if (ADMIN_SUBTAB === 'studios') {
+    activeBodyHtml = studiosTabHtml;
+  } else if (ADMIN_SUBTAB === 'bookings') {
+    activeBodyHtml = bookingsAndReviewsTabHtml;
+  } else if (ADMIN_SUBTAB === 'settings') {
+    activeBodyHtml = settingsTabHtml;
+  } else {
+    activeBodyHtml = `
+      ${studioAnalyticsChartHtml}
+      <div class="grid-2">
+        <div>${payoutsTabHtml}</div>
+        <div>${studiosTabHtml}</div>
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    ${kpiHeaderHtml}
+    ${activeBodyHtml}
+  `;
+}
+
+function savePlatformRulesFromAdmin() {
+  PLATFORM_RULES.pro_monthly_price = Number(document.getElementById('ruleProPrice')?.value || 999);
+  PLATFORM_RULES.free_daily_hour_limit = Number(document.getElementById('ruleFreeDaily')?.value || 1);
+  PLATFORM_RULES.free_monthly_booking_limit = Number(document.getElementById('ruleFreeMonthly')?.value || 10);
+  PLATFORM_RULES.token_advance_percent = Number(document.getElementById('ruleTokenPct')?.value || 10);
+  PLATFORM_RULES.loyalty_pts_per_100 = Number(document.getElementById('ruleLoyaltyRate')?.value || 2);
+  renderAll();
+  showToast(`Platform rules updated! Pro SaaS set to ₹${PLATFORM_RULES.pro_monthly_price}/mo.`);
+}
+
+async function adminSettleAllPayouts() {
+  APP_STATE = await apiCall('/api/payouts/settle-all', {
+    selected_date: APP_STATE.selected_date,
+  });
+  renderAll();
+  showToast('All pending T+1 10% tokens and 90% balance payouts settled to studio bank accounts!');
+}
+
+// ============================================================================
+// 9. CART, BOOKINGS, INVOICES & MODAL HELPERS
+// ============================================================================
+function addSelectedSlotsToCart(studioId, roomId, openCheckoutImmediately = false) {
+  const studio = APP_STATE.studios.find((s) => s.id === studioId);
+  const room = studio?.rooms.find((r) => r.id === roomId);
+  if (!studio || !room) return;
+
+  const mode = ROOM_BOOKING_MODE[roomId] || 'hourly';
+  let hours = [];
+  let subtotal = 0;
+  let pricingLabel = '';
+  let shiftId = null;
+  let shiftName = null;
+
+  if (mode === 'shift') {
+    shiftId = SELECTED_SHIFT[roomId];
+    if (!shiftId) {
+      showToast('Please select a shift preset.');
+      return;
+    }
+    const shift = (room.shifts || APP_STATE.shift_presets || []).find((s) => s.id === shiftId);
+    if (!shift || !shift.available) {
+      showToast('Selected shift is unavailable or already reserved.');
+      return;
+    }
+    hours = shift.hours;
+    subtotal = shift.rate;
+    pricingLabel = shift.name;
+    shiftName = shift.name;
+  } else {
+    hours = Array.from(SELECTED_SLOTS[roomId] || []).sort((a, b) => a - b);
+    if (hours.length === 0) return;
+
+    if (studio.subscription_tier === 'free' && hours.length > 1) {
+      showToast('Online instant booking for this suite is 1 hour per session. Message studio on WhatsApp for multi-hour call sheets.');
+      return;
+    }
+
+    const pricing = calculateSmartShiftPrice(room, hours.length);
+    subtotal = pricing.subtotal;
+    pricingLabel = pricing.label;
+  }
+
+  const engineerId = SELECTED_ENGINEER[roomId] || null;
+  const engObj = (APP_STATE.engineers || []).find((e) => e.id === engineerId);
+  const engineerName = engObj ? engObj.name : null;
+
+  SESSION_CART = SESSION_CART.filter(
+    (item) => !(item.room_id === room.id && item.slot_date === APP_STATE.selected_date)
+  );
+
+  SESSION_CART.push({
+    id: `cart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    studio_id: studio.id,
+    studio_name: studio.name,
+    locality: studio.locality,
+    room_id: room.id,
+    room_name: room.name,
+    category: room.category,
+    slot_date: APP_STATE.selected_date,
+    slot_hours: hours,
+    booking_mode: mode,
+    shift_id: shiftId,
+    shift_name: shiftName,
+    engineer_id: engineerId,
+    engineer_name: engineerName,
+    subtotal: subtotal,
+    pricing_label: pricingLabel,
+  });
+
+  delete SELECTED_SLOTS[roomId];
+  delete SELECTED_SHIFT[roomId];
+  saveCartToStorage();
+  renderAll();
+
+  if (openCheckoutImmediately) {
+    openCartModal();
+  } else {
+    showToast(`Added ${room.name} (${studio.name}) to Session Cart`);
+  }
+}
+
+function removeFromCart(cartItemId) {
+  SESSION_CART = SESSION_CART.filter((c) => c.id !== cartItemId);
+  saveCartToStorage();
+  renderHeaderNav();
+  renderCartModal();
+}
+
+function openCartModal() {
+  document.getElementById('cartCreatorName').value = APP_STATE.wallet?.full_name || 'Karthik Subbaraj';
+  document.getElementById('cartCreatorPhone').value = APP_STATE.wallet?.phone || '+91 98401 22334';
+
+  const perkSelect = document.getElementById('cartLoyaltyPerk');
+  const walletPts = APP_STATE.wallet?.loyalty_points || 0;
+  perkSelect.innerHTML = `<option value="">No Perk Pass (${walletPts} EvoPoints available)</option>`;
+  APP_STATE.loyalty_perks_catalog.forEach((pk) => {
+    const canAfford = walletPts >= pk.points_cost;
+    perkSelect.innerHTML += `
+      <option value="${pk.id}" ${!canAfford ? 'disabled' : ''}>
+        ${pk.title} (${pk.points_cost} pts)
+      </option>
+    `;
+  });
+
+  renderCartModal();
+  document.getElementById('cartModal').classList.add('open');
+}
+
+function renderCartModal() {
+  const container = document.getElementById('cartItemsContainer');
+  const formSection = document.getElementById('cartCheckoutFormSection');
+  const summaryBox = document.getElementById('cartTokenSummaryBox');
+  const payBtn = document.getElementById('cartPayTokenBtn');
+
+  if (SESSION_CART.length === 0) {
+    container.innerHTML = `
+      <div class="card-box" style="text-align:center; padding:28px; box-shadow:none; background:var(--surface-2);">
+        <div style="font-weight:700; font-size:0.96rem;">Your Multi-Studio Session Cart is empty</div>
+        <p style="font-size:0.8rem; color:var(--text-secondary); margin:6px 0 14px;">
+          Select green showtime slots across one or more studios to book them together.
+        </p>
+        <button class="btn btn-emerald" onclick="closeModal('cartModal'); navigateTo('explore');">
+          Explore Studios
+        </button>
+      </div>
+    `;
+    formSection.style.display = 'none';
+    return;
+  }
+
+  formSection.style.display = 'block';
+  container.innerHTML = SESSION_CART.map(
+    (it, idx) => `
+      <div class="row-item" style="background:var(--surface-2); padding:10px 12px; border-radius:10px; margin-bottom:8px; border:1px solid var(--border);">
+        <div>
+          <div style="font-size:0.72rem; color:var(--text-secondary); font-weight:600;">
+            Session ${idx + 1} · ${escapeHtml(it.locality)} · ${escapeHtml(it.category)}
+          </div>
+          <div style="font-weight:700; font-size:0.9rem;">
+            ${escapeHtml(it.studio_name)} — ${escapeHtml(it.room_name)}
+          </div>
+          <div style="font-size:0.76rem; color:var(--text-secondary);">
+            ${it.slot_date} · ${it.shift_name ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; margin-right:4px;">${escapeHtml(it.shift_name)}</span>` : `${formatHourList(it.slot_hours)} (${it.slot_hours.length} hrs)`}
+          </div>
+          ${it.engineer_name ? `
+            <div style="font-size:0.72rem; color:#0369a1; font-weight:600; margin-top:2px;">
+              🎧 Assigned Engineer: ${escapeHtml(it.engineer_name)}
+            </div>
+          ` : ''}
+        </div>
+        <div style="text-align:right; display:flex; align-items:center; gap:10px;">
+          <div>
+            <div style="font-weight:700; font-size:0.9rem;">₹${it.subtotal.toLocaleString('en-IN')}</div>
+            <div style="font-size:0.7rem; color:var(--brand); font-weight:700;">10% Token: ₹${Math.max(100, Math.round(it.subtotal * 0.1)).toLocaleString('en-IN')}</div>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 8px;" onclick="removeFromCart('${it.id}')">✕</button>
+        </div>
+      </div>
+    `
+  ).join('');
+
+  const rawTotal = SESSION_CART.reduce((acc, c) => acc + c.subtotal, 0);
+  const perkId = document.getElementById('cartLoyaltyPerk')?.value || '';
+  let discount = 0;
+  if (perkId === 'perk-discount-10') {
+    discount = Math.min(1000, Math.round(SESSION_CART[0].subtotal * 0.1));
+  }
+  const netSessionTotal = Math.max(0, rawTotal - discount);
+  const tokenDueNow = SESSION_CART.reduce((acc, c, idx) => {
+    const itemDiscount = idx === 0 ? discount : 0;
+    const itemNet = Math.max(0, c.subtotal - itemDiscount);
+    return acc + Math.max(100, Math.round(itemNet * 0.1));
+  }, 0);
+  const balanceAtStudios = Math.max(0, netSessionTotal - tokenDueNow);
+
+  summaryBox.innerHTML = `
+    <div style="display:flex; justify-content:space-between; font-size:0.82rem; margin-bottom:4px;">
+      <span style="color:var(--text-secondary);">Combined Session Value (${SESSION_CART.length} ${SESSION_CART.length === 1 ? 'Studio' : 'Studios'})</span>
+      <strong>₹${netSessionTotal.toLocaleString('en-IN')} ${discount > 0 ? `(saved ₹${discount})` : ''}</strong>
+    </div>
+    <div style="display:flex; justify-content:space-between; font-size:0.92rem; font-weight:800; color:var(--brand); padding:6px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); margin:6px 0;">
+      <span>10% Booking Confirmation Token Due Now</span>
+      <span>₹${tokenDueNow.toLocaleString('en-IN')}</span>
+    </div>
+    <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:var(--text-secondary);">
+      <span>Remaining 90% Balance (Payable in App After Work Done)</span>
+      <span>₹${balanceAtStudios.toLocaleString('en-IN')}</span>
+    </div>
+  `;
+
+  payBtn.textContent = `Pay 10% Token (₹${tokenDueNow.toLocaleString('en-IN')}) & Confirm →`;
+}
+
+async function submitCartCheckout() {
+  if (SESSION_CART.length === 0) return;
+  try {
+    const data = await apiCall('/api/cart/checkout', {
+      creator_name: document.getElementById('cartCreatorName').value || 'Karthik Subbaraj',
+      creator_phone: document.getElementById('cartCreatorPhone').value || '+91 98401 22334',
+      creator_project: document.getElementById('cartCreatorProject').value || 'Multi-Studio Post Schedule',
+      loyalty_perk_id: document.getElementById('cartLoyaltyPerk').value || null,
+      notes: document.getElementById('cartNotes').value || '',
+      selected_date: APP_STATE.selected_date,
+      items: SESSION_CART,
+    });
+
+    const count = SESSION_CART.length;
+    SESSION_CART = [];
+    saveCartToStorage();
+    closeModal('cartModal');
+    APP_STATE = data;
+    navigateTo('creator-history');
+    showToast(
+      `10% Token (₹${(data.total_token_paid || 0).toLocaleString('en-IN')}) paid! You can pay the remaining 90% in-app once work is done.`
+    );
+  } catch (e) {
+    alert(e.message || 'Could not complete cart checkout');
+  }
+}
+
+async function adminSettlePayout(payoutId) {
+  APP_STATE = await apiCall('/api/payouts/settle', {
+    payout_id: payoutId,
+    selected_date: APP_STATE.selected_date,
+  });
+  renderAll();
+  showToast('Payout settled to Studio Bank Account (NEFT/IMPS)');
+}
+
+async function adminToggleVerifyStudio(studioId) {
+  APP_STATE = await apiCall('/api/admin/toggle-verify', {
+    studio_id: studioId,
+    selected_date: APP_STATE.selected_date,
+  });
+  renderAll();
+  showToast('Updated studio verification status');
+}
+
+async function adminToggleStudioSaaS(studioId, currentTier) {
+  if (CURRENT_USER && CURRENT_USER.staff_role === 'engineer') {
+    alert('Access Denied: Studio sound engineers cannot modify billing or subscription tiers. Please contact the studio owner.');
+    return;
+  }
+  const nextTier = currentTier === 'pro_saas' ? 'free' : 'pro_saas';
+  try {
+    APP_STATE = await apiCall('/api/studios/upgrade-tier', {
+      studio_id: studioId,
+      tier: nextTier,
+      selected_date: APP_STATE.selected_date,
+    });
+    renderAll();
+    showToast(
+      `Studio subscription switched to ${
+        nextTier === 'pro_saas'
+          ? 'Pro SaaS (₹999/mo · All Studio Management Tools & Unlimited Slots Unlocked)'
+          : 'Free Plan (1-Hr Booking/Day · Max 10/Mo · Studio Management Tools Locked)'
+      }`
+    );
+  } catch (err) {
+    alert(err.message || 'Failed to update subscription tier');
+  }
+}
+
+function openEditProfileModal() {
+  const w = APP_STATE.wallet || {};
+  document.getElementById('profFullName').value = w.full_name || '';
+  document.getElementById('profRoleTitle').value = w.role_title || '';
+  document.getElementById('profCompany').value = w.company_or_channel || '';
+  document.getElementById('profBio').value = w.bio || '';
+  document.getElementById('profImdb').value = w.imdb_url || '';
+  document.getElementById('profShowreel').value = w.showreel_url || '';
+  document.getElementById('editProfileModal').classList.add('open');
+}
+
+async function submitCreatorProfileUpdate() {
+  APP_STATE = await apiCall('/api/creator/update-profile', {
+    full_name: document.getElementById('profFullName').value,
+    role_title: document.getElementById('profRoleTitle').value,
+    company_or_channel: document.getElementById('profCompany').value,
+    bio: document.getElementById('profBio').value,
+    imdb_url: document.getElementById('profImdb').value,
+    showreel_url: document.getElementById('profShowreel').value,
+    selected_date: APP_STATE.selected_date,
+  });
+  closeModal('editProfileModal');
+  renderAll();
+  showToast('Creator profile updated');
+}
+
+function openAddProjectModal() {
+  document.getElementById('addProjectModal').classList.add('open');
+}
+
+async function submitNewCreatorProject() {
+  const title = document.getElementById('projTitle').value.trim();
+  if (!title) return;
+  APP_STATE = await apiCall('/api/creator/add-project', {
+    title,
+    format: document.getElementById('projFormat').value,
+    stage: document.getElementById('projStage').value,
+    budget_allocated: Number(document.getElementById('projBudget').value || 100000),
+    delivery_date: document.getElementById('projDeliveryDate').value,
+    selected_date: APP_STATE.selected_date,
+  });
+  document.getElementById('projTitle').value = '';
+  closeModal('addProjectModal');
+  renderAll();
+  showToast(`Added "${title}" to your production slate`);
+}
+
+function calculateSmartShiftPrice(room, numHours) {
+  if (numHours >= 8) {
+    const extra = numHours - 8;
+    return {
+      type: 'full_day',
+      label: extra > 0 ? `8-Hr Full Shift + ${extra} Extra Hr` : '8-Hr Full Shift Rate',
+      subtotal: room.full_day_rate + extra * room.hourly_rate,
+    };
+  }
+  if (numHours >= 4) {
+    const extra = numHours - 4;
+    return {
+      type: 'half_day',
+      label: extra > 0 ? `4-Hr Call Sheet + ${extra} Extra Hr` : '4-Hr Call Sheet Rate',
+      subtotal: room.half_day_rate + extra * room.hourly_rate,
+    };
+  }
+  return {
+    type: 'hourly',
+    label: 'Hourly Rate',
+    subtotal: numHours * room.hourly_rate,
+  };
+}
+
+function toggleCreatorSlot(studioId, roomId, hour) {
+  const studio = APP_STATE.studios.find((s) => s.id === studioId);
+  if (!SELECTED_SLOTS[roomId]) SELECTED_SLOTS[roomId] = new Set();
+
+  if (SELECTED_SLOTS[roomId].has(hour)) {
+    SELECTED_SLOTS[roomId].delete(hour);
+  } else {
+    if (studio && studio.subscription_tier === 'free' && SELECTED_SLOTS[roomId].size >= 1) {
+      SELECTED_SLOTS[roomId].clear();
+      SELECTED_SLOTS[roomId].add(hour);
+      showToast('Online instant booking for this suite is 1 hour per session. Switched selection to this slot.');
+      renderAll();
+      return;
+    }
+    SELECTED_SLOTS[roomId].add(hour);
+  }
+  renderAll();
+}
+
+function clearRoomSelection(roomId) {
+  delete SELECTED_SLOTS[roomId];
+  delete SELECTED_SHIFT[roomId];
+  renderAll();
+}
+
+async function studioToggleSlotBlock(studioId, roomId, hour) {
+  try {
+    const data = await apiCall('/api/slots/toggle-block', {
+      studio_id: studioId,
+      room_id: roomId,
+      slot_date: APP_STATE.selected_date,
+      slot_hour: hour,
+      reason: `Blocked by Studio Owner (${APP_STATE.selected_date})`,
+    });
+    APP_STATE = data;
+    renderAll();
+    showToast(
+      data.action_taken === 'blocked'
+        ? `Slot ${hour}:00 blocked on ${APP_STATE.selected_date}`
+        : `Slot ${hour}:00 re-opened on ${APP_STATE.selected_date}`
+    );
+  } catch (e) {
+    showToast(e.message || 'Upgrade to Pro (₹999/mo) to unlock manual slot blocking');
+  }
+}
+
+async function updateBookingStatus(bookingId, status) {
+  try {
+    APP_STATE = await apiCall('/api/bookings/status', {
+      booking_id: bookingId,
+      status,
+      selected_date: APP_STATE.selected_date,
+    });
+    renderAll();
+    if (status === 'confirmed') {
+      showToast('Booking confirmed & slots locked');
+    } else if (status === 'no_show') {
+      showToast('Marked No-Show: Slots released to Green & 10% Token retained for Studio');
+    } else {
+      showToast('Slots released back to open');
+    }
+  } catch (e) {
+    showToast(e.message || 'Upgrade to Pro (₹999/mo) to manage booking statuses');
+  }
+}
+
+function openCreateInvoiceModal(preselectBookingId) {
+  const studio = APP_STATE.studios.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE.studios[0];
+  if (studio && studio.subscription_tier === 'free') {
+    showToast('GST Invoicing is a Pro Studio OS tool. Upgrade to Pro (₹999/mo) to issue invoices.');
+    return;
+  }
+  const studioBookings = APP_STATE.bookings.filter((b) => b.studio_id === studio.id);
+
+  const select = document.getElementById('invBookingSelect');
+  select.innerHTML = `<option value="">-- Custom / Walk-In Studio Invoice --</option>`;
+  studioBookings.forEach((bk) => {
+    select.innerHTML += `
+      <option value="${bk.id}" ${bk.id === preselectBookingId ? 'selected' : ''}>
+        #${bk.booking_code} — ${escapeHtml(bk.creator_project)} (Paid: ₹${bk.advance_paid})
+      </option>
+    `;
+  });
+  if (preselectBookingId) onSelectBookingForInvoice(preselectBookingId);
+  document.getElementById('createInvoiceModal').classList.add('open');
+}
+
+function onSelectBookingForInvoice(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  document.getElementById('invClientName').value = bk.creator_name;
+  document.getElementById('invClientPhone').value = bk.creator_phone;
+  document.getElementById('invProjectTitle').value = bk.creator_project;
+  document.getElementById('invRoomName').value = bk.room_name;
+  document.getElementById('invHoursText').value = `${bk.slot_hours.length} Hrs (${formatHourList(bk.slot_hours)})`;
+  document.getElementById('invSubtotal').value = bk.subtotal_amount;
+  document.getElementById('invDiscount').value = bk.discount_amount;
+  document.getElementById('invAdvancePaid').value = bk.advance_paid || bk.token_amount || 0;
+}
+
+async function submitStudioInvoice() {
+  try {
+    const data = await apiCall('/api/invoices/create', {
+      studio_id: ACTIVE_STUDIO_ID,
+      booking_id: document.getElementById('invBookingSelect').value || null,
+      client_name: document.getElementById('invClientName').value,
+      client_phone: document.getElementById('invClientPhone').value,
+      project_title: document.getElementById('invProjectTitle').value,
+      room_name: document.getElementById('invRoomName').value,
+      hours_or_shifts: document.getElementById('invHoursText').value,
+      subtotal: Number(document.getElementById('invSubtotal').value || 0),
+      discount_amount: Number(document.getElementById('invDiscount').value || 0),
+      gst_percentage: Number(document.getElementById('invGstRate').value || 0),
+      advance_paid: Number(document.getElementById('invAdvancePaid').value || 0),
+      selected_date: APP_STATE.selected_date,
+    });
+    closeModal('createInvoiceModal');
+    APP_STATE = data;
+    renderAll();
+    showToast(`Invoice ${data.created_invoice_number} created (10% token deducted)`);
+  } catch (e) {
+    alert(e.message || 'Upgrade to Pro (₹999/mo) to create GST invoices');
+  }
+}
+
+async function markInvoicePaid(invoiceId) {
+  try {
+    const data = await apiCall('/api/invoices/mark-paid', {
+      invoice_id: invoiceId,
+      selected_date: APP_STATE.selected_date,
+    });
+    APP_STATE = data;
+    renderAll();
+    showToast(`Invoice marked Paid — credited +${data.points_just_awarded} EvoPoints to creator`);
+  } catch (e) {
+    showToast(e.message || 'Upgrade to Pro (₹999/mo) to manage invoices');
+  }
+}
+
+function openPrintableInvoice(invoiceId) {
+  const inv = APP_STATE.invoices.find((i) => i.id === invoiceId);
+  if (!inv) return;
+
+  const isBillOfSupply = inv.is_bill_of_supply === 1 || inv.gst_amount === 0 || !inv.gst_amount;
+  const docTitle = isBillOfSupply ? 'BILL OF SUPPLY (NON-GST)' : 'TAX INVOICE';
+  const gstinDisplay = inv.studio_gstin ? escapeHtml(inv.studio_gstin) : (isBillOfSupply ? 'Unregistered Under GST Act' : '33AABCE1122K1Z5');
+
+  document.getElementById('invoicePrintContent').innerHTML = `
+    <div style="border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:16px; display:flex; justify-content:space-between;">
+      <div>
+        <div style="font-size:1.15rem; font-weight:700;">${escapeHtml(inv.studio_name)}</div>
+        <div style="font-size:0.78rem; color:var(--text-secondary);">GSTIN: ${gstinDisplay}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:0.95rem; font-weight:800; color:${isBillOfSupply ? 'var(--text-secondary)' : 'var(--brand)'};">${docTitle}</div>
+        <div style="font-size:0.8rem; color:var(--text-secondary);">#${inv.invoice_number} · ${inv.issued_at}</div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px; font-size:0.86rem;">
+      <div><strong>Client:</strong> ${escapeHtml(inv.client_name)} (${escapeHtml(inv.client_phone)})</div>
+      <div><strong>Project:</strong> ${escapeHtml(inv.project_title)}</div>
+      <div><strong>Suite:</strong> ${escapeHtml(inv.room_name)} (${escapeHtml(inv.hours_or_shifts)})</div>
+      ${inv.tds_pan ? `<div><strong>Client TAN/PAN for TDS:</strong> ${escapeHtml(inv.tds_pan)}</div>` : ''}
+    </div>
+
+    <table style="width:100%; border-collapse:collapse; margin-bottom:16px; font-size:0.86rem;">
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:8px 0;">Session Charges (Base Taxable Subtotal)</td>
+        <td style="padding:8px 0; text-align:right;">₹${inv.subtotal.toLocaleString('en-IN')}</td>
+      </tr>
+      ${
+        inv.discount_amount > 0
+          ? `<tr style="border-bottom:1px solid var(--border); color:var(--brand);">
+              <td style="padding:8px 0;">EvoPoints Partner Discount</td>
+              <td style="padding:8px 0; text-align:right;">-₹${inv.discount_amount.toLocaleString('en-IN')}</td>
+            </tr>`
+          : ''
+      }
+      <tr style="border-bottom:1px solid var(--border);">
+        <td style="padding:8px 0;">${isBillOfSupply ? 'GST (0% — Non-GST Studio / Bill of Supply)' : `GST (${inv.gst_percentage}%)`}</td>
+        <td style="padding:8px 0; text-align:right;">₹${(inv.gst_amount || 0).toLocaleString('en-IN')}</td>
+      </tr>
+      <tr style="border-bottom:1px solid var(--border); font-weight:700; font-size:0.98rem;">
+        <td style="padding:10px 0;">Total Session Amount</td>
+        <td style="padding:10px 0; text-align:right;">₹${inv.total_amount.toLocaleString('en-IN')}</td>
+      </tr>
+      <tr>
+        <td style="padding:6px 0; color:var(--text-secondary);">Less: 10% Confirmation Token Paid via Escrow</td>
+        <td style="padding:6px 0; text-align:right;">-₹${(inv.advance_paid > 0 ? (inv.payment_status === 'paid' ? Math.round(inv.total_amount * 0.1) : inv.advance_paid) : 0).toLocaleString('en-IN')}</td>
+      </tr>
+      ${
+        inv.tds_amount > 0
+          ? `<tr style="color:#d97706;">
+              <td style="padding:6px 0;">Less: Corporate TDS Withheld (${(inv.tds_rate * 100).toFixed(0)}% Sec 194C/J - PAN ${escapeHtml(inv.tds_pan || 'N/A')})</td>
+              <td style="padding:6px 0; text-align:right;">-₹${inv.tds_amount.toLocaleString('en-IN')}</td>
+            </tr>`
+          : ''
+      }
+      <tr style="font-weight:700; border-top:1px solid var(--border);">
+        <td style="padding:8px 0;">Balance Due</td>
+        <td style="padding:8px 0; text-align:right;">₹${inv.balance_due.toLocaleString('en-IN')} (${inv.payment_status.toUpperCase()})</td>
+      </tr>
+    </table>
+
+    ${
+      inv.paid_net_of_tds
+        ? `<div style="font-size:0.75rem; color:#475569; background:#f1f5f9; padding:8px 10px; border-radius:6px; margin-bottom:14px;">
+            ✓ Settled Net of TDS per CBDT Circular No. 23/2017. Client deductor must deposit ₹${(inv.tds_amount || 0).toLocaleString('en-IN')} under Challan 281 and issue Form 16A TDS Certificate to the studio.
+          </div>`
+        : ''
+    }
+
+    <div class="no-print" style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+      <button class="btn btn-ghost" onclick="closeModal('invoicePrintModal')">Close</button>
+      <button class="btn btn-emerald" onclick="window.print()">Print / Save PDF</button>
+    </div>
+  `;
+  document.getElementById('invoicePrintModal').classList.add('open');
+}
+
+function openStudioTaxProfileModal(studioId) {
+  const st = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
+  if (!st) return;
+
+  const body = document.getElementById('taxProfileModalBody');
+  if (!body) return;
+
+  const isGst = st.gst_registered !== 0 && st.gst_registered !== false;
+  body.innerHTML = `
+    <div style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
+      Manage legal tax registration and invoicing structure for <strong>${escapeHtml(st.name)}</strong>.
+    </div>
+
+    <div class="form-row">
+      <label>GST Registration Status</label>
+      <select id="editStudioGstReg" class="select-field" onchange="document.getElementById('editGstinWrap').style.display = this.value === '1' ? 'block' : 'none'">
+        <option value="1" ${isGst ? 'selected' : ''}>GST Registered (Issues 18% Tax Invoices)</option>
+        <option value="0" ${!isGst ? 'selected' : ''}>Unregistered / Composition (Issues Bill of Supply 0% GST)</option>
+      </select>
+    </div>
+
+    <div class="form-row" id="editGstinWrap" style="display:${isGst ? 'block' : 'none'};">
+      <label>15-Character GSTIN</label>
+      <input
+        type="text"
+        id="editStudioGstin"
+        class="field"
+        maxlength="15"
+        value="${escapeHtml(st.gstin || '')}"
+        placeholder="33AABCS8821M1Z5"
+        style="text-transform:uppercase; font-family:monospace; font-weight:700;"
+      />
+      <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:4px;">
+        Must start with state code '33' for Tamil Nadu.
+      </div>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+      <button class="btn btn-ghost" onclick="closeModal('taxProfileModal')">Cancel</button>
+      <button class="btn btn-emerald" onclick="submitStudioTaxProfile('${st.id}')">Save Tax Profile</button>
+    </div>
+  `;
+
+  document.getElementById('taxProfileModal').classList.add('open');
+}
+
+async function submitStudioTaxProfile(studioId) {
+  const gstRegistered = document.getElementById('editStudioGstReg').value === '1' ? 1 : 0;
+  const gstin = document.getElementById('editStudioGstin').value.trim().toUpperCase();
+
+  if (gstRegistered && (!gstin || gstin.length < 15)) {
+    alert('Please enter a valid 15-character GSTIN.');
+    return;
+  }
+
+  try {
+    const data = await apiCall('/api/studios/update-tax-profile', {
+      studio_id: studioId,
+      gst_registered: gstRegistered,
+      gstin: gstin,
+      selected_date: APP_STATE.selected_date,
+    });
+    closeModal('taxProfileModal');
+    APP_STATE = data.state || APP_STATE;
+    renderAll();
+    showToast(`Tax profile updated: ${gstRegistered ? 'GST Registered (' + gstin + ')' : 'Bill of Supply (Non-GST)'}`);
+  } catch (e) {
+    alert(e.message || 'Could not update tax profile');
+  }
+}
+
+function openOnboardStudioModal() {
+  document.getElementById('onboardStudioModal').classList.add('open');
+}
+
+async function submitNewStudio() {
+  const name = document.getElementById('newStuName').value.trim();
+  if (!name) return;
+  const gstRegistered = document.getElementById('newStuGstRegistered') ? document.getElementById('newStuGstRegistered').value : '1';
+  const gstin = document.getElementById('newStuGstin') ? document.getElementById('newStuGstin').value.trim() : '';
+
+  APP_STATE = await apiCall('/api/studios/claim-or-create', {
+    name,
+    locality: document.getElementById('newStuLocality').value.trim(),
+    primary_service: document.getElementById('newStuService').value,
+    hourly_rate: Number(document.getElementById('newStuRate').value || 1200),
+    phone: document.getElementById('newStuPhone').value.trim(),
+    bank_account_label: document.getElementById('newStuBank').value.trim(),
+    cover_photo: document.getElementById('newStuPhoto').value.trim(),
+    gst_registered: Number(gstRegistered),
+    gstin: gstin,
+    selected_date: APP_STATE.selected_date,
+  });
+  closeModal('onboardStudioModal');
+  ACTIVE_STUDIO_ID = APP_STATE.studios[0].id;
+  renderAll();
+  showToast(`${name} published with dedicated studio URL & T+1 bank payout routing`);
+}
+
+async function promptAddStudioPhoto(studioId) {
+  const url = prompt(
+    'Paste a high-resolution studio photo URL:',
+    'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=85'
+  );
+  if (!url) return;
+  try {
+    APP_STATE = await apiCall('/api/studios/add-photo', {
+      studio_id: studioId,
+      photo_url: url,
+      selected_date: APP_STATE.selected_date,
+    });
+    renderAll();
+    showToast('Studio cover & gallery photo updated');
+  } catch (e) {
+    showToast(e.message || 'Upgrade to Pro (₹999/mo) to update gallery photos');
+  }
+}
+
+function closeModal(id) {
+  document.getElementById(id)?.classList.remove('open');
+}
+
+function formatHourList(hours) {
+  if (!hours || hours.length === 0) return '';
+  return hours.map((h) => `${h > 12 ? h - 12 : h}${h >= 12 ? 'PM' : 'AM'}`).join(', ');
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {
+    el.style.display = 'none';
+  }, 3800);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}

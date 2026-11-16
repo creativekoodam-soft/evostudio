@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#FFFFFF" />
+  <title>Evostudio Admin — Founder Back-Office & SaaS Command Center</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body style="background:var(--bg-subtle);">
+  <!-- ========================================================================
+       1. STANDALONE INTERNAL ADMIN OTP LOGIN (admin.evostudio.in)
+       ======================================================================== -->
+  <section id="adminAuthGate" class="auth-screen" style="grid-template-columns:1fr;">
+    <div class="auth-panel">
+      <div class="auth-box" style="max-width:430px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:20px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <img src="icon.svg" alt="Evostudio" class="brand-logo-svg" />
+            <span style="font-size:1.15rem; font-weight:800;">Evostudio</span>
+            <span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b; font-weight:700;">Admin OS</span>
+          </div>
+          <span style="font-family:monospace; font-size:0.74rem; color:var(--text-secondary);">admin.evostudio.in</span>
+        </div>
+
+        <div style="margin-bottom:18px;">
+          <h1 style="font-size:1.3rem; font-weight:800; letter-spacing:-0.02em;">Founder & Operations Console</h1>
+          <p style="color:var(--text-secondary); font-size:0.82rem; margin-top:4px;">
+            Internal back-office for T+1 10% token & 90% completion payouts, studio SaaS quotas, and marketplace analytics.
+          </p>
+        </div>
+
+        <!-- Admin Login Form -->
+        <div id="adminLoginForm">
+          <div class="form-row">
+            <label>Authorized Founder / Admin Mobile</label>
+            <input type="text" id="adminPhoneInput" class="field" value="9840000000" />
+          </div>
+          <div class="form-row">
+            <label>4-Digit Security PIN</label>
+            <input type="password" id="adminPinInput" class="field" maxlength="4" value="9999" placeholder="• • • •" />
+          </div>
+          <div id="adminLoginError" style="color:var(--rose, #e11d48); font-size:0.78rem; margin-bottom:8px; display:none;"></div>
+          <button type="button" class="btn btn-emerald" style="width:100%; padding:11px; margin-top:6px;" onclick="enterAdminConsole()">
+            Unlock Admin Console →
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       2. STANDALONE FOUNDER ADMIN CONSOLE SHELL (Working Upper Menu + Modern SaaS UI)
+       ======================================================================== -->
+  <div id="adminConsoleShell" style="display:none;">
+    <header class="app-header" style="background:#ffffff;">
+      <div class="header-left" style="flex-wrap:wrap; gap:14px;">
+        <div style="display:flex; align-items:center; gap:8px; cursor:pointer;" onclick="switchAdminSubtab('overview')">
+          <img src="icon.svg" alt="Evostudio" class="brand-logo-svg" />
+          <span style="font-weight:800; font-size:1.1rem;">Evostudio</span>
+          <span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">Founder OS</span>
+        </div>
+
+        <nav class="nav-links admin-nav-links" id="adminTopNav">
+          <button type="button" class="nav-item active" data-admin-tab="overview" onclick="switchAdminSubtab('overview')">
+            Dashboard & Analytics
+          </button>
+          <button type="button" class="nav-item" data-admin-tab="payouts" onclick="switchAdminSubtab('payouts')">
+            Bank Payouts (T+1 & 90%)
+          </button>
+          <button type="button" class="nav-item" data-admin-tab="studios" onclick="switchAdminSubtab('studios')">
+            Studios & SaaS Quotas
+          </button>
+          <button type="button" class="nav-item" data-admin-tab="bookings" onclick="switchAdminSubtab('bookings')">
+            Bookings & Reviews
+          </button>
+          <button type="button" class="nav-item" data-admin-tab="settings" onclick="switchAdminSubtab('settings')">
+            Platform Rules & Pricing
+          </button>
+        </nav>
+      </div>
+
+      <div class="header-right">
+        <button type="button" class="btn btn-emerald" onclick="openOnboardStudioModal()">+ Onboard Studio</button>
+        <a href="index.html" class="btn btn-ghost">Consumer App ↗</a>
+        <button type="button" class="btn btn-danger-ghost" onclick="adminSignOut()">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="page-wrap">
+      <section id="pageAdminOS">
+        <div id="adminOSContent"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ONBOARD NEW STUDIO FROM ADMIN -->
+  <div class="modal-backdrop" id="onboardStudioModal">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <h3 style="font-size:1.1rem; font-weight:700;">Onboard Studio Facility to Evostudio</h3>
+        <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('onboardStudioModal')">✕</button>
+      </div>
+      <div class="form-row">
+        <label>Studio Name</label>
+        <input type="text" id="newStuName" class="field" placeholder="e.g., T. Nagar Acoustic & DI Lab" />
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>Locality (Chennai / TN)</label>
+          <input type="text" id="newStuLocality" class="field" value="Vadapalani" />
+        </div>
+        <div class="form-row">
+          <label>Primary Capability</label>
+          <select id="newStuService" class="select-field">
+            <option value="Dubbing">Dubbing & ADR</option>
+            <option value="Dolby Atmos Mixing">Dolby Atmos Mixing</option>
+            <option value="DI / Color Grading">DI / Color Grading</option>
+            <option value="Editing">Editing Suite</option>
+            <option value="Preview Theatre">Preview Theatre</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>Hourly Rate (₹)</label>
+          <input type="number" id="newStuRate" class="field" value="1200" />
+        </div>
+        <div class="form-row">
+          <label>Studio WhatsApp / Mobile</label>
+          <input type="text" id="newStuPhone" class="field" value="+91 98400 77889" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="form-row">
+          <label>Tax Profile</label>
+          <select id="newStuGstRegistered" class="select-field">
+            <option value="1">GST Registered (18% Invoicing)</option>
+            <option value="0">Unregistered (Bill of Supply)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>GSTIN (if registered)</label>
+          <input type="text" id="newStuGstin" class="field" value="33AABCS8821M1Z5" placeholder="15-character GSTIN" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Studio Bank Account & IFSC (for Next-Day T+1 Token Payouts)</label>
+        <input type="text" id="newStuBank" class="field" value="HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)" />
+      </div>
+      <div class="form-row">
+        <label>Cover Photo URL (Optional)</label>
+        <input type="text" id="newStuPhoto" class="field" placeholder="https://images.unsplash.com/..." />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+        <button class="btn btn-ghost" onclick="closeModal('onboardStudioModal')">Cancel</button>
+        <button class="btn btn-emerald" onclick="submitNewStudio()">Publish Studio & Generate URL</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRINTABLE INVOICE PREVIEW -->
+  <div class="modal-backdrop" id="invoicePrintModal">
+    <div class="modal" id="invoicePrintContent"></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="seed_state.js"></script>
+  <script src="app.js"></script>
+  <script>
+    async function enterAdminConsole() {
+      const errBox = document.getElementById('adminLoginError');
+      errBox.style.display = 'none';
+      const phone = document.getElementById('adminPhoneInput').value.trim();
+      const pin = document.getElementById('adminPinInput').value.trim();
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ phone, pin, expected_role: 'admin' }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Authentication failed');
+        }
+        if (data.token) {
+          localStorage.setItem('evostudio_token', data.token);
+        }
+        CURRENT_USER = data.user;
+        SESSION_ROLE = 'admin';
+        document.getElementById('adminAuthGate').style.display = 'none';
+        document.getElementById('adminConsoleShell').style.display = 'block';
+        await fetchState();
+        switchAdminSubtab('overview');
+      } catch (e) {
+        errBox.textContent = e.message;
+        errBox.style.display = 'block';
+      }
+    }
+
+    async function adminSignOut() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch (e) {}
+      localStorage.removeItem('evostudio_token');
+      CURRENT_USER = null;
+      SESSION_ROLE = null;
+      location.reload();
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const token = localStorage.getItem('evostudio_token');
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+      try {
+        const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user && data.user.role === 'admin') {
+            CURRENT_USER = data.user;
+            SESSION_ROLE = 'admin';
+            document.getElementById('adminAuthGate').style.display = 'none';
+            document.getElementById('adminConsoleShell').style.display = 'block';
+            await fetchState();
+            switchAdminSubtab('overview');
+          }
+        }
+      } catch (e) {}
+    });
+  </script>
+</body>
+</html>

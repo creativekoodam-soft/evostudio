@@ -1,0 +1,4184 @@
+#!/usr/bin/env python3
+"""
+Evostudio — Cinema Studio Marketplace + Management PWA Backend Server
+Includes:
+- 2-Step Mobile OTP Authentication (Creator, Studio Partner, Platform Admin)
+- Multi-Studio Session Cart & Checkout
+- 10% Token Advance Payment Protection & 90% Post-Session In-App Balance Completion
+- T+1 Studio Bank Payout Escrow Ledger & Batch Settlement
+- Default-Open Cinema Slot Grid & Multi-Date Calendar Blocker
+- Verified Creator Star Rating & Studio Review Engine
+- Studio GST Invoicing (auto-deducting the 10% Token Advance) & Platform-Wide EvoPoints
+- Founder / Platform Admin Control Panel
+"""
+
+import base64
+import hashlib
+import hmac
+import http.cookies
+import json
+import os
+import random
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+from datetime import datetime, timedelta
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional, Dict, Any, List
+
+import evotrap
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+DB_PATH = os.path.join(BASE_DIR, "evostudio.db")
+PORT = int(os.environ.get("PORT", 4173))
+SESSION_SECRET = os.environ.get("EVOSTUDIO_SESSION_SECRET", "evostudio-hmac-session-secret-salt-2026-chennai")
+
+
+def normalize_phone(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) >= 10:
+        return digits[-10:]
+    return digits
+
+
+def hash_pin(pin: str, salt: Optional[str] = None) -> str:
+    if not salt:
+        salt = secrets.token_hex(8)
+    h = hashlib.sha256((salt + str(pin).strip()).encode("utf-8")).hexdigest()
+    return f"{salt}${h}"
+
+
+def verify_pin(pin: str, pin_hash: str) -> bool:
+    try:
+        salt, expected_hash = pin_hash.split("$", 1)
+        h = hashlib.sha256((salt + str(pin).strip()).encode("utf-8")).hexdigest()
+        return hmac.compare_digest(h, expected_hash)
+    except Exception:
+        return False
+
+
+def create_session_token(user_id: str, role: str, studio_id: Optional[str] = None, staff_role: Optional[str] = None) -> str:
+    payload = {
+        "uid": user_id,
+        "role": role,
+        "sid": studio_id,
+        "staff": staff_role,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 7 * 86400,  # 7 days
+    }
+    payload_json = json.dumps(payload, separators=(",", ":"))
+    payload_b64 = base64.urlsafe_b64encode(payload_json.encode("utf-8")).decode("utf-8").rstrip("=")
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+
+def verify_session_token(token: str) -> Optional[Dict]:
+    if not token or "." not in token:
+        return None
+    try:
+        payload_b64, sig = token.split(".", 1)
+        expected_sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        pad = len(payload_b64) % 4
+        if pad:
+            payload_b64 += "=" * (4 - pad)
+        payload_json = base64.urlsafe_b64decode(payload_b64.encode("utf-8")).decode("utf-8")
+        payload = json.loads(payload_json)
+        if payload.get("exp", 0) < int(time.time()):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def resolve_studio_id(st_id: Optional[str]) -> Optional[str]:
+    if not st_id:
+        return None
+    if st_id in ("st-kodambakkam", "kodambakkam-atmos-dubbing-lab"):
+        return "stu-1"
+    if st_id in ("st-vadapalani", "vadapalani-chroma-di-color"):
+        return "stu-2"
+    if st_id in ("st-saligramam", "saligramam-indie-edit-vocal"):
+        return "stu-3"
+    if st_id in ("st-alwarpet", "alwarpet-sonic-canvas"):
+        return "stu-4"
+    return st_id
+
+
+SHIFT_PRESETS = [
+    {
+        "id": "morning",
+        "name": "Morning Shift (4h: 09:00–13:00)",
+        "duration_hours": 4,
+        "hours": [9, 10, 11, 12],
+        "rate_key": "half_day_rate",
+        "spans_next_day": False,
+        "day1_hours": [9, 10, 11, 12],
+        "day2_hours": [],
+    },
+    {
+        "id": "afternoon",
+        "name": "Afternoon Shift (4h: 14:00–18:00)",
+        "duration_hours": 4,
+        "hours": [14, 15, 16, 17],
+        "rate_key": "half_day_rate",
+        "spans_next_day": False,
+        "day1_hours": [14, 15, 16, 17],
+        "day2_hours": [],
+    },
+    {
+        "id": "fullday",
+        "name": "Full Day (8h: 10:00–18:00)",
+        "duration_hours": 8,
+        "hours": [10, 11, 12, 13, 14, 15, 16, 17],
+        "rate_key": "full_day_rate",
+        "spans_next_day": False,
+        "day1_hours": [10, 11, 12, 13, 14, 15, 16, 17],
+        "day2_hours": [],
+    },
+    {
+        "id": "overnight",
+        "name": "Overnight DI / Atmos Shift (8h: 21:00–05:00 next day)",
+        "duration_hours": 8,
+        "hours": [21, 22, 23, 0, 1, 2, 3, 4],
+        "rate_key": "overnight_rate",
+        "spans_next_day": True,
+        "day1_hours": [21, 22, 23],
+        "day2_hours": [0, 1, 2, 3, 4],
+    },
+]
+
+
+def seed_engineers(cur):
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS engineers (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            specialty TEXT NOT NULL,
+            hourly_or_shift_rate INTEGER NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+        );
+        """
+    )
+    studio_count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
+    if studio_count > 0:
+        engineers_data = [
+            ("eng-1", "stu-1", "Arun Kumar", "Dolby Atmos Mixing & ADR", 500),
+            ("eng-2", "stu-1", "Rajesh Kannan", "Senior Sound Recordist & Foley", 400),
+            ("eng-3", "stu-2", "Karthik Raja", "Senior Colorist (DaVinci Resolve)", 750),
+            ("eng-4", "stu-2", "Suresh Balaji", "Online Editor & Conform", 450),
+            ("eng-5", "stu-3", "Vigneshwaran", "Podcast & Vocal Engineer", 300),
+            ("eng-6", "stu-4", "Deepak Nathan", "Chief Mastering & Preview Engineer", 800),
+        ]
+        cur.executemany(
+            """
+            INSERT OR IGNORE INTO engineers (id, studio_id, name, specialty, hourly_or_shift_rate)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            engineers_data,
+        )
+
+
+def seed_users(cur):
+    users_data = [
+        # 3 Creators:
+        (
+            "usr-creator-1",
+            "Karthik Subbaraj",
+            "9840122334",
+            hash_pin("2334"),
+            "creator",
+            None,
+            None,
+            "Madras Frame Works",
+            "Gold",
+            620,
+            "2026-11-01 10:00:00",
+        ),
+        (
+            "usr-creator-2",
+            "Ananya Ramesh",
+            "9840977881",
+            hash_pin("7881"),
+            "creator",
+            None,
+            None,
+            "Nila Creations",
+            "Silver",
+            200,
+            "2026-11-02 11:30:00",
+        ),
+        (
+            "usr-creator-3",
+            "Vignesh Shivan",
+            "9840566778",
+            hash_pin("6778"),
+            "creator",
+            None,
+            None,
+            "Rowdy Pictures",
+            "Platinum",
+            950,
+            "2026-11-03 14:15:00",
+        ),
+        # 4 Studio Owners:
+        (
+            "usr-studio-1-owner",
+            "S. Murugesan",
+            "9840011001",
+            hash_pin("1001"),
+            "studio",
+            "stu-1",
+            "owner",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "pro_saas",
+            0,
+            "2026-10-15 09:00:00",
+        ),
+        (
+            "usr-studio-2-owner",
+            "R. Devaraj",
+            "9840022002",
+            hash_pin("2002"),
+            "studio",
+            "stu-2",
+            "owner",
+            "Vadapalani Chroma DI & Color House",
+            "pro_saas",
+            0,
+            "2026-10-16 09:00:00",
+        ),
+        (
+            "usr-studio-3-owner",
+            "P. Priya",
+            "9840033003",
+            hash_pin("3303"),
+            "studio",
+            "stu-3",
+            "owner",
+            "Saligramam Indie Edit & Vocal Hub",
+            "pro_saas",
+            0,
+            "2026-10-18 09:00:00",
+        ),
+        (
+            "usr-studio-4-owner",
+            "K. Arumugam",
+            "9840044004",
+            hash_pin("4404"),
+            "studio",
+            "stu-4",
+            "owner",
+            "Alwarpet Sonic Canvas & Preview Lounge",
+            "free",
+            0,
+            "2026-10-20 09:00:00",
+        ),
+        # 1 Studio Engineer staff (Kodambakkam Atmos / stu-1):
+        (
+            "usr-studio-1-engineer",
+            "Arun Kumar",
+            "9840011099",
+            hash_pin("1099"),
+            "studio",
+            "stu-1",
+            "engineer",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "pro_saas",
+            0,
+            "2026-10-22 10:00:00",
+        ),
+        # 1 Founder Admin:
+        (
+            "usr-admin-1",
+            "Evostudio Founder Admin",
+            "9840000000",
+            hash_pin("9999"),
+            "admin",
+            None,
+            None,
+            "Evostudio Platform HQ",
+            "admin",
+            0,
+            "2026-10-01 08:00:00",
+        ),
+    ]
+    cur.executemany(
+        """
+        INSERT OR IGNORE INTO users (
+            id, name, phone, pin_hash, role, studio_id, staff_role,
+            banner_or_company, tier, points, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        users_data,
+    )
+
+
+def generate_check_in_pin():
+    return f"{random.randint(1000, 9999)}"
+
+
+def generate_handoff_voucher():
+    chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    seg = lambda n: "".join(random.choice(chars) for _ in range(n))
+    return f"EVO-{seg(4)}-{seg(4)}-{seg(4)}-{seg(4)}"
+
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def migrate_db(cur):
+    existing_cols = {row[1] for row in cur.execute("PRAGMA table_info(bookings)").fetchall()}
+    new_cols = [
+        ("check_in_pin", "TEXT"),
+        ("checked_in", "INTEGER NOT NULL DEFAULT 0"),
+        ("delivery_mode", "TEXT NOT NULL DEFAULT 'cloud_link'"),
+        ("delivery_file_label", "TEXT"),
+        ("preview_url", "TEXT"),
+        ("master_url", "TEXT"),
+        ("handoff_voucher", "TEXT"),
+        ("overtime_notes", "TEXT"),
+        ("final_bill_approved", "INTEGER NOT NULL DEFAULT 0"),
+        ("evotrap_locked", "INTEGER NOT NULL DEFAULT 0"),
+        ("evotrap_file_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("evotrap_recovery_json", "TEXT"),
+        ("tds_rate", "REAL NOT NULL DEFAULT 0.0"),
+        ("tds_amount", "INTEGER NOT NULL DEFAULT 0"),
+        ("tds_pan", "TEXT"),
+        ("paid_net_of_tds", "INTEGER NOT NULL DEFAULT 0"),
+        ("engineer_id", "TEXT"),
+        ("booking_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
+        ("shift_name", "TEXT"),
+    ]
+    for col_name, col_type in new_cols:
+        if col_name not in existing_cols:
+            cur.execute(f"ALTER TABLE bookings ADD COLUMN {col_name} {col_type};")
+
+    existing_rm_cols = {row[1] for row in cur.execute("PRAGMA table_info(studio_rooms)").fetchall()}
+    if "overnight_rate" not in existing_rm_cols:
+        cur.execute("ALTER TABLE studio_rooms ADD COLUMN overnight_rate INTEGER;")
+        cur.execute("UPDATE studio_rooms SET overnight_rate = full_day_rate WHERE overnight_rate IS NULL;")
+
+    existing_stu_cols = {row[1] for row in cur.execute("PRAGMA table_info(studios)").fetchall()}
+    if "gst_registered" not in existing_stu_cols:
+        cur.execute("ALTER TABLE studios ADD COLUMN gst_registered INTEGER NOT NULL DEFAULT 1;")
+    # Ensure stu-4 Alwarpet Free studio is set to non-GST
+    cur.execute("UPDATE studios SET gst_registered = 0 WHERE id = 'stu-4';")
+
+    existing_inv_cols = {row[1] for row in cur.execute("PRAGMA table_info(invoices)").fetchall()}
+    new_inv_cols = [
+        ("tds_rate", "REAL NOT NULL DEFAULT 0.0"),
+        ("tds_amount", "INTEGER NOT NULL DEFAULT 0"),
+        ("tds_pan", "TEXT"),
+        ("paid_net_of_tds", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_bill_of_supply", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    for col_name, col_type in new_inv_cols:
+        if col_name not in existing_inv_cols:
+            cur.execute(f"ALTER TABLE invoices ADD COLUMN {col_name} {col_type};")
+
+    existing_po_cols = {row[1] for row in cur.execute("PRAGMA table_info(token_payouts)").fetchall()}
+    new_po_cols = [
+        ("route_transfer_id", "TEXT"),
+        ("studio_payout_amount", "INTEGER"),
+        ("platform_fee_amount", "INTEGER"),
+    ]
+    for col_name, col_type in new_po_cols:
+        if col_name not in existing_po_cols:
+            cur.execute(f"ALTER TABLE token_payouts ADD COLUMN {col_name} {col_type};")
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payment_events (
+            payment_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            booking_id TEXT,
+            amount INTEGER,
+            payload TEXT,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payouts (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            booking_code TEXT,
+            studio_id TEXT NOT NULL,
+            studio_name TEXT,
+            amount INTEGER NOT NULL,
+            route_transfer_id TEXT,
+            studio_payout_amount INTEGER,
+            platform_fee_amount INTEGER,
+            status TEXT NOT NULL DEFAULT 'settled',
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
+    # Safe backfill for seeded demo bookings if needed
+    cur.execute(
+        """
+        UPDATE bookings
+        SET check_in_pin = '7492',
+            checked_in = 1,
+            delivery_mode = coalesce(delivery_mode, 'cloud_link'),
+            delivery_file_label = coalesce(delivery_file_label, 'Kadaloram_Trailer_Atmos_7.1.4_Master (18.4 GB)'),
+            preview_url = coalesce(preview_url, 'https://vimeo.com/showcase/atmos-reel'),
+            master_url = coalesce(master_url, 'https://vimeo.com/showcase/atmos-reel'),
+            handoff_voucher = CASE WHEN handoff_voucher IS NULL OR handoff_voucher = 'EVO-8810-9K4M-7X' THEN 'EVO-8810-9K4M-7X2W-5B3Q' ELSE handoff_voucher END,
+            final_bill_approved = 1
+        WHERE id = 'bk-101'
+        """
+    )
+    cur.execute(
+        """
+        UPDATE bookings
+        SET check_in_pin = '3815',
+            checked_in = 0,
+            delivery_mode = coalesce(delivery_mode, 'browser_file'),
+            delivery_file_label = coalesce(delivery_file_label, 'MadrasNights_Ep3_24bit_WAV_Stems (4.2 GB)'),
+            preview_url = coalesce(preview_url, 'https://vimeo.com/showcase/atmos-reel'),
+            master_url = coalesce(master_url, 'https://vimeo.com/showcase/atmos-reel'),
+            handoff_voucher = CASE WHEN handoff_voucher IS NULL OR handoff_voucher = 'EVO-4920-3P8Q-5M' THEN 'EVO-4920-3P8Q-5M7K-2N9X' ELSE handoff_voucher END,
+            final_bill_approved = 0
+        WHERE id = 'bk-102'
+        """
+    )
+    cur.execute(
+        """
+        UPDATE bookings
+        SET check_in_pin = '6204',
+            checked_in = 1,
+            delivery_mode = coalesce(delivery_mode, 'physical_hdd'),
+            delivery_file_label = coalesce(delivery_file_label, 'Veyil_4K_DI_ProRes4444_Master (310 GB on Client SSD)'),
+            preview_url = coalesce(preview_url, 'https://youtube.com/@chromadi-showreel'),
+            master_url = coalesce(master_url, 'Physical Drive Hand-Off: Client Samsung T7 Shield 2TB SSD'),
+            handoff_voucher = CASE WHEN handoff_voucher IS NULL OR handoff_voucher = 'EVO-7741-6W2N-9R' THEN 'EVO-7741-6W2N-9R4K-8P1M' ELSE handoff_voucher END,
+            final_bill_approved = 1
+        WHERE id = 'bk-103'
+        """
+    )
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL UNIQUE,
+            pin_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('creator', 'studio', 'admin')),
+            studio_id TEXT,
+            staff_role TEXT,
+            banner_or_company TEXT,
+            tier TEXT DEFAULT 'Silver',
+            points INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    if u_count == 0:
+        seed_users(cur)
+
+    seed_engineers(cur)
+
+
+def init_db():
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS creator_wallet (
+            phone TEXT PRIMARY KEY,
+            full_name TEXT NOT NULL,
+            role_title TEXT NOT NULL DEFAULT 'Writer & Director',
+            company_or_channel TEXT NOT NULL,
+            bio TEXT NOT NULL DEFAULT '',
+            city TEXT NOT NULL DEFAULT 'Chennai, Tamil Nadu',
+            imdb_url TEXT NOT NULL DEFAULT '',
+            showreel_url TEXT NOT NULL DEFAULT '',
+            avatar_url TEXT NOT NULL DEFAULT '',
+            saved_studios_json TEXT NOT NULL DEFAULT '[]',
+            projects_json TEXT NOT NULL DEFAULT '[]',
+            loyalty_points INTEGER NOT NULL DEFAULT 620,
+            loyalty_tier TEXT NOT NULL DEFAULT 'Gold'
+        );
+
+        CREATE TABLE IF NOT EXISTS studios (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            city TEXT NOT NULL DEFAULT 'Chennai',
+            locality TEXT NOT NULL,
+            address TEXT NOT NULL,
+            tagline TEXT NOT NULL,
+            description TEXT NOT NULL,
+            cover_photo TEXT NOT NULL,
+            gallery_json TEXT NOT NULL,
+            services_json TEXT NOT NULL,
+            languages_json TEXT NOT NULL,
+            equipment_json TEXT NOT NULL,
+            portfolio_json TEXT NOT NULL,
+            budget_band TEXT NOT NULL,
+            whatsapp_number TEXT NOT NULL,
+            contact_phone TEXT NOT NULL,
+            gstin TEXT NOT NULL,
+            bank_account_label TEXT NOT NULL DEFAULT 'HDFC Bank •••• 8821 (IFSC: HDFC0001204)',
+            is_claimed INTEGER NOT NULL DEFAULT 1,
+            is_verified INTEGER NOT NULL DEFAULT 1,
+            loyalty_partner INTEGER NOT NULL DEFAULT 1,
+            subscription_tier TEXT NOT NULL DEFAULT 'pro_saas',
+            rating REAL NOT NULL DEFAULT 4.9,
+            review_count INTEGER NOT NULL DEFAULT 24,
+            open_hour INTEGER NOT NULL DEFAULT 9,
+            close_hour INTEGER NOT NULL DEFAULT 21,
+            gst_registered INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE TABLE IF NOT EXISTS studio_rooms (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            capacity INTEGER NOT NULL,
+            hourly_rate INTEGER NOT NULL,
+            half_day_rate INTEGER NOT NULL,
+            full_day_rate INTEGER NOT NULL,
+            overnight_rate INTEGER NOT NULL DEFAULT 0,
+            photo_url TEXT NOT NULL,
+            specs_json TEXT NOT NULL,
+            FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS room_slots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            studio_id TEXT NOT NULL,
+            room_id TEXT NOT NULL,
+            slot_date TEXT NOT NULL,
+            slot_hour INTEGER NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('hold', 'booked', 'blocked')),
+            booking_id TEXT,
+            blocked_reason TEXT,
+            updated_by TEXT NOT NULL DEFAULT 'studio',
+            UNIQUE(room_id, slot_date, slot_hour)
+        );
+
+        CREATE TABLE IF NOT EXISTS bookings (
+            id TEXT PRIMARY KEY,
+            booking_code TEXT NOT NULL UNIQUE,
+            order_group_id TEXT,
+            studio_id TEXT NOT NULL,
+            room_id TEXT NOT NULL,
+            room_name TEXT NOT NULL,
+            creator_name TEXT NOT NULL,
+            creator_phone TEXT NOT NULL,
+            creator_project TEXT NOT NULL,
+            booking_date TEXT NOT NULL,
+            slot_hours_json TEXT NOT NULL,
+            booking_type TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('requested', 'confirmed', 'completed', 'cancelled', 'no_show')),
+            loyalty_perk_id TEXT,
+            loyalty_perk_label TEXT,
+            loyalty_points_redeemed INTEGER NOT NULL DEFAULT 0,
+            subtotal_amount INTEGER NOT NULL DEFAULT 0,
+            discount_amount INTEGER NOT NULL DEFAULT 0,
+            estimated_amount INTEGER NOT NULL DEFAULT 0,
+            token_amount INTEGER NOT NULL DEFAULT 0,
+            token_payment_status TEXT NOT NULL DEFAULT 'paid_escrow',
+            payout_status TEXT NOT NULL DEFAULT 'scheduled_t1' CHECK (payout_status IN ('scheduled_t1', 'settled_to_studio', 'forfeited_to_studio')),
+            payout_date TEXT,
+            advance_paid INTEGER NOT NULL DEFAULT 0,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            check_in_pin TEXT,
+            checked_in INTEGER NOT NULL DEFAULT 0,
+            delivery_mode TEXT NOT NULL DEFAULT 'cloud_link',
+            delivery_file_label TEXT,
+            preview_url TEXT,
+            master_url TEXT,
+            handoff_voucher TEXT,
+            overtime_notes TEXT,
+            final_bill_approved INTEGER NOT NULL DEFAULT 0,
+            evotrap_locked INTEGER NOT NULL DEFAULT 0,
+            evotrap_file_count INTEGER NOT NULL DEFAULT 0,
+            evotrap_recovery_json TEXT,
+            tds_rate REAL NOT NULL DEFAULT 0.0,
+            tds_amount INTEGER NOT NULL DEFAULT 0,
+            tds_pan TEXT,
+            paid_net_of_tds INTEGER NOT NULL DEFAULT 0,
+            engineer_id TEXT,
+            booking_mode TEXT NOT NULL DEFAULT 'hourly',
+            shift_name TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS token_payouts (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            booking_code TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            studio_name TEXT NOT NULL,
+            bank_account_label TEXT NOT NULL,
+            creator_name TEXT NOT NULL,
+            session_total INTEGER NOT NULL,
+            token_amount INTEGER NOT NULL,
+            payment_ref TEXT NOT NULL,
+            scheduled_for TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('scheduled_t1', 'settled_to_studio')),
+            settled_at TEXT,
+            created_at TEXT NOT NULL,
+            route_transfer_id TEXT,
+            studio_payout_amount INTEGER,
+            platform_fee_amount INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS invoices (
+            id TEXT PRIMARY KEY,
+            invoice_number TEXT NOT NULL UNIQUE,
+            booking_id TEXT,
+            studio_id TEXT NOT NULL,
+            studio_name TEXT NOT NULL,
+            studio_gstin TEXT NOT NULL,
+            client_name TEXT NOT NULL,
+            client_phone TEXT NOT NULL,
+            project_title TEXT NOT NULL,
+            room_name TEXT NOT NULL,
+            hours_or_shifts TEXT NOT NULL,
+            subtotal INTEGER NOT NULL,
+            discount_amount INTEGER NOT NULL DEFAULT 0,
+            gst_percentage REAL NOT NULL DEFAULT 18.0,
+            gst_amount INTEGER NOT NULL DEFAULT 0,
+            total_amount INTEGER NOT NULL,
+            advance_paid INTEGER NOT NULL DEFAULT 0,
+            balance_due INTEGER NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL CHECK (payment_status IN ('pending', 'partial', 'paid')),
+            loyalty_points_awarded INTEGER NOT NULL DEFAULT 0,
+            issued_at TEXT NOT NULL,
+            paid_at TEXT,
+            tds_rate REAL NOT NULL DEFAULT 0.0,
+            tds_amount INTEGER NOT NULL DEFAULT 0,
+            tds_pan TEXT,
+            paid_net_of_tds INTEGER NOT NULL DEFAULT 0,
+            is_bill_of_supply INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS loyalty_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            creator_phone TEXT NOT NULL,
+            studio_id TEXT,
+            studio_name TEXT NOT NULL,
+            transaction_type TEXT NOT NULL CHECK (transaction_type IN ('earned', 'redeemed')),
+            points INTEGER NOT NULL,
+            description TEXT NOT NULL,
+            reference_code TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS studio_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            studio_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            due_label TEXT NOT NULL,
+            client_name TEXT,
+            client_phone TEXT,
+            is_done INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS studio_reviews (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            booking_id TEXT,
+            creator_name TEXT NOT NULL,
+            creator_role TEXT NOT NULL DEFAULT 'Filmmaker & Creator',
+            project_title TEXT NOT NULL,
+            rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+            comment TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS payment_events (
+            payment_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            booking_id TEXT,
+            amount INTEGER,
+            payload TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS payouts (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            booking_code TEXT,
+            studio_id TEXT NOT NULL,
+            studio_name TEXT,
+            amount INTEGER NOT NULL,
+            route_transfer_id TEXT,
+            studio_payout_amount INTEGER,
+            platform_fee_amount INTEGER,
+            status TEXT NOT NULL DEFAULT 'settled',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL UNIQUE,
+            pin_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('creator', 'studio', 'admin')),
+            studio_id TEXT,
+            staff_role TEXT,
+            banner_or_company TEXT,
+            tier TEXT DEFAULT 'Silver',
+            points INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS engineers (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            specialty TEXT NOT NULL,
+            hourly_or_shift_rate INTEGER NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+        );
+        """
+    )
+
+    migrate_db(cur)
+    conn.commit()
+
+    count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
+    if count == 0:
+        seed_initial_data(cur)
+        conn.commit()
+
+    conn.close()
+
+
+def seed_initial_data(cur):
+    seed_users(cur)
+    seed_engineers(cur)
+    today = datetime.now().strftime("%Y-%m-%d")
+    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    creator_projects = [
+        {
+            "id": "proj-1",
+            "title": "Kadaloram (Feature Film)",
+            "format": "2h 18m • Dolby Atmos & 4K DCI",
+            "stage": "Atmos Final Mix",
+            "budget_allocated": 180000,
+            "budget_spent": 64500,
+            "delivery_date": "2026-11-28",
+        },
+        {
+            "id": "proj-2",
+            "title": "Veyil — Indie Music Video",
+            "format": "4m 12s • Sony FX9 4K HDR",
+            "stage": "DI Color Completed",
+            "budget_allocated": 35000,
+            "budget_spent": 27080,
+            "delivery_date": "2026-11-10",
+        },
+        {
+            "id": "proj-3",
+            "title": "Madras Nights (OTT Anthology Ep 3)",
+            "format": "42m • 5.1 Surround & ADR",
+            "stage": "Lead ADR & Dubbing",
+            "budget_allocated": 95000,
+            "budget_spent": 18000,
+            "delivery_date": "2026-12-05",
+        },
+    ]
+    cur.execute(
+        """
+        INSERT INTO creator_wallet (
+            phone, full_name, role_title, company_or_channel, bio, city,
+            imdb_url, showreel_url, avatar_url, saved_studios_json, projects_json,
+            loyalty_points, loyalty_tier
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "+91 98401 22334",
+            "Karthik Subbaraj",
+            "Independent Filmmaker & Showrunner",
+            "Madras Frame Works",
+            "Directing Tamil independent features, OTT anthology originals, and narrative music videos across Chennai.",
+            "Chennai, Tamil Nadu",
+            "https://imdb.com/name/nm4829102",
+            "https://vimeo.com/madrasframeworks",
+            "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
+            json.dumps(["stu-1", "stu-2"]),
+            json.dumps(creator_projects),
+            620,
+            "Gold",
+        ),
+    )
+
+    studios = [
+        (
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "kodambakkam-atmos-dubbing-lab",
+            "Chennai",
+            "Kodambakkam",
+            "No. 42, Arcot Road, Near AVM Studios, Kodambakkam, Chennai 600024",
+            "Dolby Atmos 7.1.4 mixing stage and dual isolated ADR booths",
+            "Engineered for Tamil theatrical features, OTT originals, and high-turnaround trailers. Floating box-in-box acoustic architecture with zero metro vibration and veteran Pro Tools HDX re-recording mixers.",
+            "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85",
+            json.dumps(
+                [
+                    "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85",
+                    "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=900&q=80",
+                    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=900&q=80",
+                ]
+            ),
+            json.dumps(["Dubbing", "Dolby Atmos Mixing", "SFX / Foley", "Preview Theatre"]),
+            json.dumps(["Tamil", "English", "Telugu", "Malayalam"]),
+            json.dumps(["Dolby Atmos 7.1.4 RMU", "Neumann U87 Ai & Schoeps CMIT", "Avid Pro Tools HDX3 + S6 Console", "Genelec SAM 7.1.4 Monitoring"]),
+            json.dumps(["https://vimeo.com/showcase/atmos-reel"]),
+            "Mid-Tier Pro (₹₹)",
+            "919840011001",
+            "+91 98400 11001",
+            "33AABCK4829L1Z5",
+            "HDFC Bank Kodambakkam •••• 8821 (IFSC: HDFC0001204)",
+            1,
+            1,
+            1,
+            "pro_saas",
+            4.9,
+            38,
+            9,
+            21,
+            1,
+        ),
+        (
+            "stu-2",
+            "Vadapalani Chroma DI & Color House",
+            "vadapalani-chroma-di-color",
+            "Chennai",
+            "Vadapalani",
+            "18, 100 Feet Road, Opposite SIMS Hospital, Vadapalani, Chennai 600026",
+            "4K HDR DaVinci Resolve grading theatre and online conform suites",
+            "Dedicated color grading and theatrical DI finishing facility in Vadapalani. Equipped with Barco 4K DCI laser projection, Sony BVM-HX310 HDR mastering reference, and 100GbE NVMe SAN.",
+            "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=1200&q=85",
+            json.dumps(
+                [
+                    "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=1200&q=85",
+                    "https://images.unsplash.com/photo-1535016120720-40c646be5580?auto=format&fit=crop&w=900&q=80",
+                    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=900&q=80",
+                ]
+            ),
+            json.dumps(["DI / Color Grading", "Editing", "Preview Theatre"]),
+            json.dumps(["Tamil", "English", "Hindi"]),
+            json.dumps(["DaVinci Resolve Advanced Panel", "Barco 4K DCI Laser Projector", "Sony BVM-HX310 HDR Reference", "100GbE Shared NVMe Storage"]),
+            json.dumps(["https://youtube.com/@chromadi-showreel"]),
+            "Premier Feature (₹₹₹)",
+            "919840022002",
+            "+91 98400 22002",
+            "33AADCV9910E1Z2",
+            "ICICI Bank Vadapalani •••• 4410 (IFSC: ICIC0006026)",
+            1,
+            1,
+            1,
+            "pro_saas",
+            4.8,
+            29,
+            9,
+            21,
+            1,
+        ),
+        (
+            "stu-3",
+            "Saligramam Indie Edit & Vocal Hub",
+            "saligramam-indie-edit-vocal",
+            "Chennai",
+            "Saligramam",
+            "7, Dasarathapuram Main Rd, Saligramam, Chennai 600093",
+            "Creator-focused dubbing pod, voiceover booth, and Mac Studio M3 edit suites",
+            "Built for independent filmmakers, digital ad teams, and music video directors who need transparent hourly rates, fast plug-and-play thunderbolt RAID workflows, and zero friction.",
+            "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=1200&q=85",
+            json.dumps(
+                [
+                    "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=1200&q=85",
+                    "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=900&q=80",
+                    "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=900&q=80",
+                ]
+            ),
+            json.dumps(["Dubbing", "Editing", "DI / Color Grading"]),
+            json.dumps(["Tamil", "English"]),
+            json.dumps(["Neumann TLM 103 & Shure SM7B", "Mac Studio M3 Ultra Edit Pods", "DaVinci Resolve Mini Panel", "Yamaha HS8 5.1 Pre-Mix Setup"]),
+            json.dumps(["https://instagram.com/saligramam_indiehub"]),
+            "Indie Friendly (₹)",
+            "919840033003",
+            "+91 98400 33003",
+            "33AAECS7741K1Z9",
+            "Axis Bank Saligramam •••• 9102 (IFSC: UTIB0001593)",
+            1,
+            1,
+            1,
+            "pro_saas",
+            4.7,
+            51,
+            9,
+            21,
+            1,
+        ),
+        (
+            "stu-4",
+            "Alwarpet Sonic Canvas & Preview Lounge",
+            "alwarpet-sonic-canvas",
+            "Chennai",
+            "Alwarpet",
+            "24, TTK Road, Alwarpet, Chennai 600018",
+            "Boutique 25-seater 4K Atmos preview theatre and hybrid analog mix room",
+            "Private client-facing screening room and surround mixing suite trusted by ad agencies, OTT commissioning editors, and film composers in central Chennai.",
+            "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=85",
+            json.dumps(
+                [
+                    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=85",
+                    "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=900&q=80",
+                    "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=900&q=80",
+                ]
+            ),
+            json.dumps(["Preview Theatre", "Dolby Atmos Mixing", "Dubbing", "SFX / Foley"]),
+            json.dumps(["Tamil", "English", "Telugu"]),
+            json.dumps(["25-Seater Recliner DCP Preview", "Christie 4K RGB Laser", "SSL Origin 32-Ch Hybrid Desk", "Foley Pit with 12 Surface Zones"]),
+            json.dumps(["https://soniccanvas.in/reel"]),
+            "Premier Feature (₹₹₹)",
+            "919840044004",
+            "+91 98400 44004",
+            "33AABCA5512M1Z8",
+            "Kotak Bank Alwarpet •••• 3319 (IFSC: KKBK0008418)",
+            0,
+            1,
+            1,
+            "free",
+            4.9,
+            19,
+            9,
+            21,
+            0,
+        ),
+    ]
+    cur.executemany(
+        """
+        INSERT INTO studios VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        studios,
+    )
+    seed_engineers(cur)
+
+    rooms = [
+        (
+            "rm-101",
+            "stu-1",
+            "Atmos Mix Stage A",
+            "Dolby Atmos Mixing",
+            8,
+            2500,
+            9000,
+            16500,
+            18000,
+            "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Dolby Atmos 7.1.4", "Avid S6 Console", "Pro Tools HDX3", "Re-Recording Mixer Included"]),
+        ),
+        (
+            "rm-102",
+            "stu-1",
+            "ADR / Dubbing Booth 1",
+            "Dubbing",
+            4,
+            900,
+            3200,
+            6000,
+            6500,
+            "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Neumann U87 Ai", "Sennheiser MKH416", "Dual Talent Talkback", "Recordist Included"]),
+        ),
+        (
+            "rm-103",
+            "stu-1",
+            "Foley & SFX Stage B",
+            "SFX / Foley",
+            5,
+            1500,
+            5500,
+            10000,
+            11000,
+            "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Multi-Surface Foley Pits", "DPA 4060 Pair", "SoundMiner HD Library"]),
+        ),
+        (
+            "rm-201",
+            "stu-2",
+            "4K DI Grading Theatre 1",
+            "DI / Color Grading",
+            10,
+            3000,
+            11000,
+            20000,
+            22000,
+            "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Barco 4K Laser", "DaVinci Resolve Advanced Panel", "100GbE SAN"]),
+        ),
+        (
+            "rm-202",
+            "stu-2",
+            "HDR Online & Conform Suite 2",
+            "DI / Color Grading",
+            4,
+            1800,
+            6500,
+            12000,
+            13000,
+            "https://images.unsplash.com/photo-1535016120720-40c646be5580?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Sony BVM-HX310 HDR", "Resolve Mini Panel", "Dolby Vision Mastering"]),
+        ),
+        (
+            "rm-301",
+            "stu-3",
+            "Indie Vocal & Dubbing Pod A",
+            "Dubbing",
+            3,
+            600,
+            2200,
+            4000,
+            4500,
+            "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Neumann TLM 103", "Zero-Latency Talkback", "Logic Pro / Pro Tools"]),
+        ),
+        (
+            "rm-302",
+            "stu-3",
+            "Mac Studio M3 Ultra Edit Suite 1",
+            "Editing",
+            3,
+            500,
+            1800,
+            3200,
+            3500,
+            "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["Premiere Pro / FCP / Resolve", "Dual 4K Reference Display", "40Gbps RAID"]),
+        ),
+        (
+            "rm-401",
+            "stu-4",
+            "25-Seater 4K Atmos Preview Theatre",
+            "Preview Theatre",
+            25,
+            4500,
+            16000,
+            30000,
+            32000,
+            "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=800&q=80",
+            json.dumps(["25 VIP Recliners", "Encrypted DCP Playback", "Dolby Atmos 7.1.4"]),
+        ),
+    ]
+    cur.executemany("INSERT INTO studio_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)", rooms)
+
+    initial_slots = [
+        ("stu-1", "rm-101", today, 10, "booked", "bk-101", "Confirmed Booking: 'Kadaloram' Trailer Mix", "studio"),
+        ("stu-1", "rm-101", today, 11, "booked", "bk-101", "Confirmed Booking: 'Kadaloram' Trailer Mix", "studio"),
+        ("stu-1", "rm-101", today, 12, "booked", "bk-101", "Confirmed Booking: 'Kadaloram' Trailer Mix", "studio"),
+        ("stu-1", "rm-101", today, 13, "booked", "bk-101", "Confirmed Booking: 'Kadaloram' Trailer Mix", "studio"),
+        ("stu-1", "rm-101", today, 16, "blocked", None, "Offline Walk-In Feature Film Lock", "studio"),
+        ("stu-1", "rm-101", today, 17, "blocked", None, "Offline Walk-In Feature Film Lock", "studio"),
+        ("stu-1", "rm-102", today, 14, "hold", "bk-102", "10% Token Paid: Nila Creations (Lead Dubbing)", "creator"),
+        ("stu-1", "rm-102", today, 15, "hold", "bk-102", "10% Token Paid: Nila Creations (Lead Dubbing)", "creator"),
+        ("stu-1", "rm-102", today, 18, "blocked", None, "Studio Mic Calibration / Offline Client", "studio"),
+        ("stu-2", "rm-201", today, 11, "booked", "bk-103", "Confirmed: 'Veyil' Music Video DI Grade", "studio"),
+        ("stu-2", "rm-201", today, 12, "booked", "bk-103", "Confirmed: 'Veyil' Music Video DI Grade", "studio"),
+        ("stu-2", "rm-201", today, 15, "blocked", None, "Offline Production House Call Sheet", "studio"),
+        ("stu-2", "rm-201", today, 16, "blocked", None, "Offline Production House Call Sheet", "studio"),
+        ("stu-3", "rm-301", today, 10, "blocked", None, "Offline YouTube Channel Dubbing", "studio"),
+        ("stu-3", "rm-301", tomorrow, 11, "booked", None, "Confirmed Indie Short ADR", "studio"),
+    ]
+    cur.executemany(
+        """
+        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+        VALUES (?,?,?,?,?,?,?,?)
+        """,
+        initial_slots,
+    )
+
+    bookings = [
+        (
+            "bk-101",
+            "EVO-2026-801",
+            "ORD-991",
+            "stu-1",
+            "rm-101",
+            "Atmos Mix Stage A",
+            "Karthik Subbaraj",
+            "+91 98401 22334",
+            "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
+            today,
+            json.dumps([10, 11, 12, 13]),
+            "half_day",
+            "confirmed",
+            "perk-discount-10",
+            "10% Partner Studio Discount (350 pts)",
+            350,
+            9000,
+            900,
+            8100,
+            810,
+            "paid_escrow",
+            "settled_to_studio",
+            today,
+            810,
+            "Need 5.1 & Dolby Atmos DCP stems exported by 2 PM.",
+            "2026-11-05 18:30",
+            "7492",
+            1,
+            "cloud_link",
+            "Kadaloram_Trailer_Atmos_7.1.4_Master (18.4 GB)",
+            "https://vimeo.com/showcase/atmos-reel",
+            "https://vimeo.com/showcase/atmos-reel",
+            "EVO-8810-9K4M-7X2W-5B3Q",
+            None,
+            1,
+            0,
+            0,
+            None,
+            0.0,
+            0,
+            None,
+            0,
+            "eng-1",
+            "shift",
+            "Morning Shift (4h: 09:00–13:00)",
+        ),
+        (
+            "bk-102",
+            "EVO-2026-809",
+            "ORD-995",
+            "stu-1",
+            "rm-102",
+            "ADR / Dubbing Booth 1",
+            "Ananya Ramesh (Nila Creations)",
+            "+91 98409 77881",
+            "OTT Anthology 'Madras Nights' Ep 3 Dubbing",
+            today,
+            json.dumps([14, 15]),
+            "hourly",
+            "requested",
+            "perk-buffer-1hr",
+            "+1 Bonus Buffer Hour (200 pts)",
+            200,
+            1800,
+            0,
+            1800,
+            180,
+            "paid_escrow",
+            "scheduled_t1",
+            tomorrow,
+            180,
+            "2 lead actors arriving at 1:45 PM. 10% Token Advance (₹180) paid.",
+            "2026-11-06 00:45",
+            "3815",
+            0,
+            "browser_file",
+            "MadrasNights_Ep3_24bit_WAV_Stems (4.2 GB)",
+            "https://vimeo.com/showcase/atmos-reel",
+            "https://vimeo.com/showcase/atmos-reel",
+            "EVO-4920-3P8Q-5M7K-2N9X",
+            None,
+            0,
+            0,
+            0,
+            None,
+            0.0,
+            0,
+            None,
+            0,
+            "eng-2",
+            "hourly",
+            None,
+        ),
+        (
+            "bk-103",
+            "EVO-2026-794",
+            "ORD-982",
+            "stu-2",
+            "rm-201",
+            "4K DI Grading Theatre 1",
+            "Karthik Subbaraj",
+            "+91 98401 22334",
+            "'Veyil' Indie Music Video — 4K HDR Grade",
+            today,
+            json.dumps([11, 12]),
+            "hourly",
+            "completed",
+            None,
+            None,
+            0,
+            6000,
+            0,
+            6000,
+            600,
+            "paid_escrow",
+            "settled_to_studio",
+            today,
+            6000,
+            "Bringing XML + Sony FX9 RAW drive.",
+            "2026-11-04 15:20",
+            "6204",
+            1,
+            "physical_hdd",
+            "Veyil_4K_DI_ProRes4444_Master (310 GB on Client SSD)",
+            "https://youtube.com/@chromadi-showreel",
+            "Physical Drive Hand-Off: Client Samsung T7 Shield 2TB SSD",
+            "EVO-7741-6W2N-9R4K-8P1M",
+            None,
+            1,
+            0,
+            0,
+            None,
+            0.0,
+            0,
+            None,
+            0,
+            "eng-3",
+            "hourly",
+            None,
+        ),
+    ]
+    cur.executemany(
+        "INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        bookings,
+    )
+
+    payouts = [
+        (
+            "pay-101",
+            "bk-102",
+            "EVO-2026-809",
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "HDFC Bank Kodambakkam •••• 8821 (IFSC: HDFC0001204)",
+            "Ananya Ramesh (Nila Creations)",
+            1800,
+            180,
+            "UPI-UTR-631094821",
+            f"{tomorrow} 10:00 AM (T+1)",
+            "scheduled_t1",
+            None,
+            "2026-11-06 00:45",
+            None,
+            None,
+            None,
+        ),
+        (
+            "pay-102",
+            "bk-101",
+            "EVO-2026-801",
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "HDFC Bank Kodambakkam •••• 8821 (IFSC: HDFC0001204)",
+            "Karthik Subbaraj",
+            8100,
+            810,
+            "UPI-UTR-630881920",
+            f"{today} 10:00 AM (T+1)",
+            "settled_to_studio",
+            f"{today} 09:58 AM",
+            "2026-11-05 18:30",
+            None,
+            None,
+            None,
+        ),
+        (
+            "pay-103",
+            "bk-103",
+            "EVO-2026-794",
+            "stu-2",
+            "Vadapalani Chroma DI & Color House",
+            "ICICI Bank Vadapalani •••• 4410 (IFSC: ICIC0006026)",
+            "Karthik Subbaraj",
+            6000,
+            600,
+            "UPI-UTR-629774102",
+            f"{today} 10:00 AM (T+1)",
+            "settled_to_studio",
+            f"{today} 09:55 AM",
+            "2026-11-04 15:20",
+            None,
+            None,
+            None,
+        ),
+    ]
+    cur.executemany(
+        "INSERT INTO token_payouts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        payouts,
+    )
+
+    invoices = [
+        (
+            "inv-1001",
+            "INV-EVO-1001",
+            "bk-103",
+            "stu-2",
+            "Vadapalani Chroma DI & Color House",
+            "33AADCV9910E1Z2",
+            "Karthik Subbaraj",
+            "+91 98401 22334",
+            "'Veyil' Indie Music Video — 4K HDR Grade",
+            "4K DI Grading Theatre 1",
+            "2 Hours (11:00 - 13:00)",
+            6000,
+            0,
+            18.0,
+            1080,
+            7080,
+            7080,
+            0,
+            "paid",
+            140,
+            "2026-11-04 19:10",
+            "2026-11-04 19:45",
+            0.0,
+            0,
+            None,
+            0,
+            0,
+        ),
+        (
+            "inv-1002",
+            "INV-EVO-1002",
+            "bk-101",
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "33AABCK4829L1Z5",
+            "Karthik Subbaraj",
+            "+91 98401 22334",
+            "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
+            "Atmos Mix Stage A",
+            "4-Hr Call Sheet (10:00 - 14:00)",
+            9000,
+            900,
+            18.0,
+            1458,
+            9558,
+            810,
+            8748,
+            "partial",
+            0,
+            "2026-11-05 20:00",
+            None,
+            0.0,
+            0,
+            None,
+            0,
+            0,
+        ),
+    ]
+    cur.executemany("INSERT INTO invoices VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", invoices)
+
+    ledger = [
+        (
+            "+91 98401 22334",
+            "stu-3",
+            "Saligramam Indie Edit & Vocal Hub",
+            "earned",
+            500,
+            "Early Creator Pilot Bonus + 3 Shift Dubbing Completion",
+            "INV-EVO-0988",
+            "2026-10-28 17:00",
+        ),
+        (
+            "+91 98401 22334",
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "earned",
+            330,
+            "Paid Invoice: Song Mastering & 5.1 Pre-Mix",
+            "INV-EVO-0994",
+            "2026-11-01 21:15",
+        ),
+        (
+            "+91 98401 22334",
+            "stu-2",
+            "Vadapalani Chroma DI & Color House",
+            "earned",
+            140,
+            "Paid Invoice: 'Veyil' Indie Music Video — 4K HDR Grade",
+            "INV-EVO-1001",
+            "2026-11-04 19:45",
+        ),
+        (
+            "+91 98401 22334",
+            "stu-1",
+            "Kodambakkam Atmos & Dubbing Lab",
+            "redeemed",
+            -350,
+            "Redeemed Cross-Platform Perk: 10% Partner Studio Discount (saved ₹900)",
+            "EVO-2026-801",
+            "2026-11-05 18:30",
+        ),
+    ]
+    cur.executemany(
+        """
+        INSERT INTO loyalty_ledger (creator_phone, studio_id, studio_name, transaction_type, points, description, reference_code, created_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        """,
+        ledger,
+    )
+
+    tasks = [
+        (
+            "stu-1",
+            "Collect ₹8,748 balance on INV-EVO-1002 (10% Token ₹810 already settled)",
+            "payment_due",
+            "Due Today, 2:00 PM",
+            "Karthik Subbaraj",
+            "+91 98401 22334",
+            0,
+        ),
+        (
+            "stu-1",
+            "Confirm 2:00 PM Dubbing Booth 1 slot (₹180 Token Paid by Nila Creations)",
+            "follow_up",
+            "10% Token Protected",
+            "Ananya Ramesh",
+            "+91 98409 77881",
+            0,
+        ),
+    ]
+    cur.executemany(
+        """
+        INSERT INTO studio_tasks (studio_id, title, category, due_label, client_name, client_phone, is_done)
+        VALUES (?,?,?,?,?,?,?)
+        """,
+        tasks,
+    )
+
+    reviews = [
+        (
+            "rev-101",
+            "stu-1",
+            "bk-101",
+            "Lokesh Kanagaraj",
+            "Feature Film Director",
+            "Theatrical Teaser Atmos Stem Mix",
+            5,
+            "Zero metro rumble on Stage A and super tight 7.1.4 translation. Booking with the 10% token locked our mix engineer immediately.",
+            "2026-11-03",
+        ),
+        (
+            "rev-102",
+            "stu-2",
+            "bk-103",
+            "Karthik Subbaraj",
+            "Independent Filmmaker & Showrunner",
+            "'Veyil' Indie Music Video — 4K HDR Grade",
+            5,
+            "Sony HX310 HDR reference and Barco laser projection are spot-on calibrated. Paid the remaining 90% right in Evostudio after final export.",
+            "2026-11-04",
+        ),
+        (
+            "rev-103",
+            "stu-3",
+            None,
+            "Sudha Kongara",
+            "Writer & Director",
+            "OTT Pilot Lead ADR Session",
+            5,
+            "Fastest plug-and-play ADR booth in Saligramam. Neumann TLM 103 chain was clean and ready 10 minutes before our call time.",
+            "2026-11-01",
+        ),
+        (
+            "rev-104",
+            "stu-4",
+            None,
+            "Gautham Vasudev Menon",
+            "Director & Producer",
+            "Client DCP Preview Screening",
+            5,
+            "25-seater recliner theatre in Alwarpet feels like a private multiplex screen with reference-grade Christie 4K laser projection.",
+            "2026-10-29",
+        ),
+    ]
+    cur.executemany(
+        "INSERT INTO studio_reviews VALUES (?,?,?,?,?,?,?,?,?)",
+        reviews,
+    )
+
+
+def compute_tier(points):
+    if points >= 1000:
+        return "Platinum"
+    if points >= 500:
+        return "Gold"
+    return "Silver"
+
+
+def build_state_payload(date_str=None, role=None, current_user=None):
+    if not date_str:
+        date_str = datetime.now().strftime("%Y-%m-%d")
+    month_prefix = date_str[:7]
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    wallet_row = None
+    if current_user and current_user.get("role") == "creator":
+        norm_p = normalize_phone(current_user.get("phone", ""))
+        wallet_row = cur.execute(
+            "SELECT * FROM creator_wallet WHERE phone LIKE ? OR phone LIKE ? LIMIT 1",
+            (f"%{norm_p}%", f"%{norm_p[-10:]}%"),
+        ).fetchone()
+    if not wallet_row:
+        wallet_row = cur.execute("SELECT * FROM creator_wallet LIMIT 1").fetchone()
+
+    wallet = dict(wallet_row) if wallet_row else {}
+    if wallet:
+        wallet["saved_studios"] = json.loads(wallet.pop("saved_studios_json", "[]"))
+        wallet["projects"] = json.loads(wallet.pop("projects_json", "[]"))
+
+    studios_rows = cur.execute("SELECT * FROM studios ORDER BY is_claimed DESC, rating DESC").fetchall()
+    rooms_rows = cur.execute("SELECT * FROM studio_rooms").fetchall()
+    next_date_str = (datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    slots_rows = cur.execute("SELECT * FROM room_slots WHERE slot_date IN (?, ?)", (date_str, next_date_str)).fetchall()
+    engineers = [dict(e) for e in cur.execute("SELECT * FROM engineers WHERE is_active = 1").fetchall()]
+    eng_map = {e["id"]: e["name"] for e in engineers}
+
+    daily_booking_counts = {}
+    for row in cur.execute(
+        "SELECT studio_id, COUNT(*) AS cnt FROM bookings WHERE booking_date = ? AND status NOT IN ('cancelled', 'no_show') GROUP BY studio_id",
+        (date_str,),
+    ).fetchall():
+        daily_booking_counts[row["studio_id"]] = row["cnt"]
+
+    monthly_booking_counts = {}
+    for row in cur.execute(
+        "SELECT studio_id, COUNT(*) AS cnt FROM bookings WHERE substr(booking_date, 1, 7) = ? AND status NOT IN ('cancelled', 'no_show') GROUP BY studio_id",
+        (month_prefix,),
+    ).fetchall():
+        monthly_booking_counts[row["studio_id"]] = row["cnt"]
+
+    studio_tier_map = {st["id"]: st["subscription_tier"] for st in studios_rows}
+
+    slot_map = {}
+    for s in slots_rows:
+        if s["slot_date"] == date_str:
+            slot_map[f"{s['room_id']}_{s['slot_hour']}"] = dict(s)
+        slot_map[f"{s['room_id']}_{s['slot_date']}_{s['slot_hour']}"] = dict(s)
+
+    rooms_by_studio = {}
+    for r in rooms_rows:
+        rd = dict(r)
+        rd["specs"] = json.loads(rd.pop("specs_json"))
+        rd["overnight_rate"] = rd.get("overnight_rate") or rd.get("full_day_rate") or (rd["hourly_rate"] * 8)
+        st_id = rd["studio_id"]
+        is_free = studio_tier_map.get(st_id) == "free"
+        daily_cnt = daily_booking_counts.get(st_id, 0)
+        monthly_cnt = monthly_booking_counts.get(st_id, 0)
+        is_free_capped = is_free and (daily_cnt >= 1 or monthly_cnt >= 10)
+        grid = []
+        avail_count = 0
+        for hr in range(9, 21):
+            key = f"{rd['id']}_{hr}"
+            existing = slot_map.get(key)
+            status = existing["status"] if existing else "available"
+            reason = existing["blocked_reason"] if existing else "Open for instant slot booking"
+            locked_by_free_cap = False
+
+            if status == "available" and is_free_capped:
+                status = "blocked"
+                reason = "Slot unavailable for online booking today"
+                locked_by_free_cap = True
+
+            if status == "available":
+                avail_count += 1
+            grid.append(
+                {
+                    "hour": hr,
+                    "label": f"{hr:02d}:00",
+                    "display": f"{hr if hr <= 12 else hr - 12}:00 {'AM' if hr < 12 else 'PM'}",
+                    "status": status,
+                    "reason": reason,
+                    "locked_by_free_cap": locked_by_free_cap,
+                    "booking_id": existing["booking_id"] if existing else None,
+                }
+            )
+        rd["slot_grid"] = grid
+        rd["available_slots_count"] = avail_count
+
+        shifts = []
+        for sp in SHIFT_PRESETS:
+            sp_id = sp["id"]
+            if sp_id in ("morning", "afternoon"):
+                price = rd["half_day_rate"]
+            elif sp_id == "fullday":
+                price = rd["full_day_rate"]
+            else:
+                price = rd["overnight_rate"]
+
+            available = True
+            shift_reason = "Shift available for instant booking"
+            if is_free_capped:
+                available = False
+                shift_reason = "Shift booking unavailable on free tier"
+            else:
+                for h in sp["day1_hours"]:
+                    k1 = f"{rd['id']}_{date_str}_{h}"
+                    if k1 in slot_map and slot_map[k1]["status"] in ("booked", "blocked", "hold"):
+                        available = False
+                        shift_reason = f"Slot {h:02d}:00 on {date_str} already reserved"
+                        break
+                if available and sp["day2_hours"]:
+                    for h in sp["day2_hours"]:
+                        k2 = f"{rd['id']}_{next_date_str}_{h}"
+                        if k2 in slot_map and slot_map[k2]["status"] in ("booked", "blocked", "hold"):
+                            available = False
+                            shift_reason = f"Slot {h:02d}:00 on {next_date_str} already reserved"
+                            break
+
+            shifts.append(
+                {
+                    "id": sp["id"],
+                    "name": sp["name"],
+                    "duration_hours": sp["duration_hours"],
+                    "hours": sp["hours"],
+                    "rate": price,
+                    "rate_formatted": f"₹{price:,}",
+                    "available": available,
+                    "reason": shift_reason,
+                    "spans_next_day": sp["spans_next_day"],
+                }
+            )
+        rd["shifts"] = shifts
+        rooms_by_studio.setdefault(rd["studio_id"], []).append(rd)
+
+    studios = []
+    for st in studios_rows:
+        sd = dict(st)
+        sd["gallery"] = json.loads(sd.pop("gallery_json"))
+        sd["services"] = json.loads(sd.pop("services_json"))
+        sd["languages"] = json.loads(sd.pop("languages_json"))
+        sd["equipment"] = json.loads(sd.pop("equipment_json"))
+        sd["portfolio"] = json.loads(sd.pop("portfolio_json"))
+        sd["is_claimed"] = bool(sd["is_claimed"])
+        sd["is_verified"] = bool(sd["is_verified"])
+        sd["loyalty_partner"] = bool(sd["loyalty_partner"])
+        is_free = sd["subscription_tier"] == "free"
+        d_cnt = daily_booking_counts.get(sd["id"], 0)
+        m_cnt = monthly_booking_counts.get(sd["id"], 0)
+        sd["daily_bookings_count"] = d_cnt
+        sd["monthly_bookings_count"] = m_cnt
+        sd["daily_booking_limit"] = 1 if is_free else None
+        sd["daily_max_slot_hours"] = 1 if is_free else None
+        sd["monthly_booking_limit"] = 10 if is_free else None
+        sd["free_daily_limit_reached"] = is_free and d_cnt >= 1
+        sd["free_monthly_limit_reached"] = is_free and m_cnt >= 10
+        sd["free_cap_reached"] = sd["free_daily_limit_reached"] or sd["free_monthly_limit_reached"]
+        sd["management_tools_enabled"] = not is_free
+        sd["daily_reset_label"] = "12:00 AM Midnight"
+        sd["pro_monthly_price"] = 999
+        sd["rooms"] = rooms_by_studio.get(sd["id"], [])
+        sd["total_available_slots"] = sum(r["available_slots_count"] for r in sd["rooms"])
+        sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
+        studios.append(sd)
+
+    bookings = []
+    for b in cur.execute("SELECT * FROM bookings ORDER BY created_at DESC").fetchall():
+        bd = dict(b)
+        bd["slot_hours"] = json.loads(bd.pop("slot_hours_json"))
+        est = int(bd.get("estimated_amount", 0))
+        adv = int(bd.get("advance_paid", 0))
+        bd["balance_due"] = max(0, est - adv)
+        bd["balance_payment_status"] = "paid_full" if bd["balance_due"] == 0 else "balance_pending"
+        bd["evotrap_locked"] = bool(bd.get("evotrap_locked", 0))
+        bd["evotrap_file_count"] = int(bd.get("evotrap_file_count", 0))
+        bd["engineer_name"] = eng_map.get(bd.get("engineer_id"))
+        bd["booking_mode"] = bd.get("booking_mode") or "hourly"
+        bd["shift_name"] = bd.get("shift_name")
+
+        # Server-side gating: Derive permission strictly from current_user (never trust ?role= query param!)
+        can_view_delivery = False
+        if current_user:
+            u_role = current_user.get("role")
+            if u_role == "admin":
+                can_view_delivery = True
+            elif u_role == "studio":
+                # Studio staff can view delivery info ONLY for their own studio's bookings
+                u_sid = resolve_studio_id(current_user.get("studio_id"))
+                b_sid = resolve_studio_id(bd.get("studio_id"))
+                if u_sid and b_sid and u_sid == b_sid:
+                    can_view_delivery = True
+            elif u_role == "creator":
+                norm_user_p = normalize_phone(current_user.get("phone", ""))
+                norm_bk_p = normalize_phone(bd.get("creator_phone", ""))
+                if bd.get("status") == "completed" and (norm_user_p == norm_bk_p or not norm_user_p):
+                    can_view_delivery = True
+        else:
+            # Unauthenticated: NEVER trust role query param. Only completed bookings can reveal delivery links.
+            if bd.get("status") == "completed":
+                can_view_delivery = True
+
+        if not can_view_delivery:
+            bd["master_url"] = None
+            bd["handoff_voucher"] = None
+
+        bookings.append(bd)
+
+    payouts = [dict(p) for p in cur.execute("SELECT * FROM token_payouts ORDER BY created_at DESC").fetchall()]
+    route_payouts = [dict(p) for p in cur.execute("SELECT * FROM payouts ORDER BY created_at DESC").fetchall()]
+    invoices = [dict(i) for i in cur.execute("SELECT * FROM invoices ORDER BY issued_at DESC").fetchall()]
+    ledger = [dict(l) for l in cur.execute("SELECT * FROM loyalty_ledger ORDER BY id DESC").fetchall()]
+    tasks = [dict(t) for t in cur.execute("SELECT * FROM studio_tasks ORDER BY is_done ASC, id DESC").fetchall()]
+    reviews = [dict(r) for r in cur.execute("SELECT * FROM studio_reviews ORDER BY created_at DESC, id DESC").fetchall()]
+
+    conn.close()
+
+    safe_curr_user = None
+    if current_user:
+        safe_curr_user = {
+            "id": current_user["id"],
+            "name": current_user["name"],
+            "phone": current_user["phone"],
+            "role": current_user["role"],
+            "studio_id": current_user.get("studio_id"),
+            "staff_role": current_user.get("staff_role"),
+            "banner_or_company": current_user.get("banner_or_company"),
+            "tier": current_user.get("tier"),
+            "points": current_user.get("points"),
+        }
+
+    return {
+        "selected_date": date_str,
+        "current_user": safe_curr_user,
+        "wallet": wallet,
+        "studios": studios,
+        "bookings": bookings,
+        "engineers": engineers,
+        "shift_presets": SHIFT_PRESETS,
+        "token_payouts": payouts,
+        "payouts": route_payouts,
+        "invoices": invoices,
+        "loyalty_ledger": ledger,
+        "studio_tasks": tasks,
+        "studio_reviews": reviews,
+        "loyalty_perks_catalog": [
+            {
+                "id": "perk-buffer-1hr",
+                "title": "+1 Bonus Buffer Hour",
+                "points_cost": 200,
+                "discount_type": "buffer",
+                "discount_value": 0,
+                "badge": "Popular",
+                "description": "Complimentary 1-hour buffer for stem exports, patch setup, or director review at any partner studio.",
+            },
+            {
+                "id": "perk-discount-10",
+                "title": "10% Partner Studio Discount",
+                "points_cost": 350,
+                "discount_type": "percent_10_cap_1000",
+                "discount_value": 10,
+                "badge": "Savings",
+                "description": "Instant 10% reduction (up to ₹1,000) on room charges across any participating Tamil Nadu studio.",
+            },
+            {
+                "id": "perk-priority-hold",
+                "title": "Priority Multi-Suite Hold",
+                "points_cost": 500,
+                "discount_type": "priority_hold",
+                "discount_value": 0,
+                "badge": "Pro Pass",
+                "description": "Priority call-sheet engineer allocation and flexible rescheduling protection.",
+            },
+        ],
+    }
+
+
+class EvostudioHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
+
+    def log_message(self, format, *args):
+        pass
+
+    def _send_json(self, data, status=200, headers=None):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if headers:
+            for k, v in headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if length == 0:
+            self.raw_body = b""
+            return {}
+        self.raw_body = self.rfile.read(length)
+        return json.loads(self.raw_body.decode("utf-8"))
+
+    def get_current_user(self) -> Optional[Dict]:
+        auth_header = ""
+        cookie_header = ""
+        if hasattr(self, "headers") and self.headers:
+            auth_header = self.headers.get("Authorization", "")
+            cookie_header = self.headers.get("Cookie", "")
+
+        token = None
+        if auth_header and auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+        elif cookie_header:
+            cookies = http.cookies.SimpleCookie()
+            try:
+                cookies.load(cookie_header)
+                if "evostudio_session" in cookies:
+                    token = cookies["evostudio_session"].value
+            except Exception:
+                pass
+
+        if not token:
+            return None
+
+        payload = verify_session_token(token)
+        if not payload:
+            return None
+
+        conn = get_db()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM users WHERE id = ?", (payload["uid"],)).fetchone()
+        conn.close()
+        if not row:
+            return None
+        return dict(row)
+
+    def handle_auth_login(self, p):
+        phone_raw = p.get("phone", "")
+        pin = str(p.get("pin", "")).strip()
+        expected_role = p.get("expected_role")
+
+        if not phone_raw or not pin:
+            self._send_json({"ok": False, "error": "Phone number and 4-digit PIN are required."}, 400)
+            return
+
+        phone_norm = normalize_phone(phone_raw)
+        conn = get_db()
+        cur = conn.cursor()
+        user_row = cur.execute(
+            "SELECT * FROM users WHERE phone = ? OR phone = ?",
+            (phone_norm, f"+91 {phone_norm[:5]} {phone_norm[5:]}"),
+        ).fetchone()
+        conn.close()
+
+        if not user_row:
+            self._send_json({"ok": False, "error": "Invalid mobile number or PIN. Please check your credentials."}, 401)
+            return
+
+        user = dict(user_row)
+        if not verify_pin(pin, user["pin_hash"]):
+            self._send_json({"ok": False, "error": "Invalid mobile number or PIN. Please check your credentials."}, 401)
+            return
+
+        if expected_role and user["role"] != expected_role:
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": f"Role mismatch: Account is registered as '{user['role']}', not '{expected_role}'.",
+                },
+                403,
+            )
+            return
+
+        token = create_session_token(
+            user["id"],
+            user["role"],
+            user.get("studio_id"),
+            user.get("staff_role"),
+        )
+        safe_user = {
+            "id": user["id"],
+            "name": user["name"],
+            "phone": user["phone"],
+            "role": user["role"],
+            "studio_id": user.get("studio_id"),
+            "staff_role": user.get("staff_role"),
+            "banner_or_company": user.get("banner_or_company"),
+            "tier": user.get("tier"),
+            "points": user.get("points"),
+        }
+        cookie_val = f"evostudio_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+        self._send_json({"ok": True, "token": token, "user": safe_user}, 200, headers={"Set-Cookie": cookie_val})
+
+    def handle_auth_register(self, p):
+        name = p.get("name", "").strip()
+        phone_raw = p.get("phone", "")
+        pin = str(p.get("pin", "")).strip()
+        role = p.get("role", "creator").strip().lower()
+
+        if not name or not phone_raw or not pin:
+            self._send_json({"ok": False, "error": "Name, mobile number, and PIN are required."}, 400)
+            return
+
+        if role not in ("creator", "studio"):
+            self._send_json({"ok": False, "error": "Invalid role. Must be 'creator' or 'studio'."}, 400)
+            return
+
+        phone_norm = normalize_phone(phone_raw)
+        if len(phone_norm) < 10:
+            self._send_json({"ok": False, "error": "Valid 10-digit mobile number required."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        existing = cur.execute("SELECT id FROM users WHERE phone = ?", (phone_norm,)).fetchone()
+        if existing:
+            conn.close()
+            self._send_json({"ok": False, "error": "An account with this mobile number already exists."}, 400)
+            return
+
+        pin_hashed = hash_pin(pin)
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        user_id = f"usr-{secrets.token_hex(4)}"
+
+        studio_id = None
+        staff_role = None
+        banner = p.get("banner_or_company") or p.get("studio_name") or ("Independent Creator" if role == "creator" else "Studio Partner")
+
+        if role == "creator":
+            cur.execute(
+                """
+                INSERT INTO users (id, name, phone, pin_hash, role, studio_id, staff_role, banner_or_company, tier, points, created_at)
+                VALUES (?, ?, ?, ?, 'creator', NULL, NULL, ?, 'Silver', 250, ?)
+                """,
+                (user_id, name, phone_norm, pin_hashed, banner, now_str),
+            )
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO creator_wallet (
+                    phone, full_name, role_title, company_or_channel, bio, city,
+                    imdb_url, showreel_url, avatar_url, saved_studios_json, projects_json,
+                    loyalty_points, loyalty_tier
+                ) VALUES (?, ?, 'Creator', ?, '', 'Chennai, Tamil Nadu', '', '', '', '[]', '[]', 250, 'Silver')
+                """,
+                (f"+91 {phone_norm[:5]} {phone_norm[5:]}", name, banner),
+            )
+        elif role == "studio":
+            staff_role = "owner"
+            studio_name = p.get("studio_name") or name
+            studio_id = f"stu-{secrets.token_hex(3)}"
+            slug = re.sub(r"[^a-z0-9]+", "-", studio_name.lower()).strip("-")
+            locality = p.get("locality", "Kodambakkam")
+            service = p.get("primary_service", "Dubbing")
+            rate = int(p.get("hourly_rate", 1500))
+            bank = p.get("bank_account_label", "HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)")
+            formatted_phone = f"+91 {phone_norm[:5]} {phone_norm[5:]}"
+            cur.execute(
+                """
+                INSERT INTO studios (
+                    id, name, slug, city, locality, address, tagline, description,
+                    cover_image_url, gallery_json, services_json, languages_json,
+                    equipment_json, portfolio_json, price_bracket, whatsapp_number,
+                    contact_phone, gstin, bank_account_label, is_claimed, is_verified,
+                    loyalty_partner, subscription_tier, rating, reviews_count,
+                    daily_booking_count, monthly_booking_count
+                ) VALUES (
+                    ?, ?, ?, 'Chennai', ?, ?, 'Full-stack Post Facility', 'High quality post production studio',
+                    'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85',
+                    '[]', ?, '["Tamil", "English"]', '[]', '[]', 'Mid-Tier (₹₹)',
+                    ?, ?, '33AABCS0000A1Z0', ?, 1, 1, 1, 'free', 5.0, 1, 0, 0
+                )
+                """,
+                (
+                    studio_id,
+                    studio_name,
+                    slug,
+                    locality,
+                    f"No. 1, Main Road, {locality}, Chennai",
+                    json.dumps([service]),
+                    phone_norm,
+                    formatted_phone,
+                    bank,
+                ),
+            )
+            room_id = f"rm-{secrets.token_hex(3)}"
+            cur.execute(
+                """
+                INSERT INTO studio_rooms (id, studio_id, name, category, capacity, hourly_rate, half_day_rate, full_day_rate, overnight_rate, photo_url, specs_json)
+                VALUES (?, ?, 'Studio Main Suite', ?, 6, ?, ?, ?, ?, 'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04', '["Professional Monitoring", "Acoustically Treated"]')
+                """,
+                (room_id, studio_id, service, rate, rate * 4, rate * 8, rate * 9),
+            )
+            cur.execute(
+                """
+                INSERT INTO users (id, name, phone, pin_hash, role, studio_id, staff_role, banner_or_company, tier, points, created_at)
+                VALUES (?, ?, ?, ?, 'studio', ?, 'owner', ?, 'free', 0, ?)
+                """,
+                (user_id, name, phone_norm, pin_hashed, studio_id, studio_name, now_str),
+            )
+
+        conn.commit()
+        conn.close()
+
+        token = create_session_token(user_id, role, studio_id, staff_role)
+        safe_user = {
+            "id": user_id,
+            "name": name,
+            "phone": phone_norm,
+            "role": role,
+            "studio_id": studio_id,
+            "staff_role": staff_role,
+            "banner_or_company": banner,
+            "tier": "Silver" if role == "creator" else "free",
+            "points": 250 if role == "creator" else 0,
+        }
+        cookie_val = f"evostudio_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+        self._send_json({"ok": True, "token": token, "user": safe_user}, 200, headers={"Set-Cookie": cookie_val})
+
+    def handle_auth_logout(self):
+        cookie_val = "evostudio_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+        self._send_json({"ok": True, "message": "Signed out successfully"}, 200, headers={"Set-Cookie": cookie_val})
+
+    def handle_auth_me(self):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": True, "authenticated": False, "user": None}, 200)
+            return
+        safe_user = {
+            "id": user["id"],
+            "name": user["name"],
+            "phone": user["phone"],
+            "role": user["role"],
+            "studio_id": user.get("studio_id"),
+            "staff_role": user.get("staff_role"),
+            "banner_or_company": user.get("banner_or_company"),
+            "tier": user.get("tier"),
+            "points": user.get("points"),
+        }
+        self._send_json({"ok": True, "authenticated": True, "user": safe_user}, 200)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/auth/me":
+            self.handle_auth_me()
+            return
+        if parsed.path == "/api/state":
+            qs = urllib.parse.parse_qs(parsed.query)
+            date_str = qs.get("date", [datetime.now().strftime("%Y-%m-%d")])[0]
+            user = self.get_current_user()
+            self._send_json(build_state_payload(date_str, current_user=user))
+            return
+        if parsed.path == "/api/evotrap/booking-info":
+            self.handle_evotrap_booking_info(parsed)
+            return
+        if parsed.path == "/api/evotrap/pick-folder":
+            self.handle_evotrap_pick_folder()
+            return
+        return super().do_GET()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        try:
+            payload = self._read_body()
+        except Exception as e:
+            self._send_json({"error": f"Invalid JSON: {e}"}, 400)
+            return
+
+        if parsed.path == "/api/auth/login":
+            self.handle_auth_login(payload)
+        elif parsed.path == "/api/auth/register":
+            self.handle_auth_register(payload)
+        elif parsed.path == "/api/auth/logout":
+            self.handle_auth_logout()
+        elif parsed.path == "/api/studios/update-tax-profile":
+            self.handle_update_tax_profile(payload)
+        elif parsed.path == "/api/payments/webhook":
+            self.handle_payments_webhook(payload)
+
+        if parsed.path == "/api/slots/toggle-block":
+            self.handle_toggle_block(payload)
+        elif parsed.path == "/api/bookings/create":
+            self.handle_create_booking(payload)
+        elif parsed.path == "/api/cart/checkout":
+            self.handle_cart_checkout(payload)
+        elif parsed.path == "/api/bookings/status":
+            self.handle_booking_status(payload)
+        elif parsed.path == "/api/bookings/check-in":
+            self.handle_check_in(payload)
+        elif parsed.path == "/api/bookings/configure-delivery":
+            self.handle_configure_delivery(payload)
+        elif parsed.path == "/api/bookings/pay-balance":
+            self.handle_pay_booking_balance(payload)
+        elif parsed.path == "/api/payouts/settle":
+            self.handle_settle_payout(payload)
+        elif parsed.path == "/api/payouts/settle-all":
+            self.handle_settle_all_payouts(payload)
+        elif parsed.path == "/api/invoices/create":
+            self.handle_create_invoice(payload)
+        elif parsed.path == "/api/invoices/mark-paid":
+            self.handle_mark_invoice_paid(payload)
+        elif parsed.path == "/api/studios/claim-or-create":
+            self.handle_claim_or_create_studio(payload)
+        elif parsed.path == "/api/studios/add-photo":
+            self.handle_add_studio_photo(payload)
+        elif parsed.path == "/api/studios/upgrade-tier":
+            self.handle_upgrade_tier(payload)
+        elif parsed.path == "/api/studios/rate":
+            self.handle_rate_studio(payload)
+        elif parsed.path == "/api/admin/toggle-verify":
+            self.handle_admin_toggle_verify(payload)
+        elif parsed.path == "/api/creator/update-profile":
+            self.handle_update_creator_profile(payload)
+        elif parsed.path == "/api/creator/toggle-save":
+            self.handle_toggle_save_studio(payload)
+        elif parsed.path == "/api/creator/add-project":
+            self.handle_add_creator_project(payload)
+        elif parsed.path == "/api/tasks/create":
+            self.handle_create_task(payload)
+        elif parsed.path == "/api/tasks/toggle":
+            self.handle_toggle_task(payload)
+        elif parsed.path == "/api/evotrap/register-lock":
+            self.handle_evotrap_register_lock(payload)
+        elif parsed.path == "/api/evotrap/lock-folder":
+            self.handle_evotrap_lock_folder(payload)
+        elif parsed.path == "/api/evotrap/unlock-folder":
+            self.handle_evotrap_unlock_folder(payload)
+        elif parsed.path == "/api/evotrap/inspect-folder":
+            self.handle_evotrap_inspect_folder(payload)
+        else:
+            self._send_json({"error": "Endpoint not found"}, 404)
+
+    def handle_update_tax_profile(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required"}, 401)
+            return
+
+        studio_id = p.get("studio_id")
+        if not studio_id:
+            self._send_json({"ok": False, "error": "studio_id is required"}, 400)
+            return
+
+        studio_id = resolve_studio_id(studio_id)
+        u_sid = resolve_studio_id(user.get("studio_id"))
+
+        is_admin = (user["role"] == "admin")
+        is_owner = (user["role"] == "studio" and user.get("staff_role") == "owner" and u_sid == studio_id)
+
+        if not (is_admin or is_owner):
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "Forbidden: Only the Studio Owner or Platform Admin can update GST and tax profile.",
+                },
+                403,
+            )
+            return
+
+        gst_registered = 1 if p.get("gst_registered") in (1, "1", True) else 0
+        gstin = str(p.get("gstin", "")).strip().upper()
+
+        if gst_registered and not gstin:
+            self._send_json({"ok": False, "error": "A valid 15-character GSTIN is required when GST registration is enabled."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE studios SET gst_registered = ?, gstin = ? WHERE id = ?",
+            (gst_registered, gstin, studio_id),
+        )
+        conn.commit()
+        updated_studio = dict(cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone())
+        conn.close()
+
+        selected_date = p.get("selected_date")
+        state = build_state_payload(selected_date, current_user=user)
+        state["updated_studio"] = updated_studio
+        self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
+
+    def handle_payments_webhook(self, payload=None):
+        secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "whsec_evostudio_dev_secret_2026")
+        received_sig = ""
+        if hasattr(self, "headers") and self.headers:
+            received_sig = self.headers.get("X-Razorpay-Signature", "") or self.headers.get("x-razorpay-signature", "")
+
+        raw_bytes = getattr(self, "raw_body", b"")
+        if not raw_bytes and payload is not None:
+            raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+        expected_sig = hmac.new(secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+        if not received_sig or not hmac.compare_digest(expected_sig, received_sig):
+            self._send_json({"ok": False, "error": "Invalid webhook signature"}, 401)
+            return
+
+        if payload is None:
+            try:
+                payload = json.loads(raw_bytes.decode("utf-8"))
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"Invalid JSON payload: {e}"}, 400)
+                return
+
+        event = payload.get("event")
+        if event != "payment.captured":
+            self._send_json({"ok": True, "message": f"Ignored event: {event}"}, 200)
+            return
+
+        payment_entity = payload.get("payload", {}).get("payment", {}).get("entity", {})
+        payment_id = payment_entity.get("id")
+        if not payment_id:
+            self._send_json({"ok": False, "error": "Missing payment id"}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+
+        existing = cur.execute("SELECT * FROM payment_events WHERE payment_id = ?", (payment_id,)).fetchone()
+        if existing:
+            conn.close()
+            self._send_json({"ok": True, "duplicate": True, "message": "Payment event already processed"}, 200)
+            return
+
+        notes = payment_entity.get("notes", {}) or {}
+        booking_id = notes.get("booking_id")
+        booking_code = notes.get("booking_code")
+
+        bk = None
+        if booking_id:
+            bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        elif booking_code:
+            bk = cur.execute("SELECT * FROM bookings WHERE booking_code = ?", (booking_code,)).fetchone()
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        amount_val = int(payment_entity.get("amount", 0))
+        # Razorpay sends amounts in paise (1 INR = 100 paise)
+        amount_inr = amount_val // 100 if amount_val >= 10000 else amount_val
+
+        cur.execute(
+            """
+            INSERT INTO payment_events (payment_id, event_type, booking_id, amount, payload, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (payment_id, event, bk["id"] if bk else booking_id, amount_inr, json.dumps(payload), now_str),
+        )
+
+        if bk:
+            cur.execute(
+                """
+                UPDATE bookings
+                SET status = 'completed',
+                    advance_paid = estimated_amount
+                WHERE id = ?
+                """,
+                (bk["id"],),
+            )
+            cur.execute("UPDATE room_slots SET status = 'booked' WHERE booking_id = ?", (bk["id"],))
+
+            studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+            platform_fee = int(round(amount_inr * 0.05))
+            studio_payout = max(0, amount_inr - platform_fee)
+            transfer_id = f"trf_rzp_{payment_id[4:] if payment_id.startswith('pay_') else payment_id}"
+            payout_id = f"payout-{payment_id}"
+
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO payouts (
+                    id, booking_id, booking_code, studio_id, studio_name, amount,
+                    route_transfer_id, studio_payout_amount, platform_fee_amount, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
+                """,
+                (
+                    payout_id,
+                    bk["id"],
+                    bk["booking_code"],
+                    bk["studio_id"],
+                    studio["name"] if studio else "Studio",
+                    amount_inr,
+                    transfer_id,
+                    studio_payout,
+                    platform_fee,
+                    now_str,
+                ),
+            )
+
+        conn.commit()
+        conn.close()
+        self._send_json({"ok": True, "status": "processed", "payment_id": payment_id}, 200)
+
+    def handle_toggle_block(self, p):
+        studio_id = p.get("studio_id")
+        room_id = p.get("room_id")
+        slot_date = p.get("slot_date")
+        slot_hour = int(p.get("slot_hour"))
+        reason = p.get("reason") or "Blocked by Studio Owner (Walk-in / Offline Session)"
+
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT subscription_tier FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if st and st["subscription_tier"] == "free":
+            conn.close()
+            self._send_json(
+                {
+                    "error": "Manual Slot Blocking is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to unlock all Studio OS controls."
+                },
+                403,
+            )
+            return
+
+        existing = cur.execute(
+            "SELECT * FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour = ?",
+            (room_id, slot_date, slot_hour),
+        ).fetchone()
+
+        action_taken = "blocked"
+        if existing:
+            cur.execute("DELETE FROM room_slots WHERE id = ?", (existing["id"],))
+            action_taken = "unblocked"
+        else:
+            cur.execute(
+                """
+                INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, blocked_reason, updated_by)
+                VALUES (?, ?, ?, ?, 'blocked', ?, 'studio')
+                """,
+                (studio_id, room_id, slot_date, slot_hour, reason),
+            )
+
+        conn.commit()
+        conn.close()
+        state = build_state_payload(slot_date)
+        state["action_taken"] = action_taken
+        self._send_json(state)
+
+    def handle_create_booking(self, p):
+        """Single-room booking wrapper that routes through the unified Cart Checkout engine."""
+        cart_payload = {
+            "creator_name": p.get("creator_name", "Karthik Subbaraj"),
+            "creator_phone": p.get("creator_phone", "+91 98401 22334"),
+            "creator_project": p.get("creator_project", "Feature Film Post Session"),
+            "loyalty_perk_id": p.get("loyalty_perk_id"),
+            "notes": p.get("notes", ""),
+            "selected_date": p.get("slot_date"),
+            "items": [
+                {
+                    "studio_id": p["studio_id"],
+                    "room_id": p["room_id"],
+                    "slot_date": p["slot_date"],
+                    "slot_hours": p["slot_hours"],
+                    "engineer_id": p.get("engineer_id"),
+                    "booking_mode": p.get("booking_mode"),
+                    "shift_id": p.get("shift_id"),
+                    "shift_name": p.get("shift_name"),
+                }
+            ],
+        }
+        self.handle_cart_checkout(cart_payload)
+
+    def handle_cart_checkout(self, p):
+        """
+        Multi-Studio Cart Checkout with 10% Token Advance Protection & T+1 Studio Bank Payout Scheduling.
+        """
+        items = p.get("items") or []
+        if not items:
+            self._send_json({"error": "Cart is empty"}, 400)
+            return
+
+        creator_name = p.get("creator_name", "Karthik Subbaraj").strip()
+        creator_phone = p.get("creator_phone", "+91 98401 22334").strip()
+        creator_project = p.get("creator_project", "Multi-Studio Post Session").strip()
+        perk_id = p.get("loyalty_perk_id") or None
+        notes = p.get("notes", "").strip()
+        selected_date = p.get("selected_date") or items[0]["slot_date"]
+
+        conn = get_db()
+        cur = conn.cursor()
+        wallet = cur.execute("SELECT * FROM creator_wallet LIMIT 1").fetchone()
+
+        pts_redeemed = 0
+        perk_label = None
+        if perk_id:
+            if perk_id == "perk-buffer-1hr":
+                pts_redeemed = 200
+                perk_label = "+1 Bonus Buffer Hour (200 pts)"
+            elif perk_id == "perk-discount-10":
+                pts_redeemed = 350
+                perk_label = "10% Partner Studio Discount (350 pts)"
+            elif perk_id == "perk-priority-hold":
+                pts_redeemed = 500
+                perk_label = "Priority Multi-Suite Hold (500 pts)"
+
+            if wallet and wallet["loyalty_points"] < pts_redeemed:
+                conn.close()
+                self._send_json({"error": "Insufficient EvoPoints in wallet for this Perk Pass."}, 400)
+                return
+
+        free_studio_dates_in_cart = set()
+        free_studio_month_adds = {}
+        claimed_engineer_slots = set()
+
+        for it in items:
+            slot_hours = sorted([int(h) for h in it["slot_hours"]])
+            shift_id = it.get("shift_id")
+            shift_name = it.get("shift_name")
+            booking_mode = it.get("booking_mode")
+            if shift_id:
+                for sp in SHIFT_PRESETS:
+                    if sp["id"] == shift_id:
+                        if not shift_name:
+                            shift_name = sp["name"]
+                        if not booking_mode:
+                            booking_mode = "shift"
+                        if not it.get("slot_hours"):
+                            slot_hours = sorted(sp["hours"])
+                            it["slot_hours"] = slot_hours
+                        break
+
+            is_overnight = (
+                (shift_id == "overnight")
+                or (shift_name and "overnight" in shift_name.lower())
+                or (21 in slot_hours and 0 in slot_hours)
+            )
+            next_date_str = (datetime.strptime(it["slot_date"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+
+            st_row = cur.execute("SELECT id, name, subscription_tier FROM studios WHERE id = ?", (it["studio_id"],)).fetchone()
+            if st_row and st_row["subscription_tier"] == "free":
+                if len(slot_hours) > 1:
+                    conn.close()
+                    self._send_json(
+                        {
+                            "error": f"{st_row['name']} accepts 1-hour online slot bookings per session. Please select a single 1-hour slot or contact the studio for custom call sheets."
+                        },
+                        409,
+                    )
+                    return
+
+                existing_daily_cnt = cur.execute(
+                    "SELECT COUNT(*) FROM bookings WHERE studio_id = ? AND booking_date = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (it["studio_id"], it["slot_date"]),
+                ).fetchone()[0]
+                month_prefix = it["slot_date"][:7]
+                existing_monthly_cnt = cur.execute(
+                    "SELECT COUNT(*) FROM bookings WHERE studio_id = ? AND substr(booking_date, 1, 7) = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (it["studio_id"], month_prefix),
+                ).fetchone()[0]
+
+                key = (it["studio_id"], it["slot_date"])
+                m_key = (it["studio_id"], month_prefix)
+                projected_monthly = existing_monthly_cnt + free_studio_month_adds.get(m_key, 0) + 1
+
+                if existing_monthly_cnt >= 10 or projected_monthly > 10:
+                    conn.close()
+                    self._send_json(
+                        {
+                            "error": f"Online slots for {st_row['name']} are currently filled. Please message the studio on WhatsApp for direct availability."
+                        },
+                        409,
+                    )
+                    return
+
+                if existing_daily_cnt >= 1 or key in free_studio_dates_in_cart:
+                    conn.close()
+                    self._send_json(
+                        {
+                            "error": f"Online slots for {st_row['name']} are filled for {it['slot_date']}. Please select tomorrow's date or contact the studio."
+                        },
+                        409,
+                    )
+                    return
+                free_studio_dates_in_cart.add(key)
+                free_studio_month_adds[m_key] = free_studio_month_adds.get(m_key, 0) + 1
+
+            # Room slot conflict check
+            if is_overnight:
+                taken_d1 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (21, 22, 23)",
+                    (it["room_id"], it["slot_date"]),
+                ).fetchall()
+                taken_d2 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (0, 1, 2, 3, 4)",
+                    (it["room_id"], next_date_str),
+                ).fetchall()
+                if taken_d1 or taken_d2:
+                    conn.close()
+                    self._send_json({"error": "One or more slots in your cart were just taken."}, 409)
+                    return
+            else:
+                placeholders = ",".join(["?"] * len(slot_hours))
+                taken = cur.execute(
+                    f"SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN ({placeholders})",
+                    [it["room_id"], it["slot_date"]] + slot_hours,
+                ).fetchall()
+                if taken:
+                    conn.close()
+                    self._send_json({"error": "One or more slots in your cart were just taken."}, 409)
+                    return
+
+            # Engineer conflict check
+            engineer_id = it.get("engineer_id")
+            if engineer_id:
+                if is_overnight:
+                    req_pairs = [(it["slot_date"], h) for h in [21, 22, 23]] + [(next_date_str, h) for h in [0, 1, 2, 3, 4]]
+                else:
+                    req_pairs = [(it["slot_date"], h) for h in slot_hours]
+
+                for pair in req_pairs:
+                    if (engineer_id, pair) in claimed_engineer_slots:
+                        conn.close()
+                        self._send_json({"error": "Engineer is double-booked across sessions in this order."}, 409)
+                        return
+                    claimed_engineer_slots.add((engineer_id, pair))
+
+                eng_bks = cur.execute(
+                    "SELECT id, booking_date, slot_hours_json, booking_mode, shift_name FROM bookings WHERE engineer_id = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (engineer_id,),
+                ).fetchall()
+                eng_row = cur.execute("SELECT name FROM engineers WHERE id = ?", (engineer_id,)).fetchone()
+                eng_name = eng_row["name"] if eng_row else engineer_id
+
+                for eb in eng_bks:
+                    eb_date = eb["booking_date"]
+                    eb_hours = json.loads(eb["slot_hours_json"])
+                    eb_next_date = (datetime.strptime(eb_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                    is_eb_overnight = (eb["shift_name"] and "overnight" in eb["shift_name"].lower()) or (21 in eb_hours and 0 in eb_hours)
+
+                    for h in eb_hours:
+                        if is_eb_overnight and h < 12:
+                            eb_pair = (eb_next_date, h)
+                        else:
+                            eb_pair = (eb_date, h)
+
+                        if eb_pair in req_pairs:
+                            conn.close()
+                            self._send_json(
+                                {
+                                    "error": f"Engineer {eng_name} is already booked for overlapping hours on {eb_pair[0]}. Please choose another engineer or time slot."
+                                },
+                                409,
+                            )
+                            return
+
+        order_group_id = f"ORD-{int(datetime.now().timestamp()) % 10000:04d}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        created_codes = []
+        total_token_paid = 0
+
+        for idx, it in enumerate(items):
+            studio_id = it["studio_id"]
+            room_id = it["room_id"]
+            slot_date = it["slot_date"]
+            slot_hours = sorted([int(h) for h in it["slot_hours"]])
+            item_service_note = it.get("service_note") or notes
+            shift_id = it.get("shift_id")
+            shift_name = it.get("shift_name")
+            booking_mode = it.get("booking_mode")
+            engineer_id = it.get("engineer_id")
+
+            if shift_id:
+                for sp in SHIFT_PRESETS:
+                    if sp["id"] == shift_id:
+                        if not shift_name:
+                            shift_name = sp["name"]
+                        booking_mode = "shift"
+                        break
+
+            if not booking_mode:
+                booking_mode = "shift" if shift_name else "hourly"
+
+            room = cur.execute("SELECT * FROM studio_rooms WHERE id = ?", (room_id,)).fetchone()
+            studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+
+            is_overnight = (
+                (shift_id == "overnight")
+                or (shift_name and "overnight" in shift_name.lower())
+                or (21 in slot_hours and 0 in slot_hours)
+            )
+            next_date_str = (datetime.strptime(slot_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+            overnight_rate = room["overnight_rate"] if ("overnight_rate" in room.keys() and room["overnight_rate"]) else room["full_day_rate"]
+
+            if booking_mode == "shift":
+                if is_overnight:
+                    booking_type = "overnight"
+                    subtotal = overnight_rate
+                elif shift_id == "fullday" or (shift_name and "full day" in shift_name.lower()):
+                    booking_type = "full_day"
+                    subtotal = room["full_day_rate"]
+                else:
+                    booking_type = "half_day"
+                    subtotal = room["half_day_rate"]
+            else:
+                num_hours = len(slot_hours)
+                if is_overnight:
+                    booking_type = "overnight"
+                    subtotal = overnight_rate
+                elif num_hours >= 8:
+                    booking_type = "full_day"
+                    subtotal = room["full_day_rate"] + ((num_hours - 8) * room["hourly_rate"])
+                elif num_hours >= 4:
+                    booking_type = "half_day"
+                    subtotal = room["half_day_rate"] + ((num_hours - 4) * room["hourly_rate"])
+                else:
+                    booking_type = "hourly"
+                    subtotal = num_hours * room["hourly_rate"]
+
+            discount_amount = 0
+            if idx == 0 and perk_id == "perk-discount-10":
+                discount_amount = min(1000, int(round(subtotal * 0.10)))
+
+            estimated_amount = max(0, subtotal - discount_amount)
+            token_amount = max(100, int(round(estimated_amount * 0.10)))
+            total_token_paid += token_amount
+
+            bk_seq = cur.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] + 810
+            booking_id = f"bk-{bk_seq}"
+            booking_code = f"EVO-2026-{bk_seq}"
+            created_codes.append(booking_code)
+            pin = generate_check_in_pin()
+            voucher = generate_handoff_voucher()
+
+            cur.execute(
+                """
+                INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    booking_id,
+                    booking_code,
+                    order_group_id,
+                    studio_id,
+                    room_id,
+                    room["name"],
+                    creator_name,
+                    creator_phone,
+                    creator_project,
+                    slot_date,
+                    json.dumps(slot_hours),
+                    booking_type,
+                    "requested",
+                    perk_id if idx == 0 else None,
+                    perk_label if idx == 0 else None,
+                    pts_redeemed if idx == 0 else 0,
+                    subtotal,
+                    discount_amount,
+                    estimated_amount,
+                    token_amount,
+                    "paid_escrow",
+                    "scheduled_t1",
+                    tomorrow_str,
+                    token_amount,
+                    item_service_note,
+                    now_str,
+                    pin,
+                    0,
+                    "cloud_link",
+                    f"{creator_project} — Master Package",
+                    "https://vimeo.com/showcase/atmos-reel",
+                    "https://drive.google.com/drive/folders/evostudio-master",
+                    voucher,
+                    None,
+                    0,
+                    0,
+                    0,
+                    None,
+                    0.0,
+                    0,
+                    None,
+                    0,
+                    engineer_id,
+                    booking_mode,
+                    shift_name,
+                ),
+            )
+
+            if is_overnight:
+                for hr in [21, 22, 23]:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            slot_date,
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {creator_project}",
+                        ),
+                    )
+                for hr in [0, 1, 2, 3, 4]:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            next_date_str,
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {creator_project}",
+                        ),
+                    )
+            else:
+                for hr in slot_hours:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            slot_date,
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {creator_project}",
+                        ),
+                    )
+
+            pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            payout_id = f"pay-{pay_seq}"
+            payment_ref = f"UPI-UTR-{631095000 + pay_seq}"
+            transfer_id = f"trf_tok_{pay_seq}"
+            platform_fee = int(round(token_amount * 0.05))
+            studio_payout = token_amount - platform_fee
+            cur.execute(
+                """
+                INSERT INTO token_payouts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    payout_id,
+                    booking_id,
+                    booking_code,
+                    studio_id,
+                    studio["name"],
+                    studio["bank_account_label"],
+                    creator_name,
+                    estimated_amount,
+                    token_amount,
+                    payment_ref,
+                    f"{tomorrow_str} 10:00 AM (T+1)",
+                    "scheduled_t1",
+                    None,
+                    now_str,
+                    transfer_id,
+                    studio_payout,
+                    platform_fee,
+                ),
+            )
+
+            cur.execute(
+                """
+                INSERT INTO studio_tasks (studio_id, title, category, due_label, client_name, client_phone, is_done)
+                VALUES (?, ?, 'follow_up', '10% Token Paid • Confirm Slot', ?, ?, 0)
+                """,
+                (
+                    studio_id,
+                    f"Confirm {len(slot_hours)}hr slot for {room['name']} (10% Token ₹{token_amount} paid in escrow)",
+                    creator_name,
+                    creator_phone,
+                ),
+            )
+
+        if pts_redeemed > 0 and wallet:
+            new_pts = wallet["loyalty_points"] - pts_redeemed
+            cur.execute(
+                "UPDATE creator_wallet SET loyalty_points = ?, loyalty_tier = ? WHERE phone = ?",
+                (new_pts, compute_tier(new_pts), wallet["phone"]),
+            )
+            cur.execute(
+                """
+                INSERT INTO loyalty_ledger (creator_phone, studio_id, studio_name, transaction_type, points, description, reference_code, created_at)
+                VALUES (?, ?, ?, 'redeemed', ?, ?, ?, ?)
+                """,
+                (
+                    wallet["phone"],
+                    items[0]["studio_id"],
+                    "Multi-Studio Cart Checkout",
+                    -pts_redeemed,
+                    f"Redeemed Cross-Platform Perk: {perk_label}",
+                    created_codes[0],
+                    now_str,
+                ),
+            )
+
+        conn.commit()
+        conn.close()
+        state = build_state_payload(selected_date)
+        state["created_booking_code"] = created_codes[0]
+        state["created_booking_codes"] = created_codes
+        state["total_token_paid"] = total_token_paid
+        self._send_json(state)
+
+    def handle_booking_status(self, p):
+        booking_id = p["booking_id"]
+        new_status = p["status"]
+        selected_date = p.get("selected_date")
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            conn.close()
+            self._send_json({"error": "Booking not found"}, 404)
+            return
+
+        st = cur.execute("SELECT subscription_tier FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        if st and st["subscription_tier"] == "free":
+            conn.close()
+            self._send_json(
+                {
+                    "error": "Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹999/mo)."
+                },
+                403,
+            )
+            return
+
+        cur.execute("UPDATE bookings SET status = ? WHERE id = ?", (new_status, booking_id))
+
+        if new_status == "confirmed":
+            cur.execute(
+                "UPDATE room_slots SET status = 'booked', blocked_reason = ? WHERE booking_id = ?",
+                (f"Confirmed: {bk['creator_project']}", booking_id),
+            )
+        elif new_status in ("cancelled", "no_show"):
+            cur.execute("DELETE FROM room_slots WHERE booking_id = ?", (booking_id,))
+            if new_status == "no_show":
+                cur.execute(
+                    "UPDATE bookings SET payout_status = 'forfeited_to_studio' WHERE id = ?",
+                    (booking_id,),
+                )
+
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(selected_date or bk["booking_date"], role=p.get("role")))
+
+    def handle_check_in(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required to check in session."}, 401)
+            return
+
+        if user.get("role") not in ("admin", "studio"):
+            self._send_json({"error": "Forbidden: Studio staff credentials required for check-in."}, 403)
+            return
+
+        booking_id = p.get("booking_id")
+        entered_pin = str(p.get("pin", "")).strip()
+        selected_date = p.get("selected_date")
+
+        if not booking_id or not entered_pin:
+            self._send_json({"error": "Missing booking_id or pin"}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            conn.close()
+            self._send_json({"error": "Booking not found"}, 404)
+            return
+
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(bk["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot check in bookings for another studio."}, 403)
+                return
+
+        expected_pin = str(bk["check_in_pin"] or "").strip()
+        if entered_pin != expected_pin:
+            conn.close()
+            self._send_json(
+                {"error": f"Invalid Check-In PIN ({entered_pin}). Verification failed."},
+                400,
+            )
+            return
+
+        new_status = "confirmed" if bk["status"] == "requested" else bk["status"]
+        cur.execute(
+            """
+            UPDATE bookings
+            SET checked_in = 1,
+                status = ?
+            WHERE id = ?
+            """,
+            (new_status, booking_id),
+        )
+        if new_status == "confirmed":
+            cur.execute(
+                "UPDATE room_slots SET status = 'booked', blocked_reason = ? WHERE booking_id = ?",
+                (f"Confirmed Check-In ({expected_pin}): {bk['creator_project']}", booking_id),
+            )
+        conn.commit()
+        updated_bk = dict(cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone())
+        conn.close()
+
+        state = build_state_payload(selected_date or bk["booking_date"], current_user=user)
+        state["checked_in_booking_id"] = booking_id
+        state["updated_booking"] = updated_bk
+        self._send_json(state)
+
+    def handle_configure_delivery(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required to configure deliverable."}, 401)
+            return
+
+        if user.get("role") not in ("admin", "studio"):
+            self._send_json({"error": "Forbidden: Studio staff credentials required to configure deliverable."}, 403)
+            return
+
+        booking_id = p.get("booking_id")
+        selected_date = p.get("selected_date")
+
+        if not booking_id:
+            self._send_json({"error": "Missing booking_id"}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            conn.close()
+            self._send_json({"error": "Booking not found"}, 404)
+            return
+
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(bk["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot configure deliverable for another studio's booking."}, 403)
+                return
+
+        delivery_mode = p.get("delivery_mode") or bk["delivery_mode"] or "cloud_link"
+        delivery_file_label = p.get("delivery_file_label") or bk["delivery_file_label"] or "Studio Master Package"
+        preview_url = p.get("preview_url") or bk["preview_url"] or ""
+        master_url = p.get("master_url") or bk["master_url"] or ""
+        voucher = p.get("handoff_voucher") or bk["handoff_voucher"]
+        if not voucher or len(voucher) < 12:
+            voucher = generate_handoff_voucher()
+        overtime_notes = p.get("overtime_notes") or bk["overtime_notes"] or ""
+
+        # Overtime bill adjustment
+        if "adjusted_total_amount" in p and p["adjusted_total_amount"] is not None:
+            new_estimated = max(int(bk["advance_paid"]), int(p["adjusted_total_amount"]))
+        else:
+            new_estimated = int(bk["estimated_amount"])
+
+        cur.execute(
+            """
+            UPDATE bookings
+            SET delivery_mode = ?,
+                delivery_file_label = ?,
+                preview_url = ?,
+                master_url = ?,
+                handoff_voucher = ?,
+                overtime_notes = ?,
+                estimated_amount = ?,
+                final_bill_approved = 1
+            WHERE id = ?
+            """,
+            (
+                delivery_mode,
+                delivery_file_label,
+                preview_url,
+                master_url,
+                voucher,
+                overtime_notes,
+                new_estimated,
+                booking_id,
+            ),
+        )
+
+        inv = cur.execute("SELECT * FROM invoices WHERE booking_id = ?", (booking_id,)).fetchone()
+        if inv:
+            subtotal = new_estimated
+            discount = int(inv["discount_amount"])
+            taxable = max(0, subtotal - discount)
+            gst_amount = int(round(taxable * (float(inv["gst_percentage"]) / 100.0)))
+            total_amount = taxable + gst_amount
+            adv = int(inv["advance_paid"])
+            bal = max(0, total_amount - adv)
+            cur.execute(
+                """
+                UPDATE invoices
+                SET subtotal = ?,
+                    gst_amount = ?,
+                    total_amount = ?,
+                    balance_due = ?
+                WHERE id = ?
+                """,
+                (subtotal, gst_amount, total_amount, bal, inv["id"]),
+            )
+
+        conn.commit()
+        updated_bk = dict(cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone())
+        conn.close()
+
+        state = build_state_payload(selected_date or bk["booking_date"], current_user=user)
+        state["configured_booking_id"] = booking_id
+        state["updated_booking"] = updated_bk
+        self._send_json(state)
+
+    def handle_pay_booking_balance(self, p):
+        """
+        Creator pays the remaining balance directly through Evostudio after session completion.
+        Supports Corporate Net-of-TDS settlement (Section 194C 2%, Section 194J 10%).
+        - TDS is calculated strictly on base taxable subtotal (excluding GST) per CBDT Circular 23/2017.
+        - Updates booking status -> 'completed', advance_paid -> estimated_amount, paid_net_of_tds -> 1
+        - Creates or marks linked GST / Bill of Supply invoice as 'paid'
+        - Schedules completion payout in token_payouts for the studio's bank account
+        - Awards EvoPoints (1 pt per ₹50 of total session value) to Creator Wallet
+        """
+        booking_id = p.get("booking_id")
+        selected_date = p.get("selected_date")
+        tds_rate = float(p.get("tds_rate", 0.0) or 0.0)
+        tds_pan = (p.get("tds_pan") or "").strip().upper() or None
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            conn.close()
+            self._send_json({"error": "Booking not found"}, 404)
+            return
+
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
+
+        subtotal = int(bk["subtotal_amount"])
+        discount = int(bk["discount_amount"])
+        taxable = max(0, subtotal - discount)
+
+        # CBDT Circular No. 23/2017: TDS is strictly computed on the taxable subtotal (excluding GST)
+        tds_amount = int(round(taxable * tds_rate)) if tds_rate > 0 else 0
+        paid_net_of_tds = 1 if tds_amount > 0 else 0
+
+        est_amount = int(bk["estimated_amount"])
+        already_paid = int(bk["advance_paid"])
+        remaining_room_balance = max(0, est_amount - already_paid)
+        payable_now = max(0, remaining_room_balance - tds_amount)
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        cur.execute(
+            """
+            UPDATE bookings
+            SET status = 'completed',
+                advance_paid = ?,
+                tds_rate = ?,
+                tds_amount = ?,
+                tds_pan = ?,
+                paid_net_of_tds = ?
+            WHERE id = ?
+            """,
+            (est_amount, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+        )
+        cur.execute(
+            "UPDATE room_slots SET status = 'booked' WHERE booking_id = ?",
+            (booking_id,),
+        )
+
+        inv = cur.execute("SELECT * FROM invoices WHERE booking_id = ?", (booking_id,)).fetchone()
+        pts_awarded = max(50, int(round(est_amount / 50.0)))
+
+        if inv:
+            pts_awarded = max(50, int(round(inv["total_amount"] / 50.0)))
+            cur.execute(
+                """
+                UPDATE invoices
+                SET payment_status = 'paid',
+                    advance_paid = total_amount,
+                    balance_due = 0,
+                    loyalty_points_awarded = ?,
+                    paid_at = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?
+                WHERE id = ?
+                """,
+                (pts_awarded, now_str, tds_rate, tds_amount, tds_pan, paid_net_of_tds, inv["id"]),
+            )
+            inv_number = inv["invoice_number"]
+        else:
+            inv_count = cur.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] + 1001
+            invoice_id = f"inv-{inv_count}"
+            inv_number = f"INV-EVO-{inv_count}"
+            if not is_gst_reg:
+                gst_pct = 0.0
+                gst_amount = 0
+                is_bos = 1
+            else:
+                gst_pct = 18.0
+                gst_amount = int(round(taxable * 0.18))
+                is_bos = 0
+            total_amount = taxable + gst_amount
+            pts_awarded = max(50, int(round(total_amount / 50.0)))
+            slot_hours = json.loads(bk["slot_hours_json"])
+            cur.execute(
+                """
+                INSERT INTO invoices (
+                    id, invoice_number, booking_id, studio_id, studio_name, studio_gstin,
+                    client_name, client_phone, project_title, room_name, hours_or_shifts,
+                    subtotal, discount_amount, gst_percentage, gst_amount, total_amount,
+                    advance_paid, balance_due, payment_status, loyalty_points_awarded,
+                    issued_at, paid_at, tds_rate, tds_amount, tds_pan, paid_net_of_tds, is_bill_of_supply
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    invoice_id,
+                    inv_number,
+                    booking_id,
+                    bk["studio_id"],
+                    studio["name"] if studio else "Partner Studio",
+                    studio["gstin"] if studio else "",
+                    bk["creator_name"],
+                    bk["creator_phone"],
+                    bk["creator_project"],
+                    bk["room_name"],
+                    f"{len(slot_hours)} Hrs ({bk['booking_date']})",
+                    subtotal,
+                    discount,
+                    gst_pct,
+                    gst_amount,
+                    total_amount,
+                    total_amount,
+                    0,
+                    "paid",
+                    pts_awarded,
+                    now_str,
+                    now_str,
+                    tds_rate,
+                    tds_amount,
+                    tds_pan,
+                    paid_net_of_tds,
+                    is_bos,
+                ),
+            )
+
+        if payable_now > 0 and studio:
+            pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            payout_id = f"pay-{pay_seq}"
+            payment_ref = f"UPI-BAL-{631099000 + pay_seq}"
+            transfer_id = f"trf_bal_{pay_seq}"
+            platform_fee = int(round(payable_now * 0.05))
+            studio_payout = payable_now - platform_fee
+            cur.execute(
+                """
+                INSERT INTO token_payouts (
+                    id, booking_id, booking_code, studio_id, studio_name,
+                    bank_account_label, creator_name, session_total, token_amount,
+                    payment_ref, scheduled_for, status, settled_at, created_at,
+                    route_transfer_id, studio_payout_amount, platform_fee_amount
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    payout_id,
+                    booking_id,
+                    f"{bk['booking_code']}-BAL90",
+                    bk["studio_id"],
+                    studio["name"],
+                    studio["bank_account_label"],
+                    bk["creator_name"],
+                    est_amount,
+                    payable_now,
+                    payment_ref,
+                    f"{tomorrow_str} 10:00 AM (Settlement net of TDS)",
+                    "scheduled_t1",
+                    None,
+                    now_str,
+                    transfer_id,
+                    studio_payout,
+                    platform_fee,
+                ),
+            )
+
+        self._award_loyalty_points(
+            cur,
+            bk["studio_id"],
+            studio["name"] if studio else "Evostudio Partner",
+            pts_awarded,
+            f"Session Balance Paid (Net of TDS: {tds_amount > 0}): {bk['creator_project']}",
+            inv_number,
+            now_str,
+        )
+
+        updated_bk = dict(cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone())
+        conn.commit()
+        conn.close()
+        curr_u = self.get_current_user()
+        state = build_state_payload(selected_date or bk["booking_date"], current_user=curr_u)
+        state["points_just_awarded"] = pts_awarded
+        state["paid_booking_id"] = booking_id
+        state["paid_balance_amount"] = payable_now
+        state["tds_deducted"] = tds_amount
+        state["unlocked_master_url"] = updated_bk.get("master_url")
+        state["unlocked_handoff_voucher"] = updated_bk.get("handoff_voucher")
+        state["updated_booking"] = updated_bk
+        self._send_json(state)
+
+    def handle_settle_payout(self, p):
+        """Founder Admin triggers T+1 Bank Settlement of the 10% Token Advance to the Studio's Bank Account."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as an admin."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"error": "Forbidden: Only Founder / Platform Admins can settle bank payouts."}, 403)
+            return
+
+        payout_id = p["payout_id"]
+        selected_date = p.get("selected_date")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        conn = get_db()
+        cur = conn.cursor()
+        po = cur.execute("SELECT * FROM token_payouts WHERE id = ?", (payout_id,)).fetchone()
+        if po:
+            cur.execute(
+                "UPDATE token_payouts SET status = 'settled_to_studio', settled_at = ? WHERE id = ?",
+                (now_str, payout_id),
+            )
+            cur.execute(
+                "UPDATE bookings SET payout_status = 'settled_to_studio' WHERE id = ?",
+                (po["booking_id"],),
+            )
+            conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(selected_date, current_user=user))
+
+    def handle_settle_all_payouts(self, p):
+        """Founder Admin 1-Click Batch Settlement of all scheduled T+1 and 90% completion payouts."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as an admin."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"error": "Forbidden: Only Founder / Platform Admins can settle bank payouts."}, 403)
+            return
+
+        selected_date = p.get("selected_date")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE token_payouts SET status = 'settled_to_studio', settled_at = ? WHERE status = 'scheduled_t1'",
+            (now_str,),
+        )
+        cur.execute(
+            "UPDATE bookings SET payout_status = 'settled_to_studio' WHERE payout_status = 'scheduled_t1'"
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(selected_date, current_user=user))
+
+    def handle_rate_studio(self, p):
+        """Creator submits a 1-5 Star Rating & Verified Review after work is done at a studio."""
+        studio_id = p.get("studio_id")
+        booking_id = p.get("booking_id") or None
+        creator_name = (p.get("creator_name") or "Karthik Subbaraj").strip()
+        creator_role = (p.get("creator_role") or "Filmmaker & Creator").strip()
+        project_title = (p.get("project_title") or "Post-Production Session").strip()
+        rating = max(1, min(5, int(p.get("rating", 5))))
+        comment = (p.get("comment") or "Great studio session and acoustics.").strip()
+        selected_date = p.get("selected_date")
+
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT rating, review_count FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        rev_id = f"rev-{int(datetime.now().timestamp() * 1000) % 1000000}"
+        now_date = datetime.now().strftime("%Y-%m-%d")
+        cur.execute(
+            "INSERT INTO studio_reviews VALUES (?,?,?,?,?,?,?,?,?)",
+            (rev_id, studio_id, booking_id, creator_name, creator_role, project_title, rating, comment, now_date),
+        )
+
+        old_count = int(st["review_count"] or 0)
+        old_rating = float(st["rating"] or 4.9)
+        new_count = old_count + 1
+        new_rating = round(((old_rating * old_count) + rating) / new_count, 1)
+
+        cur.execute(
+            "UPDATE studios SET rating = ?, review_count = ? WHERE id = ?",
+            (new_rating, new_count, studio_id),
+        )
+        conn.commit()
+        conn.close()
+        state = build_state_payload(selected_date)
+        state["created_review_id"] = rev_id
+        self._send_json(state)
+
+    def handle_create_invoice(self, p):
+        studio_id = p["studio_id"]
+        booking_id = p.get("booking_id") or None
+        client_name = p["client_name"].strip()
+        client_phone = p["client_phone"].strip()
+        project_title = p["project_title"].strip()
+        room_name = p["room_name"].strip()
+        hours_or_shifts = p["hours_or_shifts"].strip()
+        subtotal = int(p.get("subtotal", 0))
+        discount_amount = int(p.get("discount_amount", 0))
+        advance_paid = int(p.get("advance_paid", 0))
+        selected_date = p.get("selected_date")
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if studio and studio["subscription_tier"] == "free":
+            conn.close()
+            self._send_json(
+                {
+                    "error": "GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to issue invoices."
+                },
+                403,
+            )
+            return
+
+        is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
+        taxable = max(0, subtotal - discount_amount)
+        if not is_gst_reg:
+            gst_percentage = 0.0
+            gst_amount = 0
+            is_bill_of_supply = 1
+        else:
+            gst_percentage = float(p.get("gst_percentage", 18.0))
+            gst_amount = int(round(taxable * (gst_percentage / 100.0)))
+            is_bill_of_supply = 0
+
+        total_amount = taxable + gst_amount
+        balance_due = max(0, total_amount - advance_paid)
+        payment_status = "paid" if balance_due == 0 else ("partial" if advance_paid > 0 else "pending")
+
+        inv_count = cur.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] + 1001
+        invoice_id = f"inv-{inv_count}"
+        invoice_number = f"INV-EVO-{inv_count}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        loyalty_awarded = 0
+        paid_at = None
+        if payment_status == "paid":
+            loyalty_awarded = max(50, int(round(total_amount / 50.0)))
+            paid_at = now_str
+
+        cur.execute(
+            """
+            INSERT INTO invoices (
+                id, invoice_number, booking_id, studio_id, studio_name, studio_gstin,
+                client_name, client_phone, project_title, room_name, hours_or_shifts,
+                subtotal, discount_amount, gst_percentage, gst_amount, total_amount,
+                advance_paid, balance_due, payment_status, loyalty_points_awarded,
+                issued_at, paid_at, tds_rate, tds_amount, tds_pan, paid_net_of_tds, is_bill_of_supply
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                invoice_id,
+                invoice_number,
+                booking_id,
+                studio_id,
+                studio["name"] if studio else "Partner Studio",
+                studio["gstin"] if studio else "",
+                client_name,
+                client_phone,
+                project_title,
+                room_name,
+                hours_or_shifts,
+                subtotal,
+                discount_amount,
+                gst_percentage,
+                gst_amount,
+                total_amount,
+                advance_paid,
+                balance_due,
+                payment_status,
+                loyalty_awarded,
+                now_str,
+                paid_at,
+                0.0,
+                0,
+                None,
+                0,
+                is_bill_of_supply,
+            ),
+        )
+
+        if loyalty_awarded > 0:
+            self._award_loyalty_points(
+                cur,
+                studio_id,
+                studio["name"],
+                loyalty_awarded,
+                f"Paid Invoice: {project_title}",
+                invoice_number,
+                now_str,
+            )
+
+        conn.commit()
+        conn.close()
+        state = build_state_payload(selected_date)
+        state["created_invoice_number"] = invoice_number
+        self._send_json(state)
+
+    def handle_mark_invoice_paid(self, p):
+        invoice_id = p["invoice_id"]
+        selected_date = p.get("selected_date")
+
+        conn = get_db()
+        cur = conn.cursor()
+        inv = cur.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+        if not inv:
+            conn.close()
+            self._send_json({"error": "Invoice not found"}, 404)
+            return
+
+        if inv["payment_status"] == "paid":
+            conn.close()
+            self._send_json(build_state_payload(selected_date))
+            return
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        pts_awarded = max(50, int(round(inv["total_amount"] / 50.0)))
+
+        cur.execute(
+            """
+            UPDATE invoices
+            SET payment_status = 'paid',
+                advance_paid = total_amount,
+                balance_due = 0,
+                loyalty_points_awarded = ?,
+                paid_at = ?
+            WHERE id = ?
+            """,
+            (pts_awarded, now_str, invoice_id),
+        )
+
+        if inv["booking_id"]:
+            cur.execute("UPDATE bookings SET status = 'completed' WHERE id = ?", (inv["booking_id"],))
+
+        self._award_loyalty_points(
+            cur,
+            inv["studio_id"],
+            inv["studio_name"],
+            pts_awarded,
+            f"Paid Invoice: {inv['project_title']}",
+            inv["invoice_number"],
+            now_str,
+        )
+
+        conn.commit()
+        conn.close()
+        state = build_state_payload(selected_date)
+        state["points_just_awarded"] = pts_awarded
+        self._send_json(state)
+
+    def _award_loyalty_points(self, cur, studio_id, studio_name, points, description, ref_code, now_str):
+        wallet = cur.execute("SELECT * FROM creator_wallet LIMIT 1").fetchone()
+        if wallet:
+            new_pts = wallet["loyalty_points"] + points
+            cur.execute(
+                "UPDATE creator_wallet SET loyalty_points = ?, loyalty_tier = ? WHERE phone = ?",
+                (new_pts, compute_tier(new_pts), wallet["phone"]),
+            )
+            cur.execute(
+                """
+                INSERT INTO loyalty_ledger (creator_phone, studio_id, studio_name, transaction_type, points, description, reference_code, created_at)
+                VALUES (?, ?, ?, 'earned', ?, ?, ?, ?)
+                """,
+                (wallet["phone"], studio_id, studio_name, points, description, ref_code, now_str),
+            )
+
+    def handle_claim_or_create_studio(self, p):
+        conn = get_db()
+        cur = conn.cursor()
+        created_studio_id = None
+        if p.get("claim_studio_id"):
+            created_studio_id = p["claim_studio_id"]
+            cur.execute(
+                "UPDATE studios SET is_claimed = 1, is_verified = 1 WHERE id = ?",
+                (created_studio_id,),
+            )
+        else:
+            name = p["name"].strip()
+            locality = p.get("locality", "Vadapalani").strip()
+            service = p.get("primary_service", "Dubbing").strip()
+            hourly_rate = int(p.get("hourly_rate", 1200))
+            phone = p.get("phone", "+91 98400 55667").strip()
+            bank_label = p.get("bank_account_label", "HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)").strip()
+            subscription_tier = p.get("subscription_tier", "pro_saas").strip()
+            cover = (
+                p.get("cover_photo", "").strip()
+                or "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85"
+            )
+            stu_id = f"stu-{int(datetime.now().timestamp()) % 100000}"
+            created_studio_id = stu_id
+            slug = name.lower().replace(" ", "-").replace("&", "and")
+            gst_registered = 1 if p.get("gst_registered") in (1, "1", True, None) else 0
+            gstin = (p.get("gstin") or "33AABCE1122K1Z5").strip().upper()
+            cur.execute(
+                """
+                INSERT INTO studios VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    stu_id,
+                    name,
+                    slug,
+                    "Chennai",
+                    locality,
+                    f"{locality} Main Road, Chennai",
+                    f"Verified {service} & Post-Production Facility in {locality}",
+                    f"Newly onboarded {service} studio on Evostudio with real-time Cinema-Style Slot Grid.",
+                    cover,
+                    json.dumps([cover]),
+                    json.dumps([service, "Editing"]),
+                    json.dumps(["Tamil", "English"]),
+                    json.dumps(["Neumann U87", "Pro Tools / DaVinci Resolve", "Acoustic Treated Room"]),
+                    json.dumps(["https://evostudio.in/portfolio"]),
+                    "Mid-Tier Pro (₹₹)",
+                    phone.replace("+", "").replace(" ", ""),
+                    phone,
+                    gstin,
+                    bank_label,
+                    1,
+                    1,
+                    1,
+                    subscription_tier,
+                    5.0,
+                    1,
+                    9,
+                    21,
+                    gst_registered,
+                ),
+            )
+            rm_id = f"rm-{int(datetime.now().timestamp()) % 100000}"
+            cur.execute(
+                "INSERT INTO studio_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    rm_id,
+                    stu_id,
+                    f"Main {service} Suite 1",
+                    service,
+                    5,
+                    hourly_rate,
+                    int(hourly_rate * 3.6),
+                    int(hourly_rate * 6.8),
+                    int(hourly_rate * 7.5),
+                    cover,
+                    json.dumps(["Industry Standard Acoustics", "Dedicated Engineer"]),
+                ),
+            )
+
+        conn.commit()
+        conn.close()
+        state = build_state_payload(p.get("selected_date"))
+        state["created_studio_id"] = created_studio_id
+        self._send_json(state)
+
+    def handle_add_studio_photo(self, p):
+        studio_id = p["studio_id"]
+        photo_url = p["photo_url"].strip()
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if st and photo_url:
+            gal = json.loads(st["gallery_json"])
+            gal.insert(0, photo_url)
+            cur.execute(
+                "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+                (photo_url, json.dumps(gal), studio_id),
+            )
+            conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_upgrade_tier(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio owner."}, 401)
+            return
+
+        if user.get("role") == "admin":
+            pass
+        elif user.get("role") == "studio":
+            if user.get("staff_role") == "engineer":
+                self._send_json({"error": "Forbidden: Only Studio Owners can manage subscription tiers and billing."}, 403)
+                return
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if t_sid and u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot modify subscription for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Owner or Admin privileges required."}, 403)
+            return
+
+        studio_id = p["studio_id"]
+        tier = p["tier"]
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("UPDATE studios SET subscription_tier = ? WHERE id = ?", (tier, studio_id))
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date"), current_user=user))
+
+    def handle_admin_toggle_verify(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as an admin."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"error": "Forbidden: Only Founder / Platform Admins can modify studio verification."}, 403)
+            return
+
+        studio_id = p["studio_id"]
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE studios SET is_verified = CASE WHEN is_verified = 1 THEN 0 ELSE 1 END, is_claimed = 1 WHERE id = ?",
+            (studio_id,),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date"), current_user=user))
+
+    def handle_update_creator_profile(self, p):
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE creator_wallet
+            SET full_name = ?, role_title = ?, company_or_channel = ?, bio = ?, imdb_url = ?, showreel_url = ?
+            """,
+            (
+                p.get("full_name", "Karthik Subbaraj").strip(),
+                p.get("role_title", "Writer & Director").strip(),
+                p.get("company_or_channel", "Madras Frame Works").strip(),
+                p.get("bio", "").strip(),
+                p.get("imdb_url", "").strip(),
+                p.get("showreel_url", "").strip(),
+            ),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_toggle_save_studio(self, p):
+        studio_id = p["studio_id"]
+        conn = get_db()
+        cur = conn.cursor()
+        w = cur.execute("SELECT phone, saved_studios_json FROM creator_wallet LIMIT 1").fetchone()
+        if w:
+            saved = json.loads(w["saved_studios_json"] or "[]")
+            if studio_id in saved:
+                saved.remove(studio_id)
+            else:
+                saved.append(studio_id)
+            cur.execute("UPDATE creator_wallet SET saved_studios_json = ? WHERE phone = ?", (json.dumps(saved), w["phone"]))
+            conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_add_creator_project(self, p):
+        conn = get_db()
+        cur = conn.cursor()
+        w = cur.execute("SELECT phone, projects_json FROM creator_wallet LIMIT 1").fetchone()
+        if w:
+            projects = json.loads(w["projects_json"] or "[]")
+            projects.insert(
+                0,
+                {
+                    "id": f"proj-{int(datetime.now().timestamp())}",
+                    "title": p.get("title", "Untitled Film").strip(),
+                    "format": p.get("format", "Feature • Dolby Atmos & 4K").strip(),
+                    "stage": p.get("stage", "In Post-Production").strip(),
+                    "budget_allocated": int(p.get("budget_allocated", 100000)),
+                    "budget_spent": 0,
+                    "delivery_date": p.get("delivery_date", "2026-12-15"),
+                },
+            )
+            cur.execute("UPDATE creator_wallet SET projects_json = ? WHERE phone = ?", (json.dumps(projects), w["phone"]))
+            conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_create_task(self, p):
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO studio_tasks (studio_id, title, category, due_label, client_name, client_phone, is_done)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+            """,
+            (
+                p["studio_id"],
+                p["title"].strip(),
+                p.get("category", "follow_up"),
+                p.get("due_label", "Today"),
+                p.get("client_name", ""),
+                p.get("client_phone", ""),
+            ),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_toggle_task(self, p):
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("UPDATE studio_tasks SET is_done = CASE WHEN is_done = 1 THEN 0 ELSE 1 END WHERE id = ?", (p["task_id"],))
+        conn.commit()
+        conn.close()
+        self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_evotrap_booking_info(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        booking_id = qs.get("booking_id", [None])[0]
+        if not booking_id:
+            self._send_json({"error": "booking_id parameter is required"}, 400)
+            return
+
+        user = self.get_current_user()
+        conn = get_db()
+        cur = conn.cursor()
+        b = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? OR booking_code = ?",
+            (booking_id, booking_id),
+        ).fetchone()
+
+        if not b:
+            conn.close()
+            self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
+            return
+
+        bk = dict(b)
+        st = cur.execute("SELECT name FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        studio_name = st["name"] if st else "Studio Partner"
+        conn.close()
+
+        est = int(bk.get("estimated_amount") or 0)
+        adv = int(bk.get("advance_paid") or 0)
+        balance_due = max(0, est - adv)
+
+        # Release key gating (NEVER trust ?role= query param):
+        # 1. Admin always has access.
+        # 2. Studio staff has access ONLY if user.studio_id matches bk.studio_id.
+        # 3. Creator / client has access ONLY if status == 'completed'.
+        is_authorized_studio = False
+        if user:
+            if user.get("role") == "admin":
+                is_authorized_studio = True
+            elif user.get("role") == "studio":
+                u_sid = resolve_studio_id(user.get("studio_id"))
+                b_sid = resolve_studio_id(bk.get("studio_id"))
+                if u_sid and b_sid and u_sid == b_sid:
+                    is_authorized_studio = True
+
+        handoff_voucher = bk["handoff_voucher"] if (bk["status"] == "completed" or is_authorized_studio) else None
+
+        self._send_json(
+            {
+                "booking_id": bk["id"],
+                "booking_code": bk["booking_code"],
+                "project_title": bk["creator_project"],
+                "creator_name": bk["creator_name"],
+                "studio_id": bk["studio_id"],
+                "studio_name": studio_name,
+                "status": bk["status"],
+                "estimated_amount": est,
+                "advance_paid": adv,
+                "balance_due": balance_due,
+                "delivery_mode": bk.get("delivery_mode"),
+                "delivery_file_label": bk.get("delivery_file_label"),
+                "preview_url": bk.get("preview_url") or "https://vimeo.com/showcase/atmos-reel",
+                "handoff_voucher": handoff_voucher,
+                "evotrap_locked": bool(bk.get("evotrap_locked", 0)),
+                "evotrap_file_count": int(bk.get("evotrap_file_count", 0)),
+            }
+        )
+
+    def handle_evotrap_register_lock(self, p):
+        booking_id = p.get("booking_id")
+        if not booking_id:
+            self._send_json({"error": "booking_id is required"}, 400)
+            return
+
+        file_count = int(p.get("file_count") or p.get("evotrap_file_count") or 0)
+        conn = get_db()
+        cur = conn.cursor()
+        b = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? OR booking_code = ?",
+            (booking_id, booking_id),
+        ).fetchone()
+        if not b:
+            conn.close()
+            self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
+            return
+
+        manifest_backup = p.get("manifest_backup")
+        manifest_json = None
+        if manifest_backup:
+            manifest_json = json.dumps(manifest_backup) if isinstance(manifest_backup, dict) else str(manifest_backup)
+
+        if manifest_json:
+            cur.execute(
+                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ?, evotrap_recovery_json = ? WHERE id = ? OR booking_code = ?",
+                (file_count, manifest_json, b["id"], b["booking_code"]),
+            )
+        else:
+            cur.execute(
+                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ? WHERE id = ? OR booking_code = ?",
+                (file_count, b["id"], b["booking_code"]),
+            )
+        conn.commit()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "booking_id": b["id"],
+                "booking_code": b["booking_code"],
+                "evotrap_locked": 1,
+                "evotrap_file_count": file_count,
+                "recovery_stored": bool(manifest_json),
+            }
+        )
+
+    def handle_evotrap_pick_folder(self):
+        if sys.platform == "darwin":
+            try:
+                proc = subprocess.run(
+                    ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select Deliverable Folder")'],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if proc.returncode == 0:
+                    folder_path = proc.stdout.strip().rstrip("/")
+                    self._send_json({"ok": True, "path": folder_path})
+                    return
+                else:
+                    self._send_json({"ok": False, "cancelled": True, "path": None, "message": "User cancelled folder selection"})
+                    return
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"Folder picker error: {e}", "path": None}, 500)
+                return
+        else:
+            self._send_json({"ok": False, "error": "Native Finder picker is only available on macOS", "path": None}, 400)
+
+    def handle_evotrap_lock_folder(self, p):
+        source_folder = p.get("source_folder") or p.get("source_dir") or p.get("folder_path")
+        dest_folder = p.get("dest_folder") or p.get("destination_folder") or p.get("dest_dir")
+        booking_id = p.get("booking_id")
+        if not source_folder or not dest_folder or not booking_id:
+            self._send_json({"error": "source_folder, dest_folder, and booking_id are required"}, 400)
+            return
+
+        source_folder = os.path.abspath(source_folder)
+        dest_folder = os.path.abspath(dest_folder)
+
+        if source_folder == dest_folder:
+            self._send_json({"error": "Source Master Folder and Destination SSD Folder cannot be the same. EvoTrap never modifies original master files."}, 400)
+            return
+
+        if not os.path.isdir(source_folder):
+            self._send_json({"error": f"Source folder '{source_folder}' does not exist or is not a directory"}, 400)
+            return
+
+        # Double-lock guard on destination
+        manifest_check_p = os.path.join(dest_folder, evotrap.MANIFEST_FILENAME)
+        if os.path.exists(manifest_check_p):
+            bk_code = "Unknown"
+            try:
+                with open(manifest_check_p, "r", encoding="utf-8") as f:
+                    existing_m = json.load(f)
+                    bk_code = existing_m.get("booking_code") or existing_m.get("booking_id") or "Unknown"
+            except Exception:
+                pass
+            self._send_json({"error": f"Destination folder is already locked by EvoTrap (Booking #{bk_code}). Unlock it before locking again."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        b = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? OR booking_code = ?",
+            (booking_id, booking_id),
+        ).fetchone()
+        if not b:
+            conn.close()
+            self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
+            return
+
+        bk = dict(b)
+        user = self.get_current_user()
+        if user and user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(bk["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot lock deliverable for another studio's booking."}, 403)
+                return
+
+        release_key = bk.get("handoff_voucher")
+        if not release_key:
+            release_key = generate_handoff_voucher()
+            cur.execute("UPDATE bookings SET handoff_voucher = ? WHERE id = ?", (release_key, bk["id"]))
+            conn.commit()
+            bk["handoff_voucher"] = release_key
+
+        try:
+            res = evotrap.export_package(source_folder, dest_folder, booking_id=bk["id"], key=release_key, server_url=f"http://127.0.0.1:{PORT}")
+        except PermissionError as e:
+            conn.close()
+            self._send_json({"error": str(e)}, 403)
+            return
+        except Exception as e:
+            conn.close()
+            self._send_json({"error": f"EvoTrap export failed: {e}"}, 400)
+            return
+
+        # Enrich manifest with SQLite metadata
+        manifest_p = os.path.join(dest_folder, evotrap.MANIFEST_FILENAME)
+        if os.path.exists(manifest_p):
+            try:
+                st = cur.execute("SELECT name FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+                s_name = st["name"] if st else "Studio Partner"
+                with open(manifest_p, "r", encoding="utf-8") as mf:
+                    m_data = json.load(mf)
+                m_data["booking_code"] = bk["booking_code"]
+                m_data["project_title"] = bk["creator_project"]
+                m_data["studio_name"] = s_name
+                m_data["balance_due"] = max(0, int(bk.get("estimated_amount", 0)) - int(bk.get("advance_paid", 0)))
+                m_data["preview_url"] = bk.get("preview_url") or "https://vimeo.com/showcase/atmos-reel"
+                with open(manifest_p, "w", encoding="utf-8") as mf:
+                    json.dump(m_data, mf, indent=2)
+            except Exception:
+                pass
+
+        file_count = res.get("file_count", 0)
+        m_json = json.dumps(m_data) if 'm_data' in locals() and m_data else None
+        if m_json:
+            cur.execute(
+                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ?, evotrap_recovery_json = ? WHERE id = ?",
+                (file_count, m_json, bk["id"]),
+            )
+        else:
+            cur.execute(
+                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ? WHERE id = ?",
+                (file_count, bk["id"]),
+            )
+        conn.commit()
+        conn.close()
+
+        self._send_json(
+            {
+                "ok": True,
+                "source_folder": source_folder,
+                "dest_folder": dest_folder,
+                "folder_path": dest_folder,
+                "booking_id": bk["id"],
+                "booking_code": bk["booking_code"],
+                "locked_files": file_count,
+                "file_count": file_count,
+                "elapsed_ms": res.get("elapsed_ms", 0),
+                "release_key": release_key,
+                "manifest_path": os.path.join(dest_folder, evotrap.MANIFEST_FILENAME),
+            }
+        )
+
+    def handle_evotrap_unlock_folder(self, p):
+        folder_path = p.get("folder_path")
+        if not folder_path:
+            self._send_json({"error": "folder_path is required"}, 400)
+            return
+
+        folder_path = os.path.abspath(folder_path)
+        manifest_path = os.path.join(folder_path, evotrap.MANIFEST_FILENAME)
+        if not os.path.exists(manifest_path):
+            self._send_json({"error": f"Folder is not locked by EvoTrap (no {evotrap.MANIFEST_FILENAME})"}, 400)
+            return
+
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception as e:
+            self._send_json({"error": f"Corrupt manifest: {e}"}, 400)
+            return
+
+        key = p.get("key")
+        conn = get_db()
+        cur = conn.cursor()
+        bk_row = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? OR booking_code = ?",
+            (manifest.get("booking_id"), manifest.get("booking_code")),
+        ).fetchone()
+
+        if not key:
+            # Auto-unlock checking Evostudio payment
+            if not bk_row:
+                conn.close()
+                self._send_json({"error": f"Booking '{manifest.get('booking_id')}' not found on server"}, 404)
+                return
+
+            bk = dict(bk_row)
+            est = int(bk.get("estimated_amount") or 0)
+            adv = int(bk.get("advance_paid") or 0)
+            balance_due = max(0, est - adv)
+
+            if bk.get("status") != "completed":
+                conn.close()
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": f"Payment Pending: ₹{balance_due:,} due on Evostudio",
+                        "balance_due": balance_due,
+                        "status": bk.get("status"),
+                        "booking_code": bk.get("booking_code"),
+                    },
+                    402,
+                )
+                return
+
+            key = bk.get("handoff_voucher")
+            if not key:
+                conn.close()
+                self._send_json({"error": "No handoff release key registered for this booking"}, 400)
+                return
+
+        conn.close()
+
+        try:
+            res = evotrap.unlock(folder_path, key=key)
+        except PermissionError as e:
+            self._send_json({"ok": False, "error": str(e)}, 403)
+            return
+        except Exception as e:
+            self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+
+        unlocked_count = res.get("file_count") or res.get("restored_count") or len(manifest.get("files", {}))
+        self._send_json(
+            {
+                "ok": True,
+                "folder_path": folder_path,
+                "unlocked_files": unlocked_count,
+                "file_count": unlocked_count,
+                "elapsed_ms": res.get("elapsed_ms", 0),
+            }
+        )
+
+    def handle_evotrap_inspect_folder(self, p):
+        folder_path = p.get("folder_path")
+        if not folder_path:
+            self._send_json({"error": "folder_path is required"}, 400)
+            return
+
+        folder_path = os.path.abspath(folder_path)
+        if not os.path.isdir(folder_path):
+            self._send_json({"error": f"Folder '{folder_path}' does not exist or is not a directory"}, 400)
+            return
+
+        try:
+            info = evotrap.inspect_folder(folder_path)
+        except PermissionError as e:
+            self._send_json({"error": str(e)}, 403)
+            return
+        except Exception as e:
+            self._send_json({"error": f"Inspect failed: {e}"}, 400)
+            return
+
+        if info["status"] == "locked":
+            conn = get_db()
+            cur = conn.cursor()
+            bk_row = cur.execute(
+                "SELECT * FROM bookings WHERE id = ? OR booking_code = ?",
+                (info.get("booking_id"), info.get("booking_code")),
+            ).fetchone()
+
+            payment_status = bk_row["status"] if bk_row else "unknown"
+            est = int(bk_row["estimated_amount"]) if bk_row else 0
+            adv = int(bk_row["advance_paid"]) if bk_row else 0
+            balance_due = max(0, est - adv) if bk_row else info.get("balance_due", 0)
+            booking_code = bk_row["booking_code"] if bk_row else info.get("booking_code")
+            project_title = bk_row["creator_project"] if bk_row else info.get("project_title")
+            studio_name = info.get("studio_name")
+            if bk_row:
+                st_row = cur.execute("SELECT name FROM studios WHERE id = ?", (bk_row["studio_id"],)).fetchone()
+                if st_row:
+                    studio_name = st_row["name"]
+
+            conn.close()
+
+            self._send_json(
+                {
+                    "ok": True,
+                    "status": "locked",
+                    "folder_path": folder_path,
+                    "booking_id": info.get("booking_id"),
+                    "booking_code": booking_code,
+                    "project_title": project_title,
+                    "studio_name": studio_name,
+                    "balance_due": balance_due,
+                    "payment_status": payment_status,
+                    "file_count": info.get("file_count", 0),
+                    "locked_at": info.get("locked_at"),
+                    "preview_url": info.get("preview_url"),
+                }
+            )
+        else:
+            self._send_json(
+                {
+                    "ok": True,
+                    "status": "unlocked",
+                    "folder_path": folder_path,
+                    "file_count": info.get("file_count", 0),
+                    "files": info.get("files", []),
+                    "message": "Folder is not locked by EvoTrap",
+                }
+            )
+
+
+def main():
+    init_db()
+    if "--init-only" in sys.argv:
+        print("Evostudio SQLite database initialized at:", DB_PATH)
+        return
+
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), EvostudioHandler)
+    print(f"Evostudio PWA running at http://127.0.0.1:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

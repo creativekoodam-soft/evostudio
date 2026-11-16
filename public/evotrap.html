@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EvoTrap — Copy-on-Export AES-256-GCM Deliverable Locker | Evostudio</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .evotrap-container {
+      max-width: 920px;
+      margin: 32px auto;
+      padding: 0 20px;
+    }
+    .evotrap-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .evotrap-title-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .evotrap-icon {
+      width: 44px;
+      height: 44px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.5rem;
+      border: 1px solid var(--brand-border);
+    }
+    .tab-nav {
+      display: flex;
+      gap: 8px;
+      background: var(--surface-2);
+      padding: 4px;
+      border-radius: var(--radius-md);
+      margin-bottom: 24px;
+      border: 1px solid var(--border);
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 10px 16px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 0.88rem;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+    }
+    .tab-btn.active {
+      background: #ffffff;
+      color: var(--text);
+      box-shadow: var(--shadow-sm);
+    }
+    .tab-pane {
+      display: none;
+    }
+    .tab-pane.active {
+      display: block;
+    }
+    .form-group {
+      margin-bottom: 18px;
+    }
+    .form-group label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .path-input-group {
+      display: flex;
+      gap: 8px;
+    }
+    .path-input-group input {
+      flex: 1;
+    }
+    .key-display {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: 1px;
+      background: var(--surface-2);
+      border: 1px dashed var(--border);
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 12px 0;
+      overflow-x: auto;
+    }
+    .status-toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      padding: 12px 20px;
+      border-radius: var(--radius-md);
+      background: var(--text);
+      color: #ffffff;
+      font-size: 0.85rem;
+      font-weight: 500;
+      box-shadow: var(--shadow-floating);
+      z-index: 9999;
+      display: none;
+      animation: fadeIn 0.2s ease-out;
+    }
+    .status-toast.error {
+      background: var(--rose);
+    }
+    .status-toast.success {
+      background: var(--brand);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .meta-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      margin: 16px 0;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+    }
+    .meta-item small {
+      display: block;
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+    }
+    .meta-item strong {
+      display: block;
+      color: var(--text);
+      font-size: 0.95rem;
+      margin-top: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="evotrap-container">
+    <!-- Header -->
+    <header class="evotrap-header">
+      <div class="evotrap-title-group">
+        <div class="evotrap-icon">🔒</div>
+        <div>
+          <h1 style="font-size: 1.35rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 8px;">
+            EvoTrap Desktop
+            <span class="badge badge-emerald" style="font-size: 0.7rem;">Copy-on-Export AES-256-GCM</span>
+          </h1>
+          <p style="font-size: 0.82rem; color: var(--text-muted); margin: 2px 0 0;">
+            Non-Destructive Cinema Deliverable Packaging & 20-Char KDM Key Escrow
+          </p>
+        </div>
+      </div>
+      <div>
+        <a href="/" class="btn btn-outline" style="font-size: 0.8rem; text-decoration: none;">
+          ← Back to Evostudio
+        </a>
+      </div>
+    </header>
+
+    <!-- Tab Switcher -->
+    <div class="tab-nav">
+      <button class="tab-btn active" id="tabBtnLock" onclick="switchTab('lock')">
+        🔒 Studio Engineer (Export & Lock)
+      </button>
+      <button class="tab-btn" id="tabBtnUnlock" onclick="switchTab('unlock')">
+        🔓 Client / Producer (Decrypt & Unlock)
+      </button>
+    </div>
+
+    <!-- TAB 1: LOCK FOLDER -->
+    <div class="tab-pane active" id="paneLock">
+      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1px solid var(--border);">
+        <div style="margin-bottom: 20px;">
+          <h2 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px;">Export Master Deliverables to Client SSD</h2>
+          <p style="font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5;">
+            Non-destructively packages deliverables from your master storage onto the client's drive with full-file AES-256-GCM encryption.
+            <strong>Your original studio master folder is never modified.</strong> Deliverables unlock seamlessly once session payment is completed.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <label style="margin: 0;">Associated Evostudio Booking</label>
+            <button class="btn btn-outline" onclick="loadBookings()" style="padding: 2px 8px; font-size: 0.72rem;">
+              🔄 Refresh Bookings
+            </button>
+          </div>
+          <select id="lockBookingSelect" class="input" style="width: 100%; font-size: 0.88rem;" onchange="onBookingSelected()">
+            <option value="">Loading active bookings...</option>
+          </select>
+          <div id="bookingDetailsCard" class="meta-box" style="display: none; margin-top: 10px;">
+            <div class="meta-grid">
+              <div class="meta-item">
+                <small>Creator / Client</small>
+                <strong id="bkCreator">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Project Title</small>
+                <strong id="bkProject">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Session Status</small>
+                <strong id="bkStatus">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Balance Due</small>
+                <strong id="bkBalance" style="color: var(--brand);">-</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ZERO-INSTALL CHROME/EDGE BROWSER EXPORT & LOCK (PRIMARY FLOW) -->
+        <div style="border: 2px solid var(--brand-border); border-radius: var(--radius-md); padding: 20px; background: #ffffff; margin-top: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <h3 style="font-size: 1rem; font-weight: 700; margin: 0; color: var(--text);">
+                🌐 Export & Lock Directly in Chrome / Edge (Zero-Install)
+              </h3>
+              <span class="badge badge-emerald" style="font-size: 0.7rem;">Primary Flow</span>
+            </div>
+            <span style="font-size: 0.75rem; color: var(--brand); font-weight: 600;">Full-File AES-256-GCM</span>
+          </div>
+          <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.45;">
+            Reads from your source folder and writes encrypted <code style="background:var(--surface-2); padding:1px 5px; border-radius:3px;">.evotrap</code> packages to the client SSD. Original master files remain untouched.
+          </p>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px;">
+            <div style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
+                1. Source Master Folder (Read-Only)
+              </label>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                <button class="btn btn-primary" type="button" id="btnPickSourceFolderBrowser" onclick="pickSourceFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
+                  📂 Pick Source Master...
+                </button>
+                <span id="browserSelectedSourceFolderName" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
+                  Untouched Original
+                </span>
+              </div>
+            </div>
+
+            <div style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
+                2. Destination Client SSD Folder
+              </label>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                <button class="btn btn-outline" type="button" id="btnPickDestFolderBrowser" onclick="pickDestFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
+                  📂 Pick Destination SSD...
+                </button>
+                <span id="browserSelectedDestFolderName" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
+                  Where .evotrap files are written
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button class="btn btn-emerald" id="btnLockFolderBrowser" type="button" onclick="exportPackageInBrowser()" style="width: 100%; padding: 12px; font-size: 0.95rem; font-weight: 700;">
+            🔒 Export AES-256-GCM Package to Client SSD
+          </button>
+
+          <!-- Browser Lock Result Area -->
+          <div id="browserLockResultArea" style="display: none; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
+              <span class="badge badge-emerald" id="browserLockStatusBadge">✓ EXPORTED & ENCRYPTED TO CLIENT SSD</span>
+              <span id="browserLockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+            </div>
+
+            <p style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 6px;">
+              Generated 20-Character Offline KDM Release Key (synced with Evostudio server):
+            </p>
+            <div class="key-display">
+              <span id="browserLockReleaseKeyDisplay">EVO-XXXX-XXXX-XXXX-XXXX</span>
+              <button class="btn btn-outline" type="button" onclick="copyBrowserReleaseKey()" style="font-size: 0.75rem; padding: 4px 10px;">
+                📋 Copy Key
+              </button>
+            </div>
+
+            <div style="background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px; margin-top: 12px;">
+              <strong style="font-size: 0.82rem; color: var(--brand); display: block; margin-bottom: 4px;">✓ Original Master Untouched</strong>
+              <p style="font-size: 0.78rem; color: var(--text); margin: 0; line-height: 1.45;">
+                AES-256-GCM ciphertext files (<code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">.evotrap</code>) and manifest were written to the destination SSD. Source master files were never modified.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- FALLBACK: LOCAL SERVER / FINDER FOLDER EXPORT -->
+        <div style="margin-top: 24px; padding-top: 18px; border-top: 1px dashed var(--border);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <h3 style="font-size: 0.95rem; font-weight: 700; color: var(--text-secondary); margin: 0;">
+              🖥️ Fallback: Local Server / Finder Dual-Folder Export
+            </h3>
+            <span class="badge" style="font-size: 0.68rem; background: var(--surface-2); color: var(--text-muted);">Safari / Local Server</span>
+          </div>
+          <div class="form-group" style="margin-bottom: 10px;">
+            <label style="font-size: 0.78rem;">Source Master Folder Path (Read-Only)</label>
+            <div class="path-input-group">
+              <input type="text" id="lockSourcePath" class="input" placeholder="/Volumes/StudioMaster/Project_Masters" style="font-size: 0.84rem;" />
+              <button class="btn btn-outline" type="button" onclick="pickFolder('lockSource')" style="white-space: nowrap; font-size: 0.82rem;">
+                📂 Pick Source
+              </button>
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label style="font-size: 0.78rem;">Destination Client SSD Folder Path</label>
+            <div class="path-input-group">
+              <input type="text" id="lockDestPath" class="input" placeholder="/Volumes/ClientSSD/Deliverables" style="font-size: 0.84rem;" />
+              <button class="btn btn-outline" type="button" onclick="pickFolder('lockDest')" style="white-space: nowrap; font-size: 0.82rem;">
+                📂 Pick Dest
+              </button>
+            </div>
+          </div>
+          <button class="btn btn-outline" id="btnLockFolder" type="button" onclick="lockFolder()" style="width: 100%; padding: 8px; font-size: 0.86rem; font-weight: 600;">
+            🔒 Export Package via Local Server (server.py)
+          </button>
+
+          <!-- Server Lock Result Area -->
+          <div id="lockResultArea" style="display: none; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+              <span class="badge badge-emerald" id="lockStatusBadge">✓ PACKAGE EXPORTED TO SSD</span>
+              <span id="lockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+            </div>
+            <div class="key-display">
+              <span id="lockReleaseKeyDisplay">EVO-XXXX-XXXX-XXXX-XXXX</span>
+              <button class="btn btn-outline" type="button" onclick="copyReleaseKey()" style="font-size: 0.75rem; padding: 4px 10px;">
+                📋 Copy Key
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: UNLOCK FOLDER -->
+    <div class="tab-pane" id="paneUnlock">
+      <!-- ZERO-INSTALL CHROME/EDGE BROWSER UNLOCK -->
+      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 2px solid var(--brand-border); background: #ffffff; margin-bottom: 24px;">
+        <div style="margin-bottom: 18px;">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <h2 style="font-size: 1.15rem; font-weight: 700; margin: 0; color: var(--text);">
+              🌐 Zero-Install Browser Unlock (Chrome / Edge)
+            </h2>
+            <span class="badge badge-emerald" style="font-size: 0.72rem;">AES-256-GCM Decryption</span>
+          </div>
+          <p style="font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5; margin-top: 6px;">
+            Unlock master deliverables directly in Google Chrome or Microsoft Edge with zero installation.
+            Decrypts full-file <code style="background:var(--surface-2); padding:1px 5px; border-radius:3px;">.evotrap</code> packages back to clean, pristine cinema master files using hardware-accelerated Web Crypto.
+          </p>
+        </div>
+
+        <!-- Browser Support Notice (for Safari/Firefox) -->
+        <div id="browserUnsupportedNotice" style="display: none; background: var(--amber-bg); border: 1px solid var(--amber-border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 16px;">
+          <strong style="font-size: 0.84rem; color: var(--amber); display: block; margin-bottom: 2px;">⚠️ Browser Compatibility Notice:</strong>
+          <p style="font-size: 0.8rem; color: var(--text); margin: 0; line-height: 1.45;">
+            The native File System Access API requires <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, or Chromium browsers.
+            On Safari or Firefox, please use the <strong>Local Desktop Server Unlock</strong> below or run the 1-line Python terminal command.
+          </p>
+        </div>
+
+        <!-- Pick Folder in Browser -->
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
+          <button class="btn btn-primary" type="button" id="btnPickFolderBrowser" onclick="pickFolderInBrowser()" style="padding: 10px 18px; font-size: 0.88rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px;">
+            📂 Pick Locked Folder in Chrome...
+          </button>
+          <span id="browserSelectedFolderName" style="font-size: 0.84rem; font-weight: 600; color: var(--text-muted);">
+            No folder selected yet
+          </span>
+        </div>
+
+        <!-- Browser Inspect Meta Card (hidden until folder selected) -->
+        <div id="browserInspectArea" style="display: none; margin-top: 14px;">
+          <div class="meta-box" style="border-color: var(--brand-border); background: var(--surface-2);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 6px;">
+              <span class="badge badge-rose" id="browserLockBadge">🔒 EVO-TRAP LOCKED</span>
+              <span id="browserFileCountText" style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary);"></span>
+            </div>
+            <div class="meta-grid">
+              <div class="meta-item">
+                <small>Studio Partner</small>
+                <strong id="browserStudioName">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Project Title</small>
+                <strong id="browserProjectTitle">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Booking Code</small>
+                <strong id="browserBookingCode">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Balance Due</small>
+                <strong id="browserBalanceDue" style="color: var(--brand);">-</strong>
+              </div>
+            </div>
+
+            <!-- Payment Warning if balance due > 0 -->
+            <div id="browserPaymentWarning" style="display: none; background: var(--amber-bg); border: 1px solid var(--amber-border); border-radius: var(--radius-sm); padding: 10px 14px; margin-top: 14px;">
+              <span style="font-size: 0.82rem; font-weight: 600; color: var(--amber);">⚠️ Balance Settlement Required:</span>
+              <p style="font-size: 0.78rem; color: var(--text); margin: 2px 0 6px;">
+                Complete session payment on Evostudio to automatically receive the 20-character release key.
+              </p>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <a href="/#creator-history" class="btn btn-primary" style="padding: 4px 10px; font-size: 0.75rem; text-decoration: none;">
+                  💳 Settle Balance on Evostudio →
+                </a>
+                <a id="browserPreviewBtn" href="#" target="_blank" rel="noopener" class="btn btn-outline" style="padding: 4px 10px; font-size: 0.75rem; text-decoration: none; display: none;">
+                  🎬 Watermarked Preview
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <!-- Browser Unlock Actions -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
+            <!-- Auto-Unlock in Browser -->
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: #ffffff;">
+              <h3 style="font-size: 0.92rem; font-weight: 700; margin-bottom: 4px;">Method 1: Auto-Unlock</h3>
+              <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 12px;">
+                Queries Evostudio server for session payment completion and decrypts directly in Chrome.
+              </p>
+              <button class="btn btn-emerald" type="button" id="btnBrowserAutoUnlock" onclick="browserAutoUnlock()" style="width: 100%; padding: 10px; font-size: 0.85rem; font-weight: 600;">
+                🔄 Auto-Unlock in Browser (Verify Payment)
+              </button>
+            </div>
+
+            <!-- Manual 20-char Key Unlock in Browser -->
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: #ffffff;">
+              <h3 style="font-size: 0.92rem; font-weight: 700; margin-bottom: 4px;">Method 2: 20-Char Key</h3>
+              <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 8px;">
+                Decrypts in-place with AES-256-GCM without needing an active server connection.
+              </p>
+              <div style="display: flex; gap: 6px;">
+                <input type="text" id="browserKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: monospace; text-transform: uppercase;" />
+                <button class="btn btn-primary" type="button" id="btnBrowserKeyUnlock" onclick="browserKeyUnlock()" style="padding: 8px 12px; font-size: 0.82rem; white-space: nowrap;">
+                  🔓 Unlock
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Browser Progress / Result Area -->
+          <div id="browserUnlockResultArea" style="display: none; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px;">
+              <span class="badge badge-emerald" id="browserUnlockStatusBadge">✓ RESTORED COMPLETELY</span>
+              <span id="browserUnlockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+            </div>
+            <div style="background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 14px 16px;">
+              <strong style="font-size: 0.85rem; color: var(--brand); display: block; margin-bottom: 4px;" id="browserUnlockResultTitle">
+                ✓ Restored Clean Master Files!
+              </strong>
+              <p style="font-size: 0.8rem; color: var(--text); margin: 0; line-height: 1.45;" id="browserUnlockResultDesc">
+                All media deliverables were decrypted and verified via AES-256-GCM authentication tags. Clean files are ready for DaVinci Resolve, Premiere Pro, and ProTools.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DESKTOP SERVER UNLOCK (SAFARI / FIREFOX / NATIVE FINDER) -->
+      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1px solid var(--border);">
+        <div style="margin-bottom: 20px;">
+          <h2 style="font-size: 1.05rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px;">
+            🖥️ Method B: Local Desktop Server Unlock
+            <span class="badge" style="font-size: 0.68rem; background: var(--surface-2); color: var(--text-secondary);">Safari / Firefox / Finder</span>
+          </h2>
+          <p style="font-size: 0.82rem; color: var(--text-muted); line-height: 1.5;">
+            Use the local Evostudio backend server (server.py) with native macOS Finder folder selection.
+          </p>
+        </div>
+
+        <div class="form-group">
+          <label>Deliverable Folder Path</label>
+          <div class="path-input-group">
+            <input type="text" id="unlockFolderPath" class="input" placeholder="/Volumes/ClientSSD/Deliverables" />
+            <button class="btn btn-outline" type="button" onclick="pickFolder('unlock')" style="white-space: nowrap;">
+              📂 Pick Locked Folder in Finder
+            </button>
+            <button class="btn btn-secondary" type="button" onclick="inspectFolder()" style="white-space: nowrap;">
+              🔍 Inspect
+            </button>
+          </div>
+        </div>
+
+        <!-- Inspect Summary Card -->
+        <div id="unlockInspectArea" style="display: none; margin-top: 16px;">
+          <div class="meta-box" id="inspectMetaBox">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <span id="inspectLockBadge" class="badge badge-rose">🔒 LOCKED FOLDER</span>
+              <span id="inspectFileCount" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);"></span>
+            </div>
+            <div class="meta-grid">
+              <div class="meta-item">
+                <small>Studio Partner</small>
+                <strong id="inspectStudioName">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Project Title</small>
+                <strong id="inspectProjectTitle">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Booking Code</small>
+                <strong id="inspectBookingCode">-</strong>
+              </div>
+              <div class="meta-item">
+                <small>Balance Due</small>
+                <strong id="inspectBalanceDue" style="color: var(--brand);">-</strong>
+              </div>
+            </div>
+
+            <!-- Server Unlock Actions -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
+              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: #ffffff;">
+                <h4 style="font-size: 0.88rem; font-weight: 700; margin-bottom: 4px;">Server Auto-Unlock</h4>
+                <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 10px;">
+                  Unlocks automatically once final payment is verified on the local Evostudio server.
+                </p>
+                <button class="btn btn-emerald" type="button" id="btnServerAutoUnlock" onclick="unlockFolderServer(null)" style="width: 100%; padding: 8px; font-size: 0.82rem; font-weight: 600;">
+                  🔄 Auto-Unlock via Server
+                </button>
+              </div>
+
+              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: #ffffff;">
+                <h4 style="font-size: 0.88rem; font-weight: 700; margin-bottom: 4px;">Unlock with 20-Char Key</h4>
+                <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;">
+                  Enter the 20-character KDM key received via invoice receipt or SMS.
+                </p>
+                <div style="display: flex; gap: 6px;">
+                  <input type="text" id="serverKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: monospace; text-transform: uppercase;" />
+                  <button class="btn btn-primary" type="button" onclick="unlockFolderServer(document.getElementById('serverKeyInput').value.trim())" style="padding: 6px 12px; font-size: 0.82rem; white-space: nowrap;">
+                    🔓 Unlock
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Server Unlock Result Area -->
+            <div id="serverUnlockResultArea" style="display: none; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span class="badge badge-emerald">✓ RESTORED COMPLETELY</span>
+                <span id="serverUnlockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="statusToast" class="status-toast"></div>
+
+  <script>
+    let bookingsList = [];
+    let browserDirHandle = null;
+    let browserManifest = null;
+    let browserSourceDirHandle = null;
+    let browserDestDirHandle = null;
+
+    function getAuthHeaders(extra = {}) {
+      return { ...extra };
+    }
+
+    function showToast(msg, isError = false) {
+      const toast = document.getElementById('statusToast');
+      toast.textContent = msg;
+      toast.className = 'status-toast ' + (isError ? 'error' : 'success');
+      toast.style.display = 'block';
+      setTimeout(() => {
+        toast.style.display = 'none';
+      }, 4000);
+    }
+
+    function switchTab(tab) {
+      document.getElementById('tabBtnLock').classList.toggle('active', tab === 'lock');
+      document.getElementById('tabBtnUnlock').classList.toggle('active', tab === 'unlock');
+      document.getElementById('paneLock').classList.toggle('active', tab === 'lock');
+      document.getElementById('paneUnlock').classList.toggle('active', tab === 'unlock');
+    }
+
+    function checkBrowserSupport() {
+      const isSupported = ('showDirectoryPicker' in window);
+      const notice = document.getElementById('browserUnsupportedNotice');
+      if (notice) notice.style.display = isSupported ? 'none' : 'block';
+    }
+
+    async function loadBookings() {
+      try {
+        const res = await fetch('/api/state?role=studio', {
+          credentials: 'same-origin',
+          headers: getAuthHeaders(),
+        });
+        if (!res.ok) throw new Error('Failed to fetch bookings (HTTP ' + res.status + ')');
+        const data = await res.json();
+        bookingsList = data.bookings || [];
+
+        const sel = document.getElementById('lockBookingSelect');
+        sel.innerHTML = '<option value="">-- Select Active Booking to Deliver --</option>';
+
+        bookingsList.forEach((b) => {
+          const opt = document.createElement('option');
+          opt.value = b.id;
+          const statusTag = b.evotrap_locked ? ' [🔒 LOCKED]' : '';
+          opt.textContent = `#${b.booking_code} · ${b.creator_project} (${b.creator_name})${statusTag}`;
+          sel.appendChild(opt);
+        });
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const preselect = urlParams.get('booking');
+        if (preselect) {
+          sel.value = preselect;
+          onBookingSelected();
+        }
+      } catch (err) {
+        showToast('Error loading bookings: ' + err.message, true);
+      }
+    }
+
+    function onBookingSelected() {
+      const bId = document.getElementById('lockBookingSelect').value;
+      const card = document.getElementById('bookingDetailsCard');
+      if (!bId) {
+        card.style.display = 'none';
+        return;
+      }
+      const b = bookingsList.find((x) => x.id === bId);
+      if (!b) return;
+
+      card.style.display = 'block';
+      document.getElementById('bkCreator').textContent = b.creator_name;
+      document.getElementById('bkProject').textContent = b.creator_project;
+      document.getElementById('bkStatus').textContent = (b.status || 'requested').toUpperCase();
+      const est = Number(b.estimated_amount || 0);
+      const adv = Number(b.advance_paid || 0);
+      const bal = Math.max(0, est - adv);
+      document.getElementById('bkBalance').textContent = '₹' + bal.toLocaleString('en-IN');
+    }
+
+    async function pickFolder(target) {
+      try {
+        const res = await fetch('/api/evotrap/pick-folder', {
+          credentials: 'same-origin',
+          headers: getAuthHeaders(),
+        });
+        const data = await res.json();
+        if (data.ok && data.path) {
+          if (target === 'lockSource') {
+            document.getElementById('lockSourcePath').value = data.path;
+          } else if (target === 'lockDest') {
+            document.getElementById('lockDestPath').value = data.path;
+          } else if (target === 'unlock') {
+            document.getElementById('unlockFolderPath').value = data.path;
+            inspectFolder();
+          }
+        } else if (data.cancelled) {
+          // User cancelled Finder dialog
+        } else if (data.error) {
+          showToast(data.error, true);
+        }
+      } catch (err) {
+        showToast('Error opening folder picker: ' + err.message, true);
+      }
+    }
+
+    async function lockFolder() {
+      const bookingId = document.getElementById('lockBookingSelect').value;
+      const sourceFolder = document.getElementById('lockSourcePath').value.trim();
+      const destFolder = document.getElementById('lockDestPath').value.trim();
+
+      if (!bookingId) {
+        showToast('Please select a booking first', true);
+        return;
+      }
+      if (!sourceFolder || !destFolder) {
+        showToast('Please specify both Source Master and Destination SSD folders', true);
+        return;
+      }
+      if (sourceFolder === destFolder) {
+        showToast('Source and Destination folders cannot be the same! Original master files must never be overwritten.', true);
+        return;
+      }
+
+      const btn = document.getElementById('btnLockFolder');
+      btn.disabled = true;
+      btn.textContent = '🔒 Exporting AES-256-GCM Package to Client SSD...';
+
+      try {
+        const res = await fetch('/api/evotrap/lock-folder', {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
+          body: JSON.stringify({ source_folder: sourceFolder, dest_folder: destFolder, booking_id: bookingId })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Export failed');
+        }
+
+        document.getElementById('lockResultArea').style.display = 'block';
+        document.getElementById('lockTimingText').textContent =
+          `Exported & encrypted ${data.locked_files || data.file_count} files in ${(data.elapsed_ms || 0).toFixed(1)} ms`;
+        document.getElementById('lockReleaseKeyDisplay').textContent = data.release_key || 'EVO-PROTECTED';
+        showToast(`Deliverables packaged with AES-256-GCM in ${(data.elapsed_ms || 0).toFixed(1)} ms!`, false);
+        loadBookings();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔒 Export Package via Local Server (server.py)';
+      }
+    }
+
+    function copyReleaseKey() {
+      const key = document.getElementById('lockReleaseKeyDisplay').textContent;
+      navigator.clipboard.writeText(key).then(() => {
+        showToast('Release key copied to clipboard: ' + key);
+      });
+    }
+
+    async function inspectFolder() {
+      const folderPath = document.getElementById('unlockFolderPath').value.trim();
+      if (!folderPath) {
+        showToast('Please enter a folder path to inspect', true);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/evotrap/inspect-folder', {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
+          body: JSON.stringify({ folder_path: folderPath })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to inspect folder');
+
+        document.getElementById('unlockInspectArea').style.display = 'block';
+        const badge = document.getElementById('inspectLockBadge');
+
+        if (data.status === 'locked') {
+          badge.className = 'badge badge-rose';
+          badge.textContent = '🔒 EVO-TRAP LOCKED';
+          document.getElementById('inspectStudioName').textContent = data.studio_name || 'Studio Partner';
+          document.getElementById('inspectProjectTitle').textContent = data.project_title || 'Project';
+          document.getElementById('inspectBookingCode').textContent = '#' + (data.booking_code || data.booking_id);
+          const bal = Number(data.balance_due || 0);
+          document.getElementById('inspectBalanceDue').textContent = '₹' + bal.toLocaleString('en-IN');
+          document.getElementById('inspectFileCount').textContent = `${data.file_count} files secured`;
+        } else {
+          badge.className = 'badge badge-emerald';
+          badge.textContent = '✓ UNLOCKED / NORMAL';
+          document.getElementById('inspectStudioName').textContent = 'Plain Folder';
+          document.getElementById('inspectProjectTitle').textContent = '-';
+          document.getElementById('inspectBookingCode').textContent = '-';
+          document.getElementById('inspectBalanceDue').textContent = '₹0';
+          document.getElementById('inspectFileCount').textContent = `${data.file_count} files found`;
+        }
+      } catch (err) {
+        showToast('Inspect error: ' + err.message, true);
+      }
+    }
+
+    async function unlockFolderServer(key) {
+      const folderPath = document.getElementById('unlockFolderPath').value.trim();
+      if (!folderPath) {
+        showToast('Please enter folder path first', true);
+        return;
+      }
+
+      try {
+        const payload = { folder_path: folderPath };
+        if (key) payload.key = key;
+
+        const res = await fetch('/api/evotrap/unlock-folder', {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Unlock failed');
+        }
+
+        document.getElementById('serverUnlockResultArea').style.display = 'block';
+        document.getElementById('serverUnlockTimingText').textContent =
+          `Unlocked ${data.unlocked_files || data.file_count} files in ${(data.elapsed_ms || 0).toFixed(1)} ms`;
+        document.getElementById('inspectLockBadge').className = 'badge badge-emerald';
+        document.getElementById('inspectLockBadge').textContent = '✓ UNLOCKED & RESTORED';
+        showToast(`Folder decrypted and restored completely in ${(data.elapsed_ms || 0).toFixed(1)} ms!`, false);
+        loadBookings();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Browser File System Access API & Web Crypto (AES-256-GCM)
+    // -------------------------------------------------------------------------
+
+    function bytesToHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function hexToBytes(hex) {
+      const bytes = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < hex.length; i += 2) {
+        bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
+      }
+      return bytes;
+    }
+
+    async function deriveAesKeyWebCrypto(keyStr, saltBytes) {
+      const enc = new TextEncoder();
+      const normalizedKey = keyStr.trim().toUpperCase();
+      const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        enc.encode(normalizedKey),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveKey']
+      );
+      return await crypto.subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: saltBytes,
+          iterations: 100000,
+          hash: 'SHA-256'
+        },
+        keyMaterial,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    async function pickSourceFolderInBrowser() {
+      if (!('showDirectoryPicker' in window)) {
+        showToast('File System Access API is not supported in this browser. Please use Chrome or Edge.', true);
+        return;
+      }
+      try {
+        browserSourceDirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        document.getElementById('browserSelectedSourceFolderName').textContent = `📁 ${browserSourceDirHandle.name}`;
+      } catch (err) {
+        if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
+      }
+    }
+
+    async function pickDestFolderInBrowser() {
+      if (!('showDirectoryPicker' in window)) {
+        showToast('File System Access API is not supported in this browser. Please use Chrome or Edge.', true);
+        return;
+      }
+      try {
+        browserDestDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        document.getElementById('browserSelectedDestFolderName').textContent = `📁 ${browserDestDirHandle.name}`;
+      } catch (err) {
+        if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
+      }
+    }
+
+    async function collectFilesFromDirectoryHandle(dirHandle, basePath = '') {
+      const files = [];
+      for await (const [name, handle] of dirHandle.entries()) {
+        if (name.startsWith('.')) continue;
+        if (name === 'OPEN_TO_UNLOCK.html') continue;
+        if (name.toLowerCase().startsWith('evotrap')) continue;
+        if (name === 'Thumbs.db' || name === 'desktop.ini' || name === 'ehthumbs.db') continue;
+
+        const relPath = basePath ? `${basePath}/${name}` : name;
+        if (handle.kind === 'file') {
+          files.push({ relPath, handle });
+        } else if (handle.kind === 'directory') {
+          const sub = await collectFilesFromDirectoryHandle(handle, relPath);
+          files.push(...sub);
+        }
+      }
+      return files;
+    }
+
+    async function getOrCreateFileHandle(dirHandle, relPath) {
+      const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+      let curr = dirHandle;
+      for (let i = 0; i < parts.length - 1; i++) {
+        curr = await curr.getDirectoryHandle(parts[i], { create: true });
+      }
+      return await curr.getFileHandle(parts[parts.length - 1], { create: true });
+    }
+
+    async function getFileHandleFromPath(dirHandle, relPath) {
+      const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+      let curr = dirHandle;
+      for (let i = 0; i < parts.length - 1; i++) {
+        curr = await curr.getDirectoryHandle(parts[i]);
+      }
+      return await curr.getFileHandle(parts[parts.length - 1]);
+    }
+
+    async function removeFileByPath(dirHandle, relPath) {
+      const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+      let curr = dirHandle;
+      for (let i = 0; i < parts.length - 1; i++) {
+        curr = await curr.getDirectoryHandle(parts[i]);
+      }
+      await curr.removeEntry(parts[parts.length - 1]);
+    }
+
+    function copyBrowserReleaseKey() {
+      const key = document.getElementById('browserLockReleaseKeyDisplay').textContent;
+      navigator.clipboard.writeText(key).then(() => {
+        showToast('KDM release key copied to clipboard: ' + key);
+      });
+    }
+
+    async function exportPackageInBrowser() {
+      const bookingId = document.getElementById('lockBookingSelect').value;
+      if (!bookingId) {
+        showToast('Please select an Evostudio booking first', true);
+        return;
+      }
+      if (!browserSourceDirHandle || !browserDestDirHandle) {
+        showToast('Please select both Source Master and Destination SSD folders in Chrome first', true);
+        return;
+      }
+
+      const isSame = await browserSourceDirHandle.isSameEntry(browserDestDirHandle);
+      if (isSame) {
+        showToast('Source Master Folder and Destination SSD Folder cannot be the same! EvoTrap never modifies original master files.', true);
+        return;
+      }
+
+      const btn = document.getElementById('btnLockFolderBrowser');
+      btn.disabled = true;
+      btn.textContent = '🔒 Encrypting & Packaging to Client SSD...';
+
+      try {
+        // Double-lock check in destination
+        try {
+          await browserDestDirHandle.getFileHandle('.evotrap_manifest.json');
+          throw new Error('Destination folder is already locked by EvoTrap. Please choose an empty destination or unlock the folder first.');
+        } catch (err) {
+          if (err.name !== 'NotFoundError' && err.message.includes('already locked')) {
+            throw err;
+          }
+        }
+
+        const res = await fetch(`/api/evotrap/booking-info?booking_id=${encodeURIComponent(bookingId)}`, {
+          credentials: 'same-origin',
+          headers: getAuthHeaders(),
+        });
+        if (!res.ok) throw new Error(`Could not load booking #${bookingId} details: HTTP ${res.status}`);
+        const bkInfo = await res.json();
+        const releaseKey = bkInfo.handoff_voucher;
+        if (!releaseKey) {
+          throw new Error(`Booking #${bookingId} does not have a release voucher configured.`);
+        }
+
+        const t0 = performance.now();
+        const targetFiles = await collectFilesFromDirectoryHandle(browserSourceDirHandle);
+        if (targetFiles.length === 0) {
+          throw new Error('No target media files found in selected Source folder.');
+        }
+
+        const saltBytes = new Uint8Array(16);
+        crypto.getRandomValues(saltBytes);
+        const saltHex = bytesToHex(saltBytes);
+
+        const aesKey = await deriveAesKeyWebCrypto(releaseKey, saltBytes);
+        const filesMeta = [];
+
+        for (const item of targetFiles) {
+          const file = await item.handle.getFile();
+          const fileBuf = await file.arrayBuffer();
+
+          const ivBytes = new Uint8Array(12);
+          crypto.getRandomValues(ivBytes);
+
+          const cipherBuf = await crypto.subtle.encrypt(
+            { name: 'AES-GCM', iv: ivBytes },
+            aesKey,
+            fileBuf
+          );
+
+          // Combined: [12-byte IV] + [ciphertext + 16-byte auth tag]
+          const combined = new Uint8Array(12 + cipherBuf.byteLength);
+          combined.set(ivBytes, 0);
+          combined.set(new Uint8Array(cipherBuf), 12);
+
+          const encHandle = await getOrCreateFileHandle(browserDestDirHandle, `${item.relPath}.evotrap`);
+          const writable = await encHandle.createWritable();
+          await writable.write(combined);
+          await writable.close();
+
+          filesMeta.push({
+            rel_path: item.relPath,
+            evotrap_path: `${item.relPath}.evotrap`,
+            size: file.size,
+            iv: bytesToHex(ivBytes)
+          });
+        }
+
+        const manifestData = {
+          evotrap_version: 2,
+          algorithm: 'AES-256-GCM',
+          kdf: 'PBKDF2-HMAC-SHA256',
+          iterations: 100000,
+          salt: saltHex,
+          locked_at: new Date().toISOString(),
+          booking_id: bkInfo.booking_id,
+          booking_code: bkInfo.booking_code,
+          project_title: bkInfo.project_title,
+          studio_name: bkInfo.studio_name,
+          balance_due: bkInfo.balance_due,
+          preview_url: bkInfo.preview_url,
+          server_url: window.location.origin,
+          file_count: targetFiles.length,
+          files: filesMeta
+        };
+
+        const mHandle = await browserDestDirHandle.getFileHandle('.evotrap_manifest.json', { create: true });
+        const mWritable = await mHandle.createWritable();
+        await mWritable.write(JSON.stringify(manifestData, null, 2));
+        await mWritable.close();
+
+        try {
+          await fetch('/api/evotrap/register-lock', {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              booking_id: bkInfo.booking_id,
+              file_count: targetFiles.length,
+              manifest_backup: manifestData
+            })
+          });
+        } catch (regErr) {
+          console.warn('Failed to register lock with Evostudio server:', regErr);
+        }
+
+        const elapsedMs = performance.now() - t0;
+
+        document.getElementById('browserLockResultArea').style.display = 'block';
+        document.getElementById('browserLockTimingText').textContent =
+          `Exported ${targetFiles.length} files in ${elapsedMs.toFixed(1)} ms`;
+        document.getElementById('browserLockReleaseKeyDisplay').textContent = releaseKey;
+
+        showToast(`Exported ${targetFiles.length} files directly to SSD in ${elapsedMs.toFixed(1)} ms!`, false);
+        loadBookings();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔒 Export AES-256-GCM Package to Client SSD';
+      }
+    }
+
+    async function pickFolderInBrowser() {
+      if (!('showDirectoryPicker' in window)) {
+        showToast('File System Access API is not supported in this browser. Please use Chrome or Edge.', true);
+        return;
+      }
+
+      try {
+        browserDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err) {
+        if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
+        return;
+      }
+
+      document.getElementById('browserSelectedFolderName').textContent = `📁 ${browserDirHandle.name}`;
+      document.getElementById('browserUnlockResultArea').style.display = 'none';
+
+      try {
+        const manifestHandle = await browserDirHandle.getFileHandle('.evotrap_manifest.json');
+        const manifestFile = await manifestHandle.getFile();
+        const text = await manifestFile.text();
+        browserManifest = JSON.parse(text);
+
+        document.getElementById('browserInspectArea').style.display = 'block';
+        document.getElementById('browserLockBadge').className = 'badge badge-rose';
+        document.getElementById('browserLockBadge').textContent = '🔒 EVO-TRAP LOCKED';
+        document.getElementById('browserFileCountText').textContent = `${browserManifest.file_count || (browserManifest.files ? browserManifest.files.length : 0)} files secured`;
+        document.getElementById('browserStudioName').textContent = browserManifest.studio_name || 'Studio Partner';
+        document.getElementById('browserProjectTitle').textContent = browserManifest.project_title || 'Project';
+        document.getElementById('browserBookingCode').textContent = '#' + (browserManifest.booking_code || browserManifest.booking_id);
+        const bal = Number(browserManifest.balance_due || 0);
+        document.getElementById('browserBalanceDue').textContent = '₹' + bal.toLocaleString('en-IN');
+
+        const warning = document.getElementById('browserPaymentWarning');
+        const previewBtn = document.getElementById('browserPreviewBtn');
+        if (bal > 0) {
+          warning.style.display = 'block';
+          if (browserManifest.preview_url) {
+            previewBtn.href = browserManifest.preview_url;
+            previewBtn.style.display = 'inline-block';
+          } else {
+            previewBtn.style.display = 'none';
+          }
+        } else {
+          warning.style.display = 'none';
+        }
+
+        showToast(`Loaded manifest for #${browserManifest.booking_code}: ${browserManifest.file_count} files locked.`);
+      } catch (err) {
+        browserManifest = null;
+        document.getElementById('browserInspectArea').style.display = 'block';
+        document.getElementById('browserLockBadge').className = 'badge badge-emerald';
+        document.getElementById('browserLockBadge').textContent = '✓ UNLOCKED / NORMAL';
+        document.getElementById('browserFileCountText').textContent = 'No .evotrap_manifest.json found';
+        document.getElementById('browserStudioName').textContent = 'Plain Folder';
+        document.getElementById('browserProjectTitle').textContent = '-';
+        document.getElementById('browserBookingCode').textContent = '-';
+        document.getElementById('browserBalanceDue').textContent = '₹0';
+        document.getElementById('browserPaymentWarning').style.display = 'none';
+        showToast('Selected folder is not locked by EvoTrap (no .evotrap_manifest.json).', true);
+      }
+    }
+
+    async function browserAutoUnlock() {
+      if (!browserDirHandle || !browserManifest) {
+        showToast('Please pick a locked folder in Chrome first', true);
+        return;
+      }
+
+      const bookingId = browserManifest.booking_id || browserManifest.booking_code;
+      const btn = document.getElementById('btnBrowserAutoUnlock');
+      btn.disabled = true;
+      btn.textContent = '🔄 Verifying Payment on Evostudio...';
+
+      try {
+        const res = await fetch(`/api/evotrap/booking-info?booking_id=${encodeURIComponent(bookingId)}`, {
+          credentials: 'same-origin',
+          headers: getAuthHeaders(),
+        });
+        const data = await res.json();
+
+        if (res.status === 404) {
+          throw new Error(`Booking #${bookingId} not found on server.`);
+        }
+
+        if (data.status !== 'completed' || !data.handoff_voucher) {
+          const bal = data.balance_due || browserManifest.balance_due || 0;
+          showToast(`Payment Pending: ₹${bal.toLocaleString('en-IN')} due on Evostudio. Settle payment to auto-unlock.`, true);
+          return;
+        }
+
+        await performBrowserUnlock(data.handoff_voucher);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔄 Auto-Unlock in Browser (Verify Payment)';
+      }
+    }
+
+    async function browserKeyUnlock() {
+      if (!browserDirHandle || !browserManifest) {
+        showToast('Please pick a locked folder in Chrome first', true);
+        return;
+      }
+      const key = (document.getElementById('browserKeyInput').value || '').trim().toUpperCase();
+      if (!key) {
+        showToast('Please enter your 20-character release key (EVO-XXXX-XXXX-XXXX-XXXX)', true);
+        return;
+      }
+      await performBrowserUnlock(key);
+    }
+
+    async function performBrowserUnlock(releaseKey) {
+      const key = (releaseKey || '').trim().toUpperCase();
+      const btnAuto = document.getElementById('btnBrowserAutoUnlock');
+      const btnKey = document.getElementById('btnBrowserKeyUnlock');
+      btnAuto.disabled = true;
+      btnKey.disabled = true;
+
+      try {
+        const saltBytes = hexToBytes(browserManifest.salt);
+        const aesKey = await deriveAesKeyWebCrypto(key, saltBytes);
+
+        const t0 = performance.now();
+        const filesList = Array.isArray(browserManifest.files)
+          ? browserManifest.files
+          : Object.entries(browserManifest.files || {}).map(([rel_path, v]) => ({ rel_path, ...v }));
+
+        let restoredCount = 0;
+
+        for (const meta of filesList) {
+          const encPath = meta.evotrap_path || `${meta.rel_path}.evotrap`;
+          try {
+            const encHandle = await getFileHandleFromPath(browserDirHandle, encPath);
+            const encFile = await encHandle.getFile();
+            const encBuf = await encFile.arrayBuffer();
+            const encBytes = new Uint8Array(encBuf);
+
+            if (encBytes.length < 28) {
+              throw new Error(`Encrypted file '${encPath}' is corrupted (smaller than IV + Auth Tag).`);
+            }
+
+            const iv = encBytes.slice(0, 12);
+            const cipherAndTag = encBytes.slice(12);
+
+            let decBuf;
+            try {
+              decBuf = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv },
+                aesKey,
+                cipherAndTag
+              );
+            } catch (decErr) {
+              throw new Error(`Decryption failed for '${meta.rel_path}'. Invalid release key or corrupted data.`);
+            }
+
+            // Write restored clean file
+            const cleanHandle = await getOrCreateFileHandle(browserDirHandle, meta.rel_path);
+            const writable = await cleanHandle.createWritable();
+            await writable.write(decBuf);
+            await writable.close();
+
+            // Remove .evotrap file
+            try {
+              await removeFileByPath(browserDirHandle, encPath);
+            } catch (e) {}
+
+            restoredCount++;
+          } catch (fileErr) {
+            console.error(`Error restoring ${meta.rel_path}:`, fileErr);
+            throw fileErr;
+          }
+        }
+
+        // Remove manifest
+        try {
+          await browserDirHandle.removeEntry('.evotrap_manifest.json');
+        } catch (e) {}
+
+        const elapsedMs = performance.now() - t0;
+
+        document.getElementById('browserUnlockResultArea').style.display = 'block';
+        document.getElementById('browserUnlockTimingText').textContent =
+          `Decrypted & restored ${restoredCount} files in ${elapsedMs.toFixed(1)} ms`;
+        document.getElementById('browserLockBadge').className = 'badge badge-emerald';
+        document.getElementById('browserLockBadge').textContent = '✓ UNLOCKED & RESTORED';
+        document.getElementById('browserPaymentWarning').style.display = 'none';
+
+        showToast(`Unlocked ${restoredCount} files directly in Chrome in ${elapsedMs.toFixed(1)} ms!`, false);
+        browserManifest = null;
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btnAuto.disabled = false;
+        btnKey.disabled = false;
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadBookings();
+      checkBrowserSupport();
+
+      const urlParams = new URLSearchParams(window.location.search);
+      const tabParam = urlParams.get('tab');
+      if (tabParam === 'unlock') {
+        switchTab('unlock');
+      } else if (tabParam === 'lock') {
+        switchTab('lock');
+      }
+    });
+  </script>
+</body>
+</html>
