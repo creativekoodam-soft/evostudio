@@ -2116,7 +2116,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Dolby Atmos Mixing & ADR",
       "hourly_or_shift_rate": 500,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     },
     {
       "id": "eng-2",
@@ -2125,7 +2125,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Sound Recordist & Foley",
       "hourly_or_shift_rate": 400,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     },
     {
       "id": "eng-3",
@@ -2134,7 +2134,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Colorist (DaVinci Resolve)",
       "hourly_or_shift_rate": 750,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     },
     {
       "id": "eng-4",
@@ -2143,7 +2143,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Online Editor & Conform",
       "hourly_or_shift_rate": 450,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     },
     {
       "id": "eng-5",
@@ -2152,7 +2152,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Podcast & Vocal Engineer",
       "hourly_or_shift_rate": 300,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     },
     {
       "id": "eng-6",
@@ -2161,7 +2161,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Chief Mastering & Preview Engineer",
       "hourly_or_shift_rate": 800,
       "is_active": 1,
-      "created_at": "2026-12-07 05:36:56"
+      "created_at": "2026-12-07 06:26:17"
     }
   ],
   "shift_presets": [
@@ -2280,6 +2280,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "settled_at": null,
       "created_at": "2026-11-06 00:45",
       "route_transfer_id": null,
+      "easy_split_transfer_id": null,
+      "cashfree_vendor_id": null,
       "studio_payout_amount": null,
       "platform_fee_amount": null
     },
@@ -2299,6 +2301,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "settled_at": "2026-12-07 09:58 AM",
       "created_at": "2026-11-05 18:30",
       "route_transfer_id": null,
+      "easy_split_transfer_id": null,
+      "cashfree_vendor_id": null,
       "studio_payout_amount": null,
       "platform_fee_amount": null
     },
@@ -2318,6 +2322,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "settled_at": "2026-12-07 09:55 AM",
       "created_at": "2026-11-04 15:20",
       "route_transfer_id": null,
+      "easy_split_transfer_id": null,
+      "cashfree_vendor_id": null,
       "studio_payout_amount": null,
       "platform_fee_amount": null
     }

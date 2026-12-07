@@ -13,11 +13,13 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
-      - key: RAZORPAY_KEY_ID
+      - key: CASHFREE_ENV
+        value: production
+      - key: CASHFREE_CLIENT_ID
         sync: false
-      - key: RAZORPAY_KEY_SECRET
+      - key: CASHFREE_CLIENT_SECRET
         sync: false
-      - key: RAZORPAY_WEBHOOK_SECRET
+      - key: CASHFREE_WEBHOOK_SECRET
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false

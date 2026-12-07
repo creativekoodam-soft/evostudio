@@ -525,49 +525,72 @@ def run_tests():
     assert after_tds_pay["unlocked_master_url"] == "https://drive.google.com/drive/folders/madrasnights-stems"
     assert after_tds_pay["unlocked_handoff_voucher"] is not None
 
-    # 13. Verify Razorpay Webhook & Route Split Settlement (/api/payments/webhook)
-    webhook_secret = "whsec_evostudio_dev_secret_2026"
-    test_payment_id = "pay_test_wh_route_9911"
+    # 13. Verify Cashfree Webhook & Easy Split Settlement (/api/payments/webhook)
+    webhook_secret = "cf_whsec_evostudio_dev_secret_2026"
+    test_payment_id = "cf_pay_test_wh_9911"
+    webhook_ts = "1733550000000"
     webhook_body = {
-        "event": "payment.captured",
-        "payload": {
+        "type": "PAYMENT_SUCCESS_WEBHOOK",
+        "event_time": "2026-12-07T11:50:00+05:30",
+        "data": {
+            "order": {
+                "order_id": "order_evo_801",
+                "order_amount": 2500.00,
+                "order_currency": "INR",
+                "order_tags": {
+                    "booking_id": "bk-101",
+                    "booking_code": "EVO-2026-801",
+                },
+            },
             "payment": {
-                "entity": {
-                    "id": test_payment_id,
-                    "amount": 250000,
-                    "currency": "INR",
-                    "status": "captured",
-                    "notes": {
-                        "booking_id": "bk-101",
-                        "booking_code": "EVO-2026-801",
-                    },
-                }
-            }
+                "cf_payment_id": test_payment_id,
+                "payment_amount": 2500.00,
+                "payment_currency": "INR",
+                "payment_status": "SUCCESS",
+            },
         },
     }
     raw_json = json.dumps(webhook_body, separators=(",", ":"))
     raw_bytes = raw_json.encode("utf-8")
-    valid_sig = hmac.new(webhook_secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
+    valid_sig = base64.b64encode(
+        hmac.new(webhook_secret.encode("utf-8"), webhook_ts.encode("utf-8") + raw_bytes, hashlib.sha256).digest()
+    ).decode("utf-8")
 
     # Reject invalid signature (401)
-    api_post("/api/payments/webhook", webhook_body, expect_status=401, custom_headers={"X-Razorpay-Signature": "invalid_sig_abc123"})
+    api_post(
+        "/api/payments/webhook",
+        webhook_body,
+        expect_status=401,
+        custom_headers={"x-webhook-timestamp": webhook_ts, "x-webhook-signature": "invalid_sig_abc123"},
+    )
 
     # Process valid signature (200)
-    wh_res = api_post("/api/payments/webhook", webhook_body, expect_status=200, custom_headers={"X-Razorpay-Signature": valid_sig})
+    wh_res = api_post(
+        "/api/payments/webhook",
+        webhook_body,
+        expect_status=200,
+        custom_headers={"x-webhook-timestamp": webhook_ts, "x-webhook-signature": valid_sig},
+    )
     assert wh_res["status"] == "processed"
     assert wh_res["payment_id"] == test_payment_id
 
-    # Verify Route split metadata in payouts table
+    # Verify Cashfree Easy Split metadata in payouts table
     conn = server.get_db()
     po_row = conn.execute("SELECT * FROM payouts WHERE id = ?", (f"payout-{test_payment_id}",)).fetchone()
     conn.close()
     assert po_row is not None
-    assert po_row["route_transfer_id"].startswith("trf_rzp_")
+    assert po_row["easy_split_transfer_id"].startswith("cf_split_")
+    assert po_row["cashfree_vendor_id"].startswith("cf_vendor_")
     assert po_row["studio_payout_amount"] > 0
     assert po_row["platform_fee_amount"] > 0
 
     # Replay of identical payment_id -> deduplicated (200, duplicate=True)
-    wh_replay = api_post("/api/payments/webhook", webhook_body, expect_status=200, custom_headers={"X-Razorpay-Signature": valid_sig})
+    wh_replay = api_post(
+        "/api/payments/webhook",
+        webhook_body,
+        expect_status=200,
+        custom_headers={"x-webhook-timestamp": webhook_ts, "x-webhook-signature": valid_sig},
+    )
     assert wh_replay.get("duplicate") is True
 
     # 14. Verify Post-Production Shift & Overnight Booking (Overnight DI / Atmos Shift)

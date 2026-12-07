@@ -3314,7 +3314,7 @@ function openPayBalanceModal(bookingId) {
       if (isHighValue) {
         smartCollectBox.style.display = 'block';
         standardUpiBox.style.display = 'none';
-        payBtn.textContent = `Confirm Smart Collect RTGS Settlement (₹${payableNow.toLocaleString('en-IN')}) →`;
+        payBtn.textContent = `Confirm Cashfree AutoCollect RTGS Settlement (₹${payableNow.toLocaleString('en-IN')}) →`;
         payBtn.className = 'btn btn-brand';
       } else {
         smartCollectBox.style.display = 'none';
@@ -3388,10 +3388,10 @@ function openPayBalanceModal(bookingId) {
       </div>
     </div>
 
-    <!-- Smart Collect vs Standard UPI container -->
+    <!-- Cashfree AutoCollect vs Standard UPI container -->
     <div id="payBalanceSmartCollectBox" style="display:none; margin-bottom:14px; background:linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border:1px solid #93c5fd; border-radius:10px; padding:12px;">
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-        <span style="font-size:0.75rem; font-weight:800; color:#1e40af; text-transform:uppercase;">⚡ Razorpay Smart Collect — Virtual Account</span>
+        <span style="font-size:0.75rem; font-weight:800; color:#1e40af; text-transform:uppercase;">⚡ Cashfree AutoCollect — Virtual Account</span>
         <span class="tag" style="background:#bfdbfe; color:#1e3a8a; border:none; font-weight:700;">RTGS / NEFT / IMPS</span>
       </div>
       <div style="font-size:0.74rem; color:#1e3a8a; margin-bottom:8px;">
@@ -3404,7 +3404,7 @@ function openPayBalanceModal(bookingId) {
         </div>
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
           <span style="color:var(--text-secondary);">IFSC Code:</span>
-          <strong style="font-family:monospace;">RAZR0000001</strong>
+          <strong style="font-family:monospace;">YESB0CMSNOC</strong>
         </div>
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
           <span style="color:var(--text-secondary);">Beneficiary Name:</span>
@@ -3412,7 +3412,7 @@ function openPayBalanceModal(bookingId) {
         </div>
         <div style="display:flex; justify-content:space-between;">
           <span style="color:var(--text-secondary);">Escrow Bank:</span>
-          <strong>RBL Bank / Razorpay Route</strong>
+          <strong>Yes Bank / Cashfree AutoCollect</strong>
         </div>
       </div>
     </div>
@@ -4281,9 +4281,9 @@ function renderAdminOSPage() {
                   Creator: ${escapeHtml(po.creator_name)} · UTR/Ref: ${po.payment_ref} · Window: ${po.scheduled_for}
                 </div>
                 ${
-                  po.route_transfer_id
+                  po.easy_split_transfer_id || po.route_transfer_id
                     ? `<div style="font-size:0.7rem; color:#1e40af; background:#eff6ff; padding:2px 6px; border-radius:4px; display:inline-block; margin-top:2px;">
-                        Razorpay Route Split: Studio ₹${(po.studio_payout_amount || 0).toLocaleString('en-IN')} · Fee ₹${(po.platform_fee_amount || 0).toLocaleString('en-IN')} (Trf: ${escapeHtml(po.route_transfer_id)})
+                        Cashfree Easy Split: Studio ₹${(po.studio_payout_amount || 0).toLocaleString('en-IN')} · Fee ₹${(po.platform_fee_amount || 0).toLocaleString('en-IN')} (Trf: ${escapeHtml(po.easy_split_transfer_id || po.route_transfer_id)}${po.cashfree_vendor_id ? ` · Vendor: ${escapeHtml(po.cashfree_vendor_id)}` : ''})
                       </div>`
                     : ''
                 }

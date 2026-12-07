@@ -47,14 +47,15 @@ if not SESSION_SECRET:
         raise RuntimeError("EVOSTUDIO_SECRET must be set when EVOSTUDIO_ENV=production")
     SESSION_SECRET = "evostudio-hmac-session-secret-salt-2026-chennai"
 
-RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET") or (
-    "" if IS_PRODUCTION else "whsec_evostudio_dev_secret_2026"
+CASHFREE_ENV = os.environ.get("CASHFREE_ENV", "production" if IS_PRODUCTION else "sandbox").strip().lower()
+CASHFREE_WEBHOOK_SECRET = os.environ.get("CASHFREE_WEBHOOK_SECRET") or (
+    "" if IS_PRODUCTION else "cf_whsec_evostudio_dev_secret_2026"
 )
-RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID") or (
-    "" if IS_PRODUCTION else "rzp_test_evostudio_dev"
+CASHFREE_CLIENT_ID = os.environ.get("CASHFREE_CLIENT_ID") or (
+    "" if IS_PRODUCTION else "cf_test_client_evostudio_dev"
 )
-RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET") or (
-    "" if IS_PRODUCTION else "rzp_secret_evostudio_dev"
+CASHFREE_CLIENT_SECRET = os.environ.get("CASHFREE_CLIENT_SECRET") or (
+    "" if IS_PRODUCTION else "cf_test_secret_evostudio_dev"
 )
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "" if IS_PRODUCTION else "*").strip()
 
@@ -590,12 +591,19 @@ def migrate_db(cur):
     existing_po_cols = {row[1] for row in cur.execute("PRAGMA table_info(token_payouts)").fetchall()}
     new_po_cols = [
         ("route_transfer_id", "TEXT"),
+        ("easy_split_transfer_id", "TEXT"),
+        ("cashfree_vendor_id", "TEXT"),
         ("studio_payout_amount", "INTEGER"),
         ("platform_fee_amount", "INTEGER"),
     ]
     for col_name, col_type in new_po_cols:
         if col_name not in existing_po_cols:
             cur.execute(f"ALTER TABLE token_payouts ADD COLUMN {col_name} {col_type};")
+
+    existing_payouts_cols = {row[1] for row in cur.execute("PRAGMA table_info(payouts)").fetchall()}
+    for col_name, col_type in [("easy_split_transfer_id", "TEXT"), ("cashfree_vendor_id", "TEXT")]:
+        if col_name not in existing_payouts_cols:
+            cur.execute(f"ALTER TABLE payouts ADD COLUMN {col_name} {col_type};")
 
     cur.execute(
         """
@@ -620,6 +628,8 @@ def migrate_db(cur):
             studio_name TEXT,
             amount INTEGER NOT NULL,
             route_transfer_id TEXT,
+            easy_split_transfer_id TEXT,
+            cashfree_vendor_id TEXT,
             studio_payout_amount INTEGER,
             platform_fee_amount INTEGER,
             status TEXT NOT NULL DEFAULT 'settled',
@@ -860,6 +870,8 @@ def init_db():
             settled_at TEXT,
             created_at TEXT NOT NULL,
             route_transfer_id TEXT,
+            easy_split_transfer_id TEXT,
+            cashfree_vendor_id TEXT,
             studio_payout_amount INTEGER,
             platform_fee_amount INTEGER
         );
@@ -946,6 +958,8 @@ def init_db():
             studio_name TEXT,
             amount INTEGER NOT NULL,
             route_transfer_id TEXT,
+            easy_split_transfer_id TEXT,
+            cashfree_vendor_id TEXT,
             studio_payout_amount INTEGER,
             platform_fee_amount INTEGER,
             status TEXT NOT NULL DEFAULT 'settled',
@@ -1545,7 +1559,14 @@ def seed_initial_data(cur):
         ),
     ]
     cur.executemany(
-        "INSERT INTO token_payouts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        """
+        INSERT INTO token_payouts (
+            id, booking_id, booking_code, studio_id, studio_name,
+            bank_account_label, creator_name, session_total, token_amount,
+            payment_ref, scheduled_for, status, settled_at, created_at,
+            route_transfer_id, studio_payout_amount, platform_fee_amount
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
         payouts,
     )
 
@@ -2472,20 +2493,25 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
 
     def handle_payments_webhook(self, payload=None):
-        secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET") or RAZORPAY_WEBHOOK_SECRET
+        secret = os.environ.get("CASHFREE_WEBHOOK_SECRET") or CASHFREE_WEBHOOK_SECRET
         if not secret:
             self._send_json({"ok": False, "error": "Webhook secret not configured"}, 503)
             return
         received_sig = ""
+        webhook_ts = ""
         if hasattr(self, "headers") and self.headers:
-            received_sig = self.headers.get("X-Razorpay-Signature", "") or self.headers.get("x-razorpay-signature", "")
+            received_sig = self.headers.get("x-webhook-signature", "") or self.headers.get("X-Webhook-Signature", "")
+            webhook_ts = self.headers.get("x-webhook-timestamp", "") or self.headers.get("X-Webhook-Timestamp", "")
 
         raw_bytes = getattr(self, "raw_body", b"")
         if not raw_bytes and payload is not None:
             raw_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
-        expected_sig = hmac.new(secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
-        if not received_sig or not hmac.compare_digest(expected_sig, received_sig):
+        sig_payload = webhook_ts.encode("utf-8") + raw_bytes
+        expected_sig = base64.b64encode(
+            hmac.new(secret.encode("utf-8"), sig_payload, hashlib.sha256).digest()
+        ).decode("utf-8")
+        if not webhook_ts or not received_sig or not hmac.compare_digest(expected_sig, received_sig):
             self._send_json({"ok": False, "error": "Invalid webhook signature"}, 401)
             return
 
@@ -2496,13 +2522,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": f"Invalid JSON payload: {e}"}, 400)
                 return
 
-        event = payload.get("event")
-        if event != "payment.captured":
+        event = payload.get("type") or payload.get("event")
+        if event != "PAYMENT_SUCCESS_WEBHOOK":
             self._send_json({"ok": True, "message": f"Ignored event: {event}"}, 200)
             return
 
-        payment_entity = payload.get("payload", {}).get("payment", {}).get("entity", {})
-        payment_id = payment_entity.get("id")
+        data = payload.get("data", {}) or {}
+        payment_entity = data.get("payment", {}) or {}
+        order_entity = data.get("order", {}) or {}
+        payment_id = str(payment_entity.get("cf_payment_id") or payment_entity.get("payment_id") or "")
         if not payment_id:
             self._send_json({"ok": False, "error": "Missing payment id"}, 400)
             return
@@ -2516,7 +2544,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "duplicate": True, "message": "Payment event already processed"}, 200)
             return
 
-        notes = payment_entity.get("notes", {}) or {}
+        notes = order_entity.get("order_tags") or payment_entity.get("payment_meta") or {}
         booking_id = notes.get("booking_id")
         booking_code = notes.get("booking_code")
 
@@ -2527,9 +2555,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             bk = cur.execute("SELECT * FROM bookings WHERE booking_code = ?", (booking_code,)).fetchone()
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-        amount_val = int(payment_entity.get("amount", 0))
-        # Razorpay sends amounts in paise (1 INR = 100 paise)
-        amount_inr = amount_val // 100 if amount_val >= 10000 else amount_val
+        # Cashfree sends payment amounts in INR
+        amount_inr = int(round(float(payment_entity.get("payment_amount") or order_entity.get("order_amount") or 0)))
 
         cur.execute(
             """
@@ -2554,15 +2581,17 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
             platform_fee = int(round(amount_inr * 0.05))
             studio_payout = max(0, amount_inr - platform_fee)
-            transfer_id = f"trf_rzp_{payment_id[4:] if payment_id.startswith('pay_') else payment_id}"
+            transfer_id = f"cf_split_{payment_id}"
+            vendor_id = f"cf_vendor_{bk['studio_id']}"
             payout_id = f"payout-{payment_id}"
 
             cur.execute(
                 """
                 INSERT INTO payouts (
                     id, booking_id, booking_code, studio_id, studio_name, amount,
-                    route_transfer_id, studio_payout_amount, platform_fee_amount, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
+                    route_transfer_id, easy_split_transfer_id, cashfree_vendor_id,
+                    studio_payout_amount, platform_fee_amount, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
                 ON CONFLICT (id) DO UPDATE SET
                     booking_id = EXCLUDED.booking_id,
                     booking_code = EXCLUDED.booking_code,
@@ -2570,6 +2599,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     studio_name = EXCLUDED.studio_name,
                     amount = EXCLUDED.amount,
                     route_transfer_id = EXCLUDED.route_transfer_id,
+                    easy_split_transfer_id = EXCLUDED.easy_split_transfer_id,
+                    cashfree_vendor_id = EXCLUDED.cashfree_vendor_id,
                     studio_payout_amount = EXCLUDED.studio_payout_amount,
                     platform_fee_amount = EXCLUDED.platform_fee_amount,
                     status = EXCLUDED.status,
@@ -2583,6 +2614,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     studio["name"] if studio else "Studio",
                     amount_inr,
                     transfer_id,
+                    transfer_id,
+                    vendor_id,
                     studio_payout,
                     platform_fee,
                     now_str,
@@ -3027,12 +3060,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
             payout_id = f"pay-{pay_seq}"
             payment_ref = f"UPI-UTR-{631095000 + pay_seq}"
-            transfer_id = f"trf_tok_{pay_seq}"
+            transfer_id = f"cf_split_tok_{pay_seq}"
+            vendor_id = f"cf_vendor_{studio_id}"
             platform_fee = int(round(token_amount * 0.05))
             studio_payout = token_amount - platform_fee
             cur.execute(
                 """
-                INSERT INTO token_payouts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO token_payouts (
+                    id, booking_id, booking_code, studio_id, studio_name,
+                    bank_account_label, creator_name, session_total, token_amount,
+                    payment_ref, scheduled_for, status, settled_at, created_at,
+                    route_transfer_id, easy_split_transfer_id, cashfree_vendor_id,
+                    studio_payout_amount, platform_fee_amount
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     payout_id,
@@ -3050,6 +3090,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     None,
                     now_str,
                     transfer_id,
+                    transfer_id,
+                    vendor_id,
                     studio_payout,
                     platform_fee,
                 ),
@@ -3453,7 +3495,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
             payout_id = f"pay-{pay_seq}"
             payment_ref = f"UPI-BAL-{631099000 + pay_seq}"
-            transfer_id = f"trf_bal_{pay_seq}"
+            transfer_id = f"cf_split_bal_{pay_seq}"
+            vendor_id = f"cf_vendor_{bk['studio_id']}"
             platform_fee = int(round(payable_now * 0.05))
             studio_payout = payable_now - platform_fee
             cur.execute(
@@ -3462,8 +3505,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     id, booking_id, booking_code, studio_id, studio_name,
                     bank_account_label, creator_name, session_total, token_amount,
                     payment_ref, scheduled_for, status, settled_at, created_at,
-                    route_transfer_id, studio_payout_amount, platform_fee_amount
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    route_transfer_id, easy_split_transfer_id, cashfree_vendor_id,
+                    studio_payout_amount, platform_fee_amount
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     payout_id,
@@ -3481,6 +3525,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     None,
                     now_str,
                     transfer_id,
+                    transfer_id,
+                    vendor_id,
                     studio_payout,
                     platform_fee,
                 ),

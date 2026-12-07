@@ -278,6 +278,8 @@ CREATE TABLE IF NOT EXISTS token_payouts (
   settled_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   route_transfer_id TEXT,
+  easy_split_transfer_id TEXT,
+  cashfree_vendor_id TEXT,
   studio_payout_amount INTEGER,
   platform_fee_amount INTEGER
 );
@@ -291,6 +293,8 @@ CREATE TABLE IF NOT EXISTS payouts (
   studio_name TEXT,
   amount INTEGER NOT NULL,
   route_transfer_id TEXT,
+  easy_split_transfer_id TEXT,
+  cashfree_vendor_id TEXT,
   studio_payout_amount INTEGER,
   platform_fee_amount INTEGER,
   status TEXT NOT NULL DEFAULT 'settled',
