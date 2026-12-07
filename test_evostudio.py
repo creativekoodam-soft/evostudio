@@ -835,6 +835,13 @@ def run_tests():
     )
     assert translated_ignore == "INSERT INTO users (id, name) VALUES (%s, %s) ON CONFLICT DO NOTHING", translated_ignore
 
+    translated_pct = server.translate_sql_for_postgres(
+        "SELECT * FROM studios WHERE tagline LIKE '%test%' AND name = ? AND note = '10% Off'"
+    )
+    assert (
+        translated_pct == "SELECT * FROM studios WHERE tagline LIKE '%%test%%' AND name = %s AND note = '10%% Off'"
+    ), translated_pct
+
     row_dict = server.RowDict({"cnt": 42, "name": "Evostudio"})
     assert row_dict["cnt"] == 42 and row_dict[0] == 42 and dict(row_dict)["name"] == "Evostudio"
 

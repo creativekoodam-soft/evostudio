@@ -382,6 +382,9 @@ def translate_sql_for_postgres(sql: str) -> str:
         if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):
             sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
 
+    # Escape literal % characters before converting ? placeholders to %s for psycopg
+    sql = sql.replace("%", "%%")
+
     # Replace ? placeholders outside single-quoted string literals with %s
     out = []
     in_quote = False
@@ -3149,11 +3152,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             cur.execute(
                 """
                 INSERT INTO studio_tasks (studio_id, title, category, due_label, client_name, client_phone, is_done)
-                VALUES (?, ?, 'follow_up', '10% Token Paid • Confirm Slot', ?, ?, 0)
+                VALUES (?, ?, 'follow_up', ?, ?, ?, 0)
                 """,
                 (
                     studio_id,
                     f"Confirm {len(slot_hours)}hr slot for {room['name']} (10% Token ₹{token_amount} paid in escrow)",
+                    "10% Token Paid • Confirm Slot",
                     creator_name,
                     creator_phone,
                 ),
