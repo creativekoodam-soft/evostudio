@@ -1,0 +1,4 @@
+# Minimal dependencies for Evostudio cloud deployment
+# Core server uses Python standard library + SQLite by default.
+# psycopg[binary] enables Supabase / PostgreSQL connectivity when DATABASE_URL is set.
+psycopg[binary]>=3.1.0

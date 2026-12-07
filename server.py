@@ -35,8 +35,28 @@ import evotrap
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 DB_PATH = os.path.join(BASE_DIR, "evostudio.db")
+EVOSTUDIO_ENV = os.environ.get("EVOSTUDIO_ENV", "development").strip().lower()
+IS_PRODUCTION = EVOSTUDIO_ENV == "production"
 PORT = int(os.environ.get("PORT", 4173))
-SESSION_SECRET = os.environ.get("EVOSTUDIO_SESSION_SECRET", "evostudio-hmac-session-secret-salt-2026-chennai")
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+DB_BACKEND = "postgres" if DATABASE_URL.startswith(("postgres://", "postgresql://")) else "sqlite"
+
+SESSION_SECRET = os.environ.get("EVOSTUDIO_SECRET") or os.environ.get("EVOSTUDIO_SESSION_SECRET")
+if not SESSION_SECRET:
+    if IS_PRODUCTION:
+        raise RuntimeError("EVOSTUDIO_SECRET must be set when EVOSTUDIO_ENV=production")
+    SESSION_SECRET = "evostudio-hmac-session-secret-salt-2026-chennai"
+
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET") or (
+    "" if IS_PRODUCTION else "whsec_evostudio_dev_secret_2026"
+)
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID") or (
+    "" if IS_PRODUCTION else "rzp_test_evostudio_dev"
+)
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET") or (
+    "" if IS_PRODUCTION else "rzp_secret_evostudio_dev"
+)
+ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "" if IS_PRODUCTION else "*").strip()
 
 
 def normalize_phone(phone: str) -> str:
@@ -182,8 +202,9 @@ def seed_engineers(cur):
         ]
         cur.executemany(
             """
-            INSERT OR IGNORE INTO engineers (id, studio_id, name, specialty, hourly_or_shift_rate)
+            INSERT INTO engineers (id, studio_id, name, specialty, hourly_or_shift_rate)
             VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
             """,
             engineers_data,
         )
@@ -315,10 +336,11 @@ def seed_users(cur):
     ]
     cur.executemany(
         """
-        INSERT OR IGNORE INTO users (
+        INSERT INTO users (
             id, name, phone, pin_hash, role, studio_id, staff_role,
             banner_or_company, tier, points, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT DO NOTHING
         """,
         users_data,
     )
@@ -334,11 +356,185 @@ def generate_handoff_voucher():
     return f"EVO-{seg(4)}-{seg(4)}-{seg(4)}-{seg(4)}"
 
 
+class RowDict(dict):
+    """Dict subclass supporting both column-name and positional [0] indexing like sqlite3.Row."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def translate_sql_for_postgres(sql: str) -> str:
+    """Translate SQLite SQL syntax (?, datetime('now', ...), INSERT OR IGNORE/REPLACE) to PostgreSQL."""
+    # Replace datetime('now', 'localtime') or datetime('now') with CURRENT_TIMESTAMP
+    sql = re.sub(
+        r"datetime\(\s*'now'\s*(?:,\s*'localtime'\s*)?\)",
+        "CURRENT_TIMESTAMP",
+        sql,
+        flags=re.IGNORECASE,
+    )
+    # Translate INSERT OR IGNORE INTO ... -> INSERT INTO ... ON CONFLICT DO NOTHING (if not already present)
+    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", sql, flags=re.IGNORECASE):
+        sql = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", sql, flags=re.IGNORECASE)
+        if not re.search(r"\bON\s+CONFLICT\b", sql, flags=re.IGNORECASE):
+            sql = sql.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+
+    # Replace ? placeholders outside single-quoted string literals with %s
+    out = []
+    in_quote = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_quote and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif ch == "?" and not in_quote:
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_sql_statements(sql_script: str) -> List[str]:
+    """Split a SQL script into individual statements, respecting string literals, comments, and $$ blocks."""
+    statements: List[str] = []
+    buf: List[str] = []
+    in_quote = False
+    in_dollar = False
+    i = 0
+    n = len(sql_script)
+    while i < n:
+        ch = sql_script[i]
+        nxt = sql_script[i + 1] if i + 1 < n else ""
+        if not in_quote and not in_dollar and ch == "-" and nxt == "-":
+            # Skip single-line comment
+            while i < n and sql_script[i] != "\n":
+                i += 1
+            continue
+        if not in_quote and ch == "$" and nxt == "$":
+            in_dollar = not in_dollar
+            buf.append("$$")
+            i += 2
+            continue
+        if not in_dollar and ch == "'":
+            buf.append(ch)
+            if in_quote and nxt == "'":
+                buf.append("'")
+                i += 2
+                continue
+            in_quote = not in_quote
+            i += 1
+            continue
+        if ch == ";" and not in_quote and not in_dollar:
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+class CursorWrapper:
+    """Unified cursor wrapper supporting SQLite and PostgreSQL (psycopg)."""
+
+    def __init__(self, cursor, is_postgres: bool = False):
+        self._cur = cursor
+        self._is_postgres = is_postgres
+
+    def execute(self, sql: str, params=()):
+        if self._is_postgres:
+            sql = translate_sql_for_postgres(sql)
+        self._cur.execute(sql, params)
+        return self
+
+    def executemany(self, sql: str, seq_of_params):
+        if self._is_postgres:
+            sql = translate_sql_for_postgres(sql)
+        self._cur.executemany(sql, seq_of_params)
+        return self
+
+    def executescript(self, sql_script: str):
+        if self._is_postgres:
+            for stmt in _split_sql_statements(sql_script):
+                self._cur.execute(stmt)
+            return self
+        self._cur.executescript(sql_script)
+        return self
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
+
+
+class DbWrapper:
+    """Unified connection wrapper around sqlite3.Connection and psycopg.Connection."""
+
+    def __init__(self, conn, is_postgres: bool = False):
+        self._conn = conn
+        self._is_postgres = is_postgres
+
+    def cursor(self):
+        return CursorWrapper(self._conn.cursor(), is_postgres=self._is_postgres)
+
+    def execute(self, sql: str, params=()):
+        cur = self.cursor()
+        return cur.execute(sql, params)
+
+    def executemany(self, sql: str, seq_of_params):
+        cur = self.cursor()
+        return cur.executemany(sql, seq_of_params)
+
+    def executescript(self, sql_script: str):
+        cur = self.cursor()
+        return cur.executescript(sql_script)
+
+    def commit(self):
+        return self._conn.commit()
+
+    def rollback(self):
+        return self._conn.rollback()
+
+    def close(self):
+        return self._conn.close()
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
 def get_db():
+    if DB_BACKEND == "postgres":
+        import psycopg
+        from psycopg.rows import dict_row
+
+        def row_dict_factory(cursor):
+            make_dict = dict_row(cursor)
+            return lambda values: RowDict(make_dict(values))
+
+        conn = psycopg.connect(DATABASE_URL, row_factory=row_dict_factory)
+        return DbWrapper(conn, is_postgres=True)
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+    return DbWrapper(conn, is_postgres=False)
 
 
 def migrate_db(cur):
@@ -503,6 +699,25 @@ def migrate_db(cur):
 def init_db():
     conn = get_db()
     cur = conn.cursor()
+
+    if DB_BACKEND == "postgres":
+        schema_path = os.path.join(BASE_DIR, "supabase", "schema.sql")
+        with open(schema_path, "r", encoding="utf-8") as sf:
+            schema_sql = sf.read()
+        cur.executescript(schema_sql)
+        conn.commit()
+
+        u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if u_count == 0:
+            seed_users(cur)
+            s_count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
+            if s_count == 0:
+                seed_initial_data(cur)
+            seed_engineers(cur)
+            conn.commit()
+
+        conn.close()
+        return
 
     cur.executescript(
         """
@@ -1676,6 +1891,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
     for st in studios_rows:
         sd = dict(st)
         sd["gallery"] = json.loads(sd.pop("gallery_json"))
+        sd["studio_photos"] = list(sd["gallery"])
         sd["services"] = json.loads(sd.pop("services_json"))
         sd["languages"] = json.loads(sd.pop("languages_json"))
         sd["equipment"] = json.loads(sd.pop("equipment_json"))
@@ -1820,11 +2036,22 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
+    def _send_cors_headers(self):
+        allowed = os.environ.get("ALLOWED_ORIGINS", ALLOWED_ORIGINS).strip()
+        if allowed == "*":
+            self.send_header("Access-Control-Allow-Origin", "*")
+        elif allowed:
+            allowed_list = [o.strip() for o in allowed.split(",") if o.strip()]
+            origin = self.headers.get("Origin", "") if hasattr(self, "headers") and self.headers else ""
+            if origin in allowed_list:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._send_cors_headers()
         self.send_header("Access-Control-Max-Age", "86400")
         self.end_headers()
 
@@ -1834,9 +2061,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+        self._send_cors_headers()
         if headers:
             for k, v in headers.items():
                 self.send_header(k, v)
@@ -1987,11 +2212,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
             cur.execute(
                 """
-                INSERT OR IGNORE INTO creator_wallet (
+                INSERT INTO creator_wallet (
                     phone, full_name, role_title, company_or_channel, bio, city,
                     imdb_url, showreel_url, avatar_url, saved_studios_json, projects_json,
                     loyalty_points, loyalty_tier
                 ) VALUES (?, ?, 'Creator', ?, '', 'Chennai, Tamil Nadu', '', '', '', '[]', '[]', 250, 'Silver')
+                ON CONFLICT (phone) DO NOTHING
                 """,
                 (f"+91 {phone_norm[:5]} {phone_norm[5:]}", name, banner),
             )
@@ -2089,8 +2315,22 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         }
         self._send_json({"ok": True, "authenticated": True, "user": safe_user}, 200)
 
+    def handle_health(self):
+        db_ok = True
+        try:
+            conn = get_db()
+            conn.execute("SELECT 1").fetchone()
+            conn.close()
+        except Exception:
+            db_ok = False
+        status = 200 if db_ok else 503
+        self._send_json({"ok": db_ok, "db": DB_BACKEND, "env": EVOSTUDIO_ENV}, status)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/health":
+            self.handle_health()
+            return
         if parsed.path == "/api/auth/me":
             self.handle_auth_me()
             return
@@ -2153,6 +2393,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self.handle_claim_or_create_studio(payload)
         elif parsed.path == "/api/studios/add-photo":
             self.handle_add_studio_photo(payload)
+        elif parsed.path == "/api/studios/upload-photo":
+            self.handle_upload_studio_photo(payload)
         elif parsed.path == "/api/studios/upgrade-tier":
             self.handle_upgrade_tier(payload)
         elif parsed.path == "/api/studios/rate":
@@ -2230,7 +2472,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
 
     def handle_payments_webhook(self, payload=None):
-        secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "whsec_evostudio_dev_secret_2026")
+        secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET") or RAZORPAY_WEBHOOK_SECRET
+        if not secret:
+            self._send_json({"ok": False, "error": "Webhook secret not configured"}, 503)
+            return
         received_sig = ""
         if hasattr(self, "headers") and self.headers:
             received_sig = self.headers.get("X-Razorpay-Signature", "") or self.headers.get("x-razorpay-signature", "")
@@ -2314,10 +2559,21 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
             cur.execute(
                 """
-                INSERT OR REPLACE INTO payouts (
+                INSERT INTO payouts (
                     id, booking_id, booking_code, studio_id, studio_name, amount,
                     route_transfer_id, studio_payout_amount, platform_fee_amount, status, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
+                ON CONFLICT (id) DO UPDATE SET
+                    booking_id = EXCLUDED.booking_id,
+                    booking_code = EXCLUDED.booking_code,
+                    studio_id = EXCLUDED.studio_id,
+                    studio_name = EXCLUDED.studio_name,
+                    amount = EXCLUDED.amount,
+                    route_transfer_id = EXCLUDED.route_transfer_id,
+                    studio_payout_amount = EXCLUDED.studio_payout_amount,
+                    platform_fee_amount = EXCLUDED.platform_fee_amount,
+                    status = EXCLUDED.status,
+                    created_at = EXCLUDED.created_at
                 """,
                 (
                     payout_id,
@@ -3632,6 +3888,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
 
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
+
     def handle_upgrade_tier(self, p):
         user = self.get_current_user()
         if not user:
@@ -3703,6 +4041,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
 
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
+
     def handle_toggle_save_studio(self, p):
         studio_id = p["studio_id"]
         conn = get_db()
@@ -3718,6 +4138,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.commit()
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
 
     def handle_add_creator_project(self, p):
         conn = get_db()
@@ -3742,6 +4244,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
 
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
+
     def handle_create_task(self, p):
         conn = get_db()
         cur = conn.cursor()
@@ -3763,6 +4347,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
 
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
+
     def handle_toggle_task(self, p):
         conn = get_db()
         cur = conn.cursor()
@@ -3770,6 +4436,88 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.commit()
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date")))
+
+    def handle_upload_studio_photo(self, p):
+        """Authenticated Studio Owner/Engineer or Admin uploads a base64 photo to public/uploads/."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Authentication required. Please sign in as a studio partner."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            pass
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            t_sid = resolve_studio_id(p.get("studio_id"))
+            if not t_sid or u_sid != t_sid:
+                self._send_json({"error": "Forbidden: Cannot upload photos for another studio."}, 403)
+                return
+        else:
+            self._send_json({"error": "Forbidden: Studio Partner or Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        filename = (p.get("filename") or "").strip()
+        image_base64 = (p.get("image_base64") or "").strip()
+        caption = (p.get("caption") or "").strip()
+
+        if not studio_id or not filename or not image_base64:
+            self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
+            return
+
+        base_name = os.path.basename(filename)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
+            return
+
+        if "," in image_base64 and image_base64.startswith("data:"):
+            image_base64 = image_base64.split(",", 1)[1].strip()
+
+        try:
+            raw_bytes = base64.b64decode(image_base64, validate=True)
+        except Exception:
+            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            return
+
+        max_bytes = 5 * 1024 * 1024
+        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+            return
+
+        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+        os.makedirs(uploads_dir, exist_ok=True)
+        file_path = os.path.join(uploads_dir, safe_filename)
+        with open(file_path, "wb") as f:
+            f.write(raw_bytes)
+
+        photo_url = f"/uploads/{safe_filename}"
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"error": "Studio not found"}, 404)
+            return
+
+        gal = json.loads(st["gallery_json"] or "[]")
+        gal.append(photo_url)
+        cover = st["cover_photo"] or photo_url
+        cur.execute(
+            "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
+            (cover, json.dumps(gal), studio_id),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["uploaded_photo_url"] = photo_url
+        state["caption"] = caption
+        self._send_json(state)
 
     def handle_evotrap_booking_info(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
@@ -4183,8 +4931,9 @@ def main():
         print("Evostudio SQLite database initialized at:", DB_PATH)
         return
 
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), EvostudioHandler)
-    print(f"Evostudio PWA running at http://127.0.0.1:{PORT}")
+    host = os.environ.get("HOST") or ("0.0.0.0" if ("PORT" in os.environ or IS_PRODUCTION) else "127.0.0.1")
+    server = ThreadingHTTPServer((host, PORT), EvostudioHandler)
+    print(f"Evostudio PWA running at http://{host}:{PORT} (env={EVOSTUDIO_ENV}, db={DB_BACKEND})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

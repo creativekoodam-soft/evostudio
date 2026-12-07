@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Allow: /s/*
+Disallow: /admin.html
+Disallow: /evotrap.html
+Disallow: /api/

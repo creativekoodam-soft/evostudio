@@ -10,6 +10,7 @@ Verifies:
 6. Founder Admin 1-Click Batch Payout Settlement (/api/payouts/settle-all) & New Studio Partner Onboarding (/api/studios/claim-or-create)
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -87,6 +88,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_payments_webhook(payload)
     elif endpoint == "/api/studios/rate":
         h.handle_rate_studio(payload)
+    elif endpoint == "/api/studios/upload-photo":
+        h.handle_upload_studio_photo(payload)
     elif endpoint == "/api/studios/claim-or-create":
         h.handle_claim_or_create_studio(payload)
     elif endpoint == "/api/admin/toggle-verify":
@@ -726,6 +729,113 @@ def run_tests():
     # Verify WhatsApp ?studio=<slug> deep-link handling in handleInitialRoute
     assert "params.get('studio')" in app_js or 'params.get("studio")' in app_js, "handleInitialRoute must parse ?studio= query param"
     assert "openStudioShowcaseBySlug" in app_js, "handleInitialRoute must navigate directly to shared studio"
+
+    # Verify Studio Photo Upload (/api/studios/upload-photo) RBAC + File Save
+    stu1_id = stu1_owner_login["user"]["studio_id"]
+    tiny_png_b64 = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    ).decode("ascii")
+    # Unauthenticated -> 401
+    api_post("/api/studios/upload-photo", {
+        "studio_id": stu1_id,
+        "filename": "room.png",
+        "image_base64": tiny_png_b64,
+        "caption": "Atmos Suite",
+    }, expect_status=401)
+    # Creator -> 403
+    api_post("/api/studios/upload-photo", {
+        "studio_id": stu1_id,
+        "filename": "room.png",
+        "image_base64": tiny_png_b64,
+        "caption": "Atmos Suite",
+    }, expect_status=403, token=creator_token)
+    # Studio 2 Owner uploading for Studio 1 -> 403
+    api_post("/api/studios/upload-photo", {
+        "studio_id": stu1_id,
+        "filename": "room.png",
+        "image_base64": tiny_png_b64,
+        "caption": "Atmos Suite",
+    }, expect_status=403, token=stu2_owner_token)
+    # Invalid extension -> 400
+    api_post("/api/studios/upload-photo", {
+        "studio_id": stu1_id,
+        "filename": "bad.gif",
+        "image_base64": tiny_png_b64,
+    }, expect_status=400, token=stu1_owner_token)
+    # Studio 1 Engineer valid upload -> 200 & saved to public/uploads/
+    up_res = api_post("/api/studios/upload-photo", {
+        "studio_id": stu1_id,
+        "filename": "console_room.png",
+        "image_base64": tiny_png_b64,
+        "caption": "Dolby Atmos Console",
+    }, expect_status=200, token=stu1_eng_token)
+    uploaded_url = up_res.get("uploaded_photo_url", "")
+    assert uploaded_url.startswith("/uploads/"), f"Expected /uploads/ prefix, got {uploaded_url}"
+    saved_disk_path = os.path.join(server.PUBLIC_DIR, uploaded_url.lstrip("/"))
+    assert os.path.exists(saved_disk_path), f"Uploaded file not found at {saved_disk_path}"
+    st1 = next(s for s in up_res["studios"] if s["id"] == stu1_id)
+    assert uploaded_url in st1["studio_photos"], "Uploaded URL must be appended to studio_photos"
+    os.remove(saved_disk_path)
+
+    # 8. Cloud Readiness: GET /api/health, public/robots.txt, and noindex meta tags
+    health_handler = MockHandler()
+    health_handler.path = "/api/health"
+    health_handler.do_GET()
+    assert health_handler.response_status == 200, f"Expected 200 from /api/health, got {health_handler.response_status}"
+    assert health_handler.response_data == {
+        "ok": True,
+        "db": "sqlite",
+        "env": server.EVOSTUDIO_ENV,
+    }, f"Unexpected /api/health payload: {health_handler.response_data}"
+
+    robots_path = os.path.join(server.PUBLIC_DIR, "robots.txt")
+    assert os.path.exists(robots_path), "public/robots.txt must exist"
+    with open(robots_path, "r", encoding="utf-8") as rf:
+        robots_txt = rf.read()
+    for required_line in ["Allow: /", "Allow: /s/*", "Disallow: /admin.html", "Disallow: /evotrap.html", "Disallow: /api/"]:
+        assert required_line in robots_txt, f"Missing '{required_line}' in public/robots.txt"
+
+    for hidden_page in ["admin.html", "evotrap.html"]:
+        page_path = os.path.join(server.PUBLIC_DIR, hidden_page)
+        with open(page_path, "r", encoding="utf-8") as pf:
+            page_html = pf.read()
+        assert '<meta name="robots" content="noindex, nofollow"' in page_html, f"Missing noindex meta tag in {hidden_page}"
+
+    # 9. PostgreSQL Query Translator & DbWrapper Unit Tests
+    translated = server.translate_sql_for_postgres(
+        "SELECT * FROM studios WHERE id = ? AND tagline != 'Why? ''test?''' AND created_at <= datetime('now', 'localtime')"
+    )
+    assert translated == "SELECT * FROM studios WHERE id = %s AND tagline != 'Why? ''test?''' AND created_at <= CURRENT_TIMESTAMP", translated
+
+    translated_ignore = server.translate_sql_for_postgres(
+        "INSERT OR IGNORE INTO users (id, name) VALUES (?, ?)"
+    )
+    assert translated_ignore == "INSERT INTO users (id, name) VALUES (%s, %s) ON CONFLICT DO NOTHING", translated_ignore
+
+    row_dict = server.RowDict({"cnt": 42, "name": "Evostudio"})
+    assert row_dict["cnt"] == 42 and row_dict[0] == 42 and dict(row_dict)["name"] == "Evostudio"
+
+    with open(os.path.join(server.BASE_DIR, "supabase", "schema.sql"), "r", encoding="utf-8") as sf:
+        pg_stmts = server._split_sql_statements(sf.read())
+    assert any("DO $$" in s and "END $$" in s for s in pg_stmts), "Schema splitter must preserve DO $$ ... END $$ blocks"
+
+    class _FakePgCursor:
+        def __init__(self):
+            self.last_sql = None
+            self.last_params = None
+
+        def execute(self, sql, params=()):
+            self.last_sql = sql
+            self.last_params = params
+
+        def fetchone(self):
+            return server.RowDict({"ok": 1})
+
+    fake_pg_cur = _FakePgCursor()
+    wrapped_pg_cur = server.CursorWrapper(fake_pg_cur, is_postgres=True)
+    wrapped_pg_cur.execute("SELECT 1 WHERE id = ?", ("stu-1",))
+    assert fake_pg_cur.last_sql == "SELECT 1 WHERE id = %s" and fake_pg_cur.last_params == ("stu-1",)
+    assert wrapped_pg_cur.fetchone()[0] == 1
 
     # Reset DB back to clean initial state and export seed_state.js
     os.remove(server.DB_PATH)
