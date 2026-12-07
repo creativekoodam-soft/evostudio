@@ -711,6 +711,18 @@ def init_db():
     cur = conn.cursor()
 
     if DB_BACKEND == "postgres":
+        # Auto-heal partial earlier boot if empty UUID-typed tables exist
+        uuid_check = cur.execute(
+            "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'id'"
+        ).fetchone()
+        if uuid_check and uuid_check[0].lower() == "uuid":
+            u_existing = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if u_existing == 0:
+                cur.executescript(
+                    "DROP TABLE IF EXISTS deliverables, payouts, token_payouts, payment_events, studio_reviews, studio_tasks, loyalty_ledger, invoices, bookings, room_slots, engineers, studio_rooms, studios, creator_wallet, users, profiles CASCADE;"
+                )
+                conn.commit()
+
         schema_path = os.path.join(BASE_DIR, "supabase", "schema.sql")
         with open(schema_path, "r", encoding="utf-8") as sf:
             schema_sql = sf.read()
