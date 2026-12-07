@@ -867,6 +867,55 @@ def run_tests():
     assert fake_pg_cur.last_sql == "SELECT 1 WHERE id = %s" and fake_pg_cur.last_params == ("stu-1",)
     assert wrapped_pg_cur.fetchone()[0] == 1
 
+    # 10. Regression Test: Vignesh (9840566778) books Foley (rm-103) at hour 20 on 2026-12-07
+    vignesh_login = api_post(
+        "/api/auth/login",
+        {"phone": "9840566778", "pin": "6778", "role": "creator"},
+        expect_status=200,
+    )
+    vignesh_token = vignesh_login["token"]
+    target_date = "2026-12-07"
+    vignesh_checkout = api_post(
+        "/api/cart/checkout",
+        {
+            "creator_name": "Vignesh",
+            "creator_phone": "98405 66778",
+            "creator_project": "Foley Night Session",
+            "selected_date": target_date,
+            "items": [
+                {
+                    "studio_id": "stu-1",
+                    "room_id": "rm-103",
+                    "slot_date": target_date,
+                    "slot_hours": [20],
+                    "booking_mode": "hourly",
+                }
+            ],
+        },
+        expect_status=200,
+        token=vignesh_token,
+    )
+    created_code = vignesh_checkout["created_booking_code"]
+
+    vignesh_state = api_get_state(date_str=target_date, token=vignesh_token)
+    matched_bks = [b for b in vignesh_state["bookings"] if b["booking_code"] == created_code]
+    assert len(matched_bks) == 1, f"Expected Vignesh booking {created_code} in GET /api/state"
+    assert matched_bks[0]["slot_hours"] == [20]
+
+    # Verify room_slots DB row is marked 'booked' and studio slot_grid hour 20 is 'booked'
+    conn = server.get_db()
+    slot_row = conn.execute(
+        "SELECT status FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour = ?",
+        ("rm-103", target_date, 20),
+    ).fetchone()
+    conn.close()
+    assert slot_row is not None and slot_row["status"] == "booked", f"Expected room_slots status 'booked', got {slot_row}"
+
+    stu1_state = next(s for s in vignesh_state["studios"] if s["id"] == "stu-1")
+    rm103_state = next(r for r in stu1_state["rooms"] if r["id"] == "rm-103")
+    hr20_slot = next(sl for sl in rm103_state["slot_grid"] if sl["hour"] == 20)
+    assert hr20_slot["status"] == "booked", f"Expected rm-103 hour 20 status 'booked', got {hr20_slot}"
+
     # Reset DB back to clean initial state and export seed_state.js
     os.remove(server.DB_PATH)
     server.init_db()

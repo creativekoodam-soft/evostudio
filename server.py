@@ -1956,7 +1956,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         studios.append(sd)
 
     bookings = []
-    for b in cur.execute("SELECT * FROM bookings ORDER BY created_at DESC").fetchall():
+    for b in cur.execute("SELECT * FROM bookings ORDER BY created_at DESC, id DESC").fetchall():
         bd = dict(b)
         bd["slot_hours"] = json.loads(bd.pop("slot_hours_json"))
         est = int(bd.get("estimated_amount", 0))
@@ -3049,7 +3049,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     cur.execute(
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
-                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
                         ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
                             status = EXCLUDED.status,
                             booking_id = EXCLUDED.booking_id,
@@ -3069,7 +3069,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     cur.execute(
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
-                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
                         ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
                             status = EXCLUDED.status,
                             booking_id = EXCLUDED.booking_id,
@@ -3090,7 +3090,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     cur.execute(
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
-                        VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
                         ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
                             status = EXCLUDED.status,
                             booking_id = EXCLUDED.booking_id,
@@ -3187,7 +3187,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn.commit()
         conn.close()
-        state = build_state_payload(selected_date)
+        state = build_state_payload(selected_date, current_user=self.get_current_user())
         state["created_booking_code"] = created_codes[0]
         state["created_booking_codes"] = created_codes
         state["total_token_paid"] = total_token_paid
@@ -3709,7 +3709,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         )
         conn.commit()
         conn.close()
-        state = build_state_payload(selected_date)
+        state = build_state_payload(selected_date, current_user=self.get_current_user())
         state["created_review_id"] = rev_id
         self._send_json(state)
 
@@ -3819,7 +3819,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn.commit()
         conn.close()
-        state = build_state_payload(selected_date)
+        state = build_state_payload(selected_date, current_user=self.get_current_user())
         state["created_invoice_number"] = invoice_number
         self._send_json(state)
 
@@ -3871,7 +3871,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn.commit()
         conn.close()
-        state = build_state_payload(selected_date)
+        state = build_state_payload(selected_date, current_user=self.get_current_user())
         state["points_just_awarded"] = pts_awarded
         self._send_json(state)
 
