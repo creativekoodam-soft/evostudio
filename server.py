@@ -25,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import traceback
 import urllib.parse
 from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -2360,99 +2361,113 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self._send_json({"ok": db_ok, "db": DB_BACKEND, "env": EVOSTUDIO_ENV}, status)
 
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/api/health":
-            self.handle_health()
-            return
-        if parsed.path == "/api/auth/me":
-            self.handle_auth_me()
-            return
-        if parsed.path == "/api/state":
-            qs = urllib.parse.parse_qs(parsed.query)
-            date_str = qs.get("date", [datetime.now().strftime("%Y-%m-%d")])[0]
-            user = self.get_current_user()
-            self._send_json(build_state_payload(date_str, current_user=user))
-            return
-        if parsed.path == "/api/evotrap/booking-info":
-            self.handle_evotrap_booking_info(parsed)
-            return
-        if parsed.path == "/api/evotrap/pick-folder":
-            self.handle_evotrap_pick_folder()
-            return
-        return super().do_GET()
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/health":
+                self.handle_health()
+                return
+            if parsed.path == "/api/auth/me":
+                self.handle_auth_me()
+                return
+            if parsed.path == "/api/state":
+                qs = urllib.parse.parse_qs(parsed.query)
+                date_str = qs.get("date", [datetime.now().strftime("%Y-%m-%d")])[0]
+                user = self.get_current_user()
+                self._send_json(build_state_payload(date_str, current_user=user))
+                return
+            if parsed.path == "/api/evotrap/booking-info":
+                self.handle_evotrap_booking_info(parsed)
+                return
+            if parsed.path == "/api/evotrap/pick-folder":
+                self.handle_evotrap_pick_folder()
+                return
+            return super().do_GET()
+        except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
+            try:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            except Exception:
+                pass
 
     def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
         try:
-            payload = self._read_body()
-        except Exception as e:
-            self._send_json({"error": f"Invalid JSON: {e}"}, 400)
-            return
+            parsed = urllib.parse.urlparse(self.path)
+            try:
+                payload = self._read_body()
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"Invalid JSON: {e}"}, 400)
+                return
 
-        if parsed.path == "/api/auth/login":
-            self.handle_auth_login(payload)
-        elif parsed.path == "/api/auth/register":
-            self.handle_auth_register(payload)
-        elif parsed.path == "/api/auth/logout":
-            self.handle_auth_logout()
-        elif parsed.path == "/api/studios/update-tax-profile":
-            self.handle_update_tax_profile(payload)
-        elif parsed.path == "/api/payments/webhook":
-            self.handle_payments_webhook(payload)
-
-        if parsed.path == "/api/slots/toggle-block":
-            self.handle_toggle_block(payload)
-        elif parsed.path == "/api/bookings/create":
-            self.handle_create_booking(payload)
-        elif parsed.path == "/api/cart/checkout":
-            self.handle_cart_checkout(payload)
-        elif parsed.path == "/api/bookings/status":
-            self.handle_booking_status(payload)
-        elif parsed.path == "/api/bookings/check-in":
-            self.handle_check_in(payload)
-        elif parsed.path == "/api/bookings/configure-delivery":
-            self.handle_configure_delivery(payload)
-        elif parsed.path == "/api/bookings/pay-balance":
-            self.handle_pay_booking_balance(payload)
-        elif parsed.path == "/api/payouts/settle":
-            self.handle_settle_payout(payload)
-        elif parsed.path == "/api/payouts/settle-all":
-            self.handle_settle_all_payouts(payload)
-        elif parsed.path == "/api/invoices/create":
-            self.handle_create_invoice(payload)
-        elif parsed.path == "/api/invoices/mark-paid":
-            self.handle_mark_invoice_paid(payload)
-        elif parsed.path == "/api/studios/claim-or-create":
-            self.handle_claim_or_create_studio(payload)
-        elif parsed.path == "/api/studios/add-photo":
-            self.handle_add_studio_photo(payload)
-        elif parsed.path == "/api/studios/upload-photo":
-            self.handle_upload_studio_photo(payload)
-        elif parsed.path == "/api/studios/upgrade-tier":
-            self.handle_upgrade_tier(payload)
-        elif parsed.path == "/api/studios/rate":
-            self.handle_rate_studio(payload)
-        elif parsed.path == "/api/admin/toggle-verify":
-            self.handle_admin_toggle_verify(payload)
-        elif parsed.path == "/api/creator/update-profile":
-            self.handle_update_creator_profile(payload)
-        elif parsed.path == "/api/creator/toggle-save":
-            self.handle_toggle_save_studio(payload)
-        elif parsed.path == "/api/creator/add-project":
-            self.handle_add_creator_project(payload)
-        elif parsed.path == "/api/tasks/create":
-            self.handle_create_task(payload)
-        elif parsed.path == "/api/tasks/toggle":
-            self.handle_toggle_task(payload)
-        elif parsed.path == "/api/evotrap/register-lock":
-            self.handle_evotrap_register_lock(payload)
-        elif parsed.path == "/api/evotrap/lock-folder":
-            self.handle_evotrap_lock_folder(payload)
-        elif parsed.path == "/api/evotrap/unlock-folder":
-            self.handle_evotrap_unlock_folder(payload)
-        elif parsed.path == "/api/evotrap/inspect-folder":
-            self.handle_evotrap_inspect_folder(payload)
-        else:
+            if parsed.path == "/api/auth/login":
+                self.handle_auth_login(payload)
+            elif parsed.path == "/api/auth/register":
+                self.handle_auth_register(payload)
+            elif parsed.path == "/api/auth/logout":
+                self.handle_auth_logout()
+            elif parsed.path == "/api/studios/update-tax-profile":
+                self.handle_update_tax_profile(payload)
+            elif parsed.path == "/api/payments/webhook":
+                self.handle_payments_webhook(payload)
+            elif parsed.path == "/api/slots/toggle-block":
+                self.handle_toggle_block(payload)
+            elif parsed.path == "/api/bookings/create":
+                self.handle_create_booking(payload)
+            elif parsed.path == "/api/cart/checkout":
+                self.handle_cart_checkout(payload)
+            elif parsed.path == "/api/bookings/status":
+                self.handle_booking_status(payload)
+            elif parsed.path == "/api/bookings/check-in":
+                self.handle_check_in(payload)
+            elif parsed.path == "/api/bookings/configure-delivery":
+                self.handle_configure_delivery(payload)
+            elif parsed.path == "/api/bookings/pay-balance":
+                self.handle_pay_booking_balance(payload)
+            elif parsed.path == "/api/payouts/settle":
+                self.handle_settle_payout(payload)
+            elif parsed.path == "/api/payouts/settle-all":
+                self.handle_settle_all_payouts(payload)
+            elif parsed.path == "/api/invoices/create":
+                self.handle_create_invoice(payload)
+            elif parsed.path == "/api/invoices/mark-paid":
+                self.handle_mark_invoice_paid(payload)
+            elif parsed.path == "/api/studios/claim-or-create":
+                self.handle_claim_or_create_studio(payload)
+            elif parsed.path == "/api/studios/add-photo":
+                self.handle_add_studio_photo(payload)
+            elif parsed.path == "/api/studios/upload-photo":
+                self.handle_upload_studio_photo(payload)
+            elif parsed.path == "/api/studios/upgrade-tier":
+                self.handle_upgrade_tier(payload)
+            elif parsed.path == "/api/studios/rate":
+                self.handle_rate_studio(payload)
+            elif parsed.path == "/api/admin/toggle-verify":
+                self.handle_admin_toggle_verify(payload)
+            elif parsed.path == "/api/creator/update-profile":
+                self.handle_update_creator_profile(payload)
+            elif parsed.path == "/api/creator/toggle-save":
+                self.handle_toggle_save_studio(payload)
+            elif parsed.path == "/api/creator/add-project":
+                self.handle_add_creator_project(payload)
+            elif parsed.path == "/api/tasks/create":
+                self.handle_create_task(payload)
+            elif parsed.path == "/api/tasks/toggle":
+                self.handle_toggle_task(payload)
+            elif parsed.path == "/api/evotrap/register-lock":
+                self.handle_evotrap_register_lock(payload)
+            elif parsed.path == "/api/evotrap/lock-folder":
+                self.handle_evotrap_lock_folder(payload)
+            elif parsed.path == "/api/evotrap/unlock-folder":
+                self.handle_evotrap_unlock_folder(payload)
+            elif parsed.path == "/api/evotrap/inspect-folder":
+                self.handle_evotrap_inspect_folder(payload)
+            else:
+                self._send_json({"ok": False, "error": f"Unknown POST endpoint: {parsed.path}"}, 404)
+        except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
+            try:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            except Exception:
+                pass
             self._send_json({"error": "Endpoint not found"}, 404)
 
     def handle_update_tax_profile(self, p):
@@ -2962,6 +2977,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             total_token_paid += token_amount
 
             bk_seq = cur.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] + 810
+            while cur.execute(
+                "SELECT 1 FROM bookings WHERE id = ? OR booking_code = ?",
+                (f"bk-{bk_seq}", f"EVO-2026-{bk_seq}"),
+            ).fetchone():
+                bk_seq += 1
             booking_id = f"bk-{bk_seq}"
             booking_code = f"EVO-2026-{bk_seq}"
             created_codes.append(booking_code)
@@ -3027,6 +3047,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
                         VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
                         """,
                         (
                             studio_id,
@@ -3042,6 +3067,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
                         VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
                         """,
                         (
                             studio_id,
@@ -3058,6 +3088,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                         """
                         INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
                         VALUES (?, ?, ?, ?, 'hold', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
                         """,
                         (
                             studio_id,
@@ -3070,6 +3105,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     )
 
             pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            while cur.execute("SELECT 1 FROM token_payouts WHERE id = ?", (f"pay-{pay_seq}",)).fetchone():
+                pay_seq += 1
             payout_id = f"pay-{pay_seq}"
             payment_ref = f"UPI-UTR-{631095000 + pay_seq}"
             transfer_id = f"cf_split_tok_{pay_seq}"
@@ -3449,6 +3486,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             inv_number = inv["invoice_number"]
         else:
             inv_count = cur.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] + 1001
+            while cur.execute(
+                "SELECT 1 FROM invoices WHERE id = ? OR invoice_number = ?",
+                (f"inv-{inv_count}", f"INV-EVO-{inv_count}"),
+            ).fetchone():
+                inv_count += 1
             invoice_id = f"inv-{inv_count}"
             inv_number = f"INV-EVO-{inv_count}"
             if not is_gst_reg:
@@ -3505,6 +3547,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         if payable_now > 0 and studio:
             pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            while cur.execute("SELECT 1 FROM token_payouts WHERE id = ?", (f"pay-{pay_seq}",)).fetchone():
+                pay_seq += 1
             payout_id = f"pay-{pay_seq}"
             payment_ref = f"UPI-BAL-{631099000 + pay_seq}"
             transfer_id = f"cf_split_bal_{pay_seq}"
