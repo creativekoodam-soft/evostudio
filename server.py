@@ -4864,16 +4864,22 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         if manifest_backup:
             manifest_json = json.dumps(manifest_backup) if isinstance(manifest_backup, dict) else str(manifest_backup)
 
+        release_key = (p.get("release_key") or p.get("kdm_key") or "").strip().upper()
+        set_clauses = ["evotrap_locked = 1", "evotrap_file_count = ?"]
+        params = [file_count]
         if manifest_json:
-            cur.execute(
-                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ?, evotrap_recovery_json = ? WHERE id = ? OR booking_code = ?",
-                (file_count, manifest_json, b["id"], b["booking_code"]),
-            )
-        else:
-            cur.execute(
-                "UPDATE bookings SET evotrap_locked = 1, evotrap_file_count = ? WHERE id = ? OR booking_code = ?",
-                (file_count, b["id"], b["booking_code"]),
-            )
+            set_clauses.append("evotrap_recovery_json = ?")
+            params.append(manifest_json)
+        if release_key and len(release_key) >= 12:
+            set_clauses.append("handoff_voucher = ?")
+            params.append(release_key)
+            set_clauses.append("delivery_mode = 'browser_file'")
+
+        params.extend([b["id"], b["booking_code"]])
+        cur.execute(
+            f"UPDATE bookings SET {', '.join(set_clauses)} WHERE id = ? OR booking_code = ?",
+            tuple(params),
+        )
         conn.commit()
         conn.close()
         self._send_json(

@@ -2743,7 +2743,7 @@ function renderCreatorHistoryPage() {
                   </div>
                 </div>
               `;
-            } else if (!isCancelled && mode === 'browser_file') {
+            } else if (!isCancelled && (mode === 'browser_file' || mode === 'evotrap_aes')) {
               methodBoxHtml = `
                 <div style="margin-top:8px; padding:10px; border-radius:10px; background:#f5f3ff; border:1px solid #ddd6fe;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
@@ -3000,9 +3000,10 @@ function regenerateBookingVoucher(bookingId) {
   const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
   if (!bk) return;
   bk.handoff_voucher = generateStrongEvoPassphrase();
+  bk.kdm_key = bk.handoff_voucher;
   saveLocalStore(APP_STATE);
   renderDeliverOutputModalBody(bookingId);
-  showToast(`Generated new 14-character key: ${bk.handoff_voucher}`);
+  showToast(`Generated new 20-character KDM key: ${bk.handoff_voucher}`);
 }
 
 function openDeliverySimulatorModal(bookingId) {
@@ -3197,8 +3198,10 @@ function renderDeliverOutputModalBody(bookingId) {
   if (!bk || !body) return;
 
   const mode = ACTIVE_DELIVERY_METHOD_TAB;
-  if (!bk.handoff_voucher || bk.handoff_voucher.length < 12) {
+  const minKeyLen = mode === 'browser_file' || mode === 'evotrap_aes' ? 19 : 12;
+  if (!bk.handoff_voucher || bk.handoff_voucher.length < minKeyLen) {
     bk.handoff_voucher = generateStrongEvoPassphrase();
+    bk.kdm_key = bk.handoff_voucher;
   }
   const voucher = bk.handoff_voucher;
   const { isGst, finalSubtotal, gstAmount, grossTotal, tokenPaid, remainingBalance } = getBookingFinancials(bk);
@@ -3286,9 +3289,9 @@ function renderDeliverOutputModalBody(bookingId) {
       </div>
       <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
         <span style="font-size:0.7rem; color:#94a3b8;">Prefer GUI with native Finder picker?</span>
-        <a href="/evotrap.html?booking=${bk.id}" target="_blank" rel="noopener" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem; text-decoration:none; display:inline-flex; align-items:center; gap:6px; border-radius:6px; font-weight:700;">
+        <button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem; display:inline-flex; align-items:center; gap:6px; border-radius:6px; font-weight:700;" onclick="openEvoTrapDesktopUI('${bk.id}')">
           🚀 Open EvoTrap Desktop UI →
-        </a>
+        </button>
       </div>
     </div>
 
@@ -3353,6 +3356,62 @@ function renderDeliverOutputModalBody(bookingId) {
   `;
 }
 
+async function openEvoTrapDesktopUI(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+
+  let kdmKey = (document.getElementById('delivVoucherInput')?.value || bk.kdm_key || bk.handoff_voucher || '')
+    .trim()
+    .toUpperCase();
+  if (!kdmKey || kdmKey.length < 19) {
+    kdmKey = generateStrongEvoPassphrase();
+    bk.handoff_voucher = kdmKey;
+    bk.kdm_key = kdmKey;
+    const inp = document.getElementById('delivVoucherInput');
+    if (inp) inp.value = kdmKey;
+  }
+
+  const mode =
+    ACTIVE_DELIVERY_METHOD_TAB === 'browser_file' || ACTIVE_DELIVERY_METHOD_TAB === 'evotrap_aes'
+      ? 'browser_file'
+      : bk.delivery_mode || 'browser_file';
+  const newTotal = Number(document.getElementById('delivFinalBillInput')?.value || bk.estimated_amount);
+  const lbl = (document.getElementById('delivFileLabel')?.value || bk.delivery_file_label || '').trim();
+  const note = (document.getElementById('delivOvertimeNote')?.value || '').trim();
+
+  const targetUrl = `/evotrap.html?booking=${encodeURIComponent(bk.id)}&key=${encodeURIComponent(kdmKey)}`;
+  const popup = window.open('about:blank', '_blank', 'noopener');
+
+  try {
+    const res = await apiCall('/api/bookings/configure-delivery', {
+      booking_id: bk.id,
+      delivery_mode: mode,
+      delivery_file_label: lbl,
+      handoff_voucher: kdmKey,
+      adjusted_total_amount: newTotal,
+      overtime_notes: note,
+      selected_date: APP_STATE.selected_date,
+    });
+    if (res && res.bookings) {
+      APP_STATE = res;
+    } else {
+      bk.delivery_mode = mode;
+      bk.handoff_voucher = kdmKey;
+      bk.kdm_key = kdmKey;
+      saveLocalStore(APP_STATE);
+    }
+    renderAll();
+  } catch (err) {
+    console.warn('Could not auto-sync delivery config before opening EvoTrap UI:', err);
+  }
+
+  if (popup) {
+    popup.location.href = targetUrl;
+  } else {
+    window.open(targetUrl, '_blank', 'noopener');
+  }
+}
+
 async function saveStudioDeliverableConfig(bookingId) {
   const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
   if (!bk) return;
@@ -3388,7 +3447,10 @@ async function saveStudioDeliverableConfig(bookingId) {
       if (lbl) bk.delivery_file_label = lbl;
       if (prev) bk.preview_url = prev;
       if (mast) bk.master_url = mast;
-      if (vc) bk.handoff_voucher = vc;
+      if (vc) {
+        bk.handoff_voucher = vc;
+        bk.kdm_key = vc;
+      }
       saveLocalStore(APP_STATE);
     }
     closeModal('deliverOutputModal');

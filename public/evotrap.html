@@ -719,6 +719,14 @@
     let browserLockedFolderName = '';
     let webkitLockedFilesMap = null;
     let scannedEvotrapPaths = [];
+    let prefilledKdmKey = '';
+    let prefilledBookingId = '';
+
+    function generateClient20CharKdmKey() {
+      const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+      const seg = (n) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+      return `EVO-${seg(4)}-${seg(4)}-${seg(4)}-${seg(4)}`;
+    }
 
     function getAuthHeaders(extra = {}) {
       return { ...extra };
@@ -826,10 +834,29 @@
       document.getElementById('bkCreator').textContent = b.creator_name;
       document.getElementById('bkProject').textContent = b.creator_project;
       document.getElementById('bkStatus').textContent = (b.status || 'requested').toUpperCase();
-      const est = Number(b.estimated_amount || 0);
-      const adv = Number(b.advance_paid || 0);
-      const bal = Math.max(0, est - adv);
-      document.getElementById('bkBalance').textContent = '₹' + bal.toLocaleString('en-IN');
+
+      const isCompleted = b.status === 'completed';
+      let bal;
+      if (isCompleted) {
+        bal = 0;
+      } else if (b.remaining_balance !== undefined && b.remaining_balance !== null) {
+        bal = Math.max(0, Number(b.remaining_balance));
+      } else if (b.balance_due !== undefined && b.balance_due !== null) {
+        bal = Math.max(0, Number(b.balance_due));
+      } else {
+        const est = Number(b.estimated_amount || 0);
+        const adv = Number(b.advance_paid ?? b.token_amount ?? 0);
+        bal = Math.max(0, est - adv);
+      }
+
+      const balEl = document.getElementById('bkBalance');
+      if (isCompleted || bal === 0) {
+        balEl.textContent = '✓ Final Bill Settled (₹0 due)';
+        balEl.style.color = 'var(--emerald)';
+      } else {
+        balEl.textContent = '₹' + bal.toLocaleString('en-IN');
+        balEl.style.color = 'var(--brand)';
+      }
     }
 
     async function pickFolder(target) {
@@ -881,11 +908,15 @@
       btn.textContent = '🔒 Exporting AES-256-GCM Package to Client SSD...';
 
       try {
+        const lockPayload = { source_folder: sourceFolder, dest_folder: destFolder, booking_id: bookingId };
+        if (prefilledKdmKey && prefilledKdmKey.length >= 19 && (!prefilledBookingId || prefilledBookingId === bookingId)) {
+          lockPayload.key = prefilledKdmKey;
+        }
         const res = await fetch('/api/evotrap/lock-folder', {
           method: 'POST',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           credentials: 'same-origin',
-          body: JSON.stringify({ source_folder: sourceFolder, dest_folder: destFolder, booking_id: bookingId })
+          body: JSON.stringify(lockPayload)
         });
         const data = await res.json();
         if (!res.ok || !data.ok) {
@@ -1196,9 +1227,10 @@
         });
         if (!res.ok) throw new Error(`Could not load booking #${bookingId} details: HTTP ${res.status}`);
         const bkInfo = await res.json();
-        const releaseKey = bkInfo.handoff_voucher;
-        if (!releaseKey) {
-          throw new Error(`Booking #${bookingId} does not have a release voucher configured.`);
+        const urlMatch = prefilledKdmKey && prefilledKdmKey.length >= 19 && (!prefilledBookingId || prefilledBookingId === bookingId);
+        let releaseKey = (urlMatch ? prefilledKdmKey : '') || (bkInfo.kdm_key || bkInfo.handoff_voucher || '').trim().toUpperCase();
+        if (!releaseKey || releaseKey.length < 19) {
+          releaseKey = generateClient20CharKdmKey();
         }
 
         const t0 = performance.now();
@@ -1300,6 +1332,7 @@
             body: JSON.stringify({
               booking_id: bkInfo.booking_id,
               file_count: targetFiles.length,
+              release_key: releaseKey,
               manifest_backup: manifestData
             })
           });
@@ -1324,7 +1357,7 @@
       }
     }
 
-    function populateBrowserInspectCard(folderName, manifest, evotrapCount) {
+    async function populateBrowserInspectCard(folderName, manifest, evotrapCount) {
       const cleaned = cleanLockedFolderName(folderName);
       document.getElementById('browserSelectedFolderName').textContent = `📁 ${folderName} → will restore as "${cleaned}/"`;
       document.getElementById('browserUnlockResultArea').style.display = 'none';
@@ -1339,21 +1372,50 @@
         document.getElementById('browserStudioName').textContent = manifest.studio_name || 'Studio Partner';
         document.getElementById('browserProjectTitle').textContent = manifest.project_title || cleaned;
         document.getElementById('browserBookingCode').textContent = '#' + (manifest.booking_code || manifest.booking_id);
-        const bal = Number(manifest.balance_due || 0);
-        document.getElementById('browserBalanceDue').textContent = '₹' + bal.toLocaleString('en-IN');
 
+        let isSettled = false;
+        let bal = Number(manifest.balance_due || 0);
+        let previewUrl = manifest.preview_url;
+
+        // Check live booking status on server so settled bookings show ₹0 due cleanly
+        const bkLookupId = manifest.booking_id || manifest.booking_code;
+        if (bkLookupId) {
+          try {
+            const liveRes = await fetch(`/api/evotrap/booking-info?booking_id=${encodeURIComponent(bkLookupId)}`, {
+              credentials: 'same-origin',
+              headers: getAuthHeaders(),
+            });
+            if (liveRes.ok) {
+              const liveData = await liveRes.json();
+              const liveBal = liveData.remaining_balance !== undefined && liveData.remaining_balance !== null
+                ? Number(liveData.remaining_balance)
+                : Number(liveData.balance_due ?? bal);
+              isSettled = liveData.status === 'completed' || liveBal === 0;
+              bal = isSettled ? 0 : Math.max(0, liveBal);
+              if (liveData.preview_url) previewUrl = liveData.preview_url;
+            }
+          } catch (e) {
+            // Offline fallback: rely on manifest values
+          }
+        }
+
+        const balEl = document.getElementById('browserBalanceDue');
         const warning = document.getElementById('browserPaymentWarning');
         const previewBtn = document.getElementById('browserPreviewBtn');
-        if (bal > 0) {
+        if (isSettled || bal === 0) {
+          balEl.textContent = '✓ Final Bill Settled (₹0 due)';
+          balEl.style.color = 'var(--emerald)';
+          warning.style.display = 'none';
+        } else {
+          balEl.textContent = '₹' + bal.toLocaleString('en-IN');
+          balEl.style.color = 'var(--brand)';
           warning.style.display = 'block';
-          if (manifest.preview_url) {
-            previewBtn.href = manifest.preview_url;
+          if (previewUrl) {
+            previewBtn.href = previewUrl;
             previewBtn.style.display = 'inline-block';
           } else {
             previewBtn.style.display = 'none';
           }
-        } else {
-          warning.style.display = 'none';
         }
         showToast(`Loaded manifest for #${manifest.booking_code || manifest.booking_id}: ${count} files locked.`);
       } else if (evotrapCount > 0) {
@@ -1485,13 +1547,15 @@
           throw new Error(`Booking #${bookingId} not found on server.`);
         }
 
-        if (data.status !== 'completed' || !data.handoff_voucher) {
-          const bal = data.balance_due || browserManifest.balance_due || 0;
+        const isSettled = data.status === 'completed' || Number(data.balance_due) === 0 || Number(data.remaining_balance) === 0;
+        const releaseVoucher = data.kdm_key || data.handoff_voucher;
+        if (!isSettled || !releaseVoucher) {
+          const bal = data.balance_due ?? browserManifest.balance_due ?? 0;
           showToast(`Payment Pending: ₹${bal.toLocaleString('en-IN')} due on Evostudio. Settle payment to auto-unlock.`, true);
           return;
         }
 
-        await performBrowserUnlock(data.handoff_voucher);
+        await performBrowserUnlock(releaseVoucher);
       } catch (err) {
         showToast(err.message, true);
       } finally {
@@ -1712,10 +1776,13 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      prefilledBookingId = (urlParams.get('booking') || '').trim();
+      prefilledKdmKey = (urlParams.get('key') || '').trim().toUpperCase();
+
       loadBookings();
       checkBrowserSupport();
 
-      const urlParams = new URLSearchParams(window.location.search);
       const tabParam = urlParams.get('tab');
       if (tabParam === 'unlock') {
         switchTab('unlock');
