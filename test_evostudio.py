@@ -312,7 +312,25 @@ def run_tests():
     )
     bk102_checked = [b for b in checked_in_state["bookings"] if b["id"] == "bk-102"][0]
     assert bk102_checked["checked_in"] == 1
-    assert bk102_checked["status"] == "confirmed"
+    assert bk102_checked["status"] == "checked_in"
+    assert bk102_checked["room_name"] == "ADR / Dubbing Booth 1"
+    assert "ADR / Dubbing Booth 1" in bk102_checked["slot_summary"]
+
+    # Pay-to-Release Gate: paying balance while 'checked_in' (before Deliver Output & Bill) must fail with 400
+    api_post(
+        "/api/bookings/pay-balance",
+        {"booking_id": "bk-102", "selected_date": state["selected_date"]},
+        expect_status=400,
+    )
+
+    # Creator state before completion must strip master_url, handoff_voucher, and kdm_key
+    creator_state_before = api_get_state(role="creator", token=creator_token)
+    bk101_locked = [b for b in creator_state_before["bookings"] if b["id"] == "bk-101"][0]
+    assert bk101_locked["master_url"] is None, "master_url must be stripped before payment"
+    assert bk101_locked["handoff_voucher"] is None, "handoff_voucher must be stripped before payment"
+    assert bk101_locked["kdm_key"] is None, "kdm_key must be stripped before payment"
+    assert bk101_locked["room_name"] == "Atmos Mix Stage A"
+    assert "Atmos Mix Stage A" in bk101_locked["slot_summary"]
 
     # 5. Verify Editable Final Session Bill (Overtime Hours) & Pay-to-Release
     bk101_before = [b for b in state["bookings"] if b["id"] == "bk-101"][0]
@@ -350,6 +368,7 @@ def run_tests():
     assert bk101_adj["estimated_amount"] == 10500
     assert bk101_adj["balance_due"] == 10500 - 810  # 9690
     assert bk101_adj["final_bill_approved"] == 1
+    assert bk101_adj["status"] == "delivery_ready"
 
     # Creator pays the adjusted final balance
     after_pay_bal = api_post(
@@ -368,6 +387,15 @@ def run_tests():
     bk101_unlocked = [b for b in creator_state_after["bookings"] if b["id"] == "bk-101"][0]
     assert bk101_unlocked["master_url"] == "https://drive.google.com/drive/folders/kadaloram-master-v2"
     assert bk101_unlocked["handoff_voucher"] is not None
+    assert bk101_unlocked["kdm_key"] == bk101_unlocked["handoff_voucher"]
+
+    # Verify exact invoice math on inv-1002 (bk-101)
+    inv_1002 = [i for i in creator_state_after["invoices"] if i["booking_id"] == "bk-101"][0]
+    assert inv_1002["token_paid"] == 810, f"Expected token_paid 810, got {inv_1002['token_paid']}"
+    assert inv_1002["advance_paid"] == 810, f"Expected advance_paid 810, got {inv_1002['advance_paid']}"
+    expected_gross = inv_1002["total_amount"]
+    assert inv_1002["gross_total"] == expected_gross
+    assert inv_1002["balance_paid"] == expected_gross - 810 - inv_1002["tds_amount"]
 
     # 6. Verify Creator Star Rating & Review Submission (/api/studios/rate)
     after_rate = api_post(

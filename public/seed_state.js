@@ -1997,7 +1997,11 @@ window.EVOSTUDIO_SEED_STATE = {
       ],
       "balance_due": 1620,
       "balance_payment_status": "balance_pending",
-      "engineer_name": "Rajesh Kannan"
+      "engineer_name": "Rajesh Kannan",
+      "session_mode": "hourly",
+      "shift_label": "",
+      "slot_summary": "ADR / Dubbing Booth 1 · 2:00 PM – 4:00 PM (2h)",
+      "kdm_key": null
     },
     {
       "id": "bk-101",
@@ -2011,7 +2015,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "creator_project": "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
       "booking_date": "2026-12-07",
       "booking_type": "half_day",
-      "status": "confirmed",
+      "status": "delivery_ready",
       "loyalty_perk_id": "perk-discount-10",
       "loyalty_perk_label": "10% Partner Studio Discount (350 pts)",
       "loyalty_points_redeemed": 350,
@@ -2052,7 +2056,11 @@ window.EVOSTUDIO_SEED_STATE = {
       ],
       "balance_due": 7290,
       "balance_payment_status": "balance_pending",
-      "engineer_name": "Arun Kumar"
+      "engineer_name": "Arun Kumar",
+      "session_mode": "shift",
+      "shift_label": "Morning Shift (4h: 09:00–13:00)",
+      "slot_summary": "Atmos Mix Stage A · Morning Shift (4h: 09:00–13:00)",
+      "kdm_key": null
     },
     {
       "id": "bk-103",
@@ -2105,7 +2113,11 @@ window.EVOSTUDIO_SEED_STATE = {
       ],
       "balance_due": 0,
       "balance_payment_status": "paid_full",
-      "engineer_name": "Karthik Raja"
+      "engineer_name": "Karthik Raja",
+      "session_mode": "hourly",
+      "shift_label": "",
+      "slot_summary": "4K DI Grading Theatre 1 · 11:00 AM – 1:00 PM (2h)",
+      "kdm_key": "EVO-7741-6W2N-9R4K-8P1M"
     }
   ],
   "engineers": [
@@ -2116,7 +2128,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Dolby Atmos Mixing & ADR",
       "hourly_or_shift_rate": 500,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     },
     {
       "id": "eng-2",
@@ -2125,7 +2137,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Sound Recordist & Foley",
       "hourly_or_shift_rate": 400,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     },
     {
       "id": "eng-3",
@@ -2134,7 +2146,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Colorist (DaVinci Resolve)",
       "hourly_or_shift_rate": 750,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     },
     {
       "id": "eng-4",
@@ -2143,7 +2155,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Online Editor & Conform",
       "hourly_or_shift_rate": 450,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     },
     {
       "id": "eng-5",
@@ -2152,7 +2164,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Podcast & Vocal Engineer",
       "hourly_or_shift_rate": 300,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     },
     {
       "id": "eng-6",
@@ -2161,7 +2173,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Chief Mastering & Preview Engineer",
       "hourly_or_shift_rate": 800,
       "is_active": 1,
-      "created_at": "2026-12-07 13:11:41"
+      "created_at": "2026-12-07 13:44:01"
     }
   ],
   "shift_presets": [
@@ -2357,7 +2369,11 @@ window.EVOSTUDIO_SEED_STATE = {
       "tds_amount": 0,
       "tds_pan": null,
       "paid_net_of_tds": 0,
-      "is_bill_of_supply": 0
+      "is_bill_of_supply": 0,
+      "token_paid": 810,
+      "gross_total": 9558,
+      "net_payable": 8748,
+      "balance_paid": 0
     },
     {
       "id": "inv-1001",
@@ -2376,7 +2392,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "gst_percentage": 18.0,
       "gst_amount": 1080,
       "total_amount": 7080,
-      "advance_paid": 7080,
+      "advance_paid": 600,
       "balance_due": 0,
       "payment_status": "paid",
       "loyalty_points_awarded": 140,
@@ -2386,7 +2402,11 @@ window.EVOSTUDIO_SEED_STATE = {
       "tds_amount": 0,
       "tds_pan": null,
       "paid_net_of_tds": 0,
-      "is_bill_of_supply": 0
+      "is_bill_of_supply": 0,
+      "token_paid": 600,
+      "gross_total": 7080,
+      "net_payable": 6480,
+      "balance_paid": 6480
     }
   ],
   "loyalty_ledger": [

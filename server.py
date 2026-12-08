@@ -835,7 +835,7 @@ def init_db():
             booking_date TEXT NOT NULL,
             slot_hours_json TEXT NOT NULL,
             booking_type TEXT NOT NULL,
-            status TEXT NOT NULL CHECK (status IN ('requested', 'confirmed', 'completed', 'cancelled', 'no_show')),
+            status TEXT NOT NULL CHECK (status IN ('requested', 'checked_in', 'delivery_ready', 'confirmed', 'completed', 'cancelled', 'no_show')),
             loyalty_perk_id TEXT,
             loyalty_perk_label TEXT,
             loyalty_points_redeemed INTEGER NOT NULL DEFAULT 0,
@@ -1381,7 +1381,7 @@ def seed_initial_data(cur):
             today,
             json.dumps([10, 11, 12, 13]),
             "half_day",
-            "confirmed",
+            "delivery_ready",
             "perk-discount-10",
             "10% Partner Studio Discount (350 pts)",
             350,
@@ -1604,7 +1604,7 @@ def seed_initial_data(cur):
             18.0,
             1080,
             7080,
-            7080,
+            600,
             0,
             "paid",
             140,
@@ -1811,6 +1811,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
 
     studios_rows = cur.execute("SELECT * FROM studios ORDER BY is_claimed DESC, rating DESC").fetchall()
     rooms_rows = cur.execute("SELECT * FROM studio_rooms").fetchall()
+    room_name_map = {r["id"]: r["name"] for r in rooms_rows}
     next_date_str = (datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     slots_rows = cur.execute("SELECT * FROM room_slots WHERE slot_date IN (?, ?)", (date_str, next_date_str)).fetchall()
     engineers = [dict(e) for e in cur.execute("SELECT * FROM engineers WHERE is_active = 1").fetchall()]
@@ -1955,10 +1956,20 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
         studios.append(sd)
 
+    def _format_hr_12h(hr):
+        h = int(hr) % 24
+        suffix = "AM" if h < 12 else "PM"
+        h12 = 12 if h % 12 == 0 else h % 12
+        return f"{h12}:00 {suffix}"
+
     bookings = []
+    booking_map = {}
     for b in cur.execute("SELECT * FROM bookings ORDER BY created_at DESC, id DESC").fetchall():
         bd = dict(b)
-        bd["slot_hours"] = json.loads(bd.pop("slot_hours_json"))
+        slot_hours = json.loads(bd.pop("slot_hours_json"))
+        bd["slot_hours"] = slot_hours
+        room_name = bd.get("room_name") or room_name_map.get(bd.get("room_id"), "")
+        bd["room_name"] = room_name
         est = int(bd.get("estimated_amount", 0))
         adv = int(bd.get("advance_paid", 0))
         bd["balance_due"] = max(0, est - adv)
@@ -1966,8 +1977,26 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         bd["evotrap_locked"] = bool(bd.get("evotrap_locked", 0))
         bd["evotrap_file_count"] = int(bd.get("evotrap_file_count", 0))
         bd["engineer_name"] = eng_map.get(bd.get("engineer_id"))
-        bd["booking_mode"] = bd.get("booking_mode") or "hourly"
+        session_mode = bd.get("booking_mode") or "hourly"
+        shift_label = bd.get("shift_name") or ""
+        bd["booking_mode"] = session_mode
+        bd["session_mode"] = session_mode
         bd["shift_name"] = bd.get("shift_name")
+        bd["shift_label"] = shift_label
+
+        if session_mode == "shift" and shift_label:
+            time_part = shift_label
+        elif slot_hours:
+            if len(slot_hours) == 1:
+                time_part = _format_hr_12h(slot_hours[0])
+            elif slot_hours == list(range(slot_hours[0], slot_hours[0] + len(slot_hours))):
+                time_part = f"{_format_hr_12h(slot_hours[0])} – {_format_hr_12h(slot_hours[-1] + 1)} ({len(slot_hours)}h)"
+            else:
+                time_part = ", ".join(_format_hr_12h(h) for h in slot_hours)
+        else:
+            time_part = (bd.get("booking_type") or "Session").replace("_", " ").title()
+
+        bd["slot_summary"] = f"{room_name} · {time_part}" if room_name else time_part
 
         # Server-side gating: Derive permission strictly from current_user (never trust ?role= query param!)
         can_view_delivery = False
@@ -1994,12 +2023,33 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         if not can_view_delivery:
             bd["master_url"] = None
             bd["handoff_voucher"] = None
+            bd["kdm_key"] = None
+        else:
+            bd["kdm_key"] = bd.get("handoff_voucher")
 
+        booking_map[bd["id"]] = bd
         bookings.append(bd)
 
     payouts = [dict(p) for p in cur.execute("SELECT * FROM token_payouts ORDER BY created_at DESC").fetchall()]
     route_payouts = [dict(p) for p in cur.execute("SELECT * FROM payouts ORDER BY created_at DESC").fetchall()]
-    invoices = [dict(i) for i in cur.execute("SELECT * FROM invoices ORDER BY issued_at DESC").fetchall()]
+    invoices = []
+    for inv_row in cur.execute("SELECT * FROM invoices ORDER BY issued_at DESC").fetchall():
+        idict = dict(inv_row)
+        linked_bk = booking_map.get(idict.get("booking_id"))
+        if linked_bk:
+            token_paid = int(linked_bk.get("token_amount") or 0)
+        elif idict.get("payment_status") == "paid":
+            token_paid = 0
+        else:
+            token_paid = int(idict.get("advance_paid") or 0)
+        gross_total = int(idict.get("total_amount") or 0)
+        tds_amt = int(idict.get("tds_amount") or 0)
+        net_payable = max(0, gross_total - token_paid - tds_amt)
+        idict["token_paid"] = token_paid
+        idict["gross_total"] = gross_total
+        idict["net_payable"] = net_payable
+        idict["balance_paid"] = net_payable if idict.get("payment_status") == "paid" else 0
+        invoices.append(idict)
     ledger = [dict(l) for l in cur.execute("SELECT * FROM loyalty_ledger ORDER BY id DESC").fetchall()]
     tasks = [dict(t) for t in cur.execute("SELECT * FROM studio_tasks ORDER BY is_done ASC, id DESC").fetchall()]
     reviews = [dict(r) for r in cur.execute("SELECT * FROM studio_reviews ORDER BY created_at DESC, id DESC").fetchall()]
@@ -3206,6 +3256,23 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Booking not found"}, 404)
             return
 
+        if bk["status"] in ("requested", "checked_in", "confirmed"):
+            conn.close()
+            self._send_json(
+                {
+                    "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
+                },
+                400,
+            )
+            return
+        if bk["status"] != "delivery_ready":
+            conn.close()
+            self._send_json(
+                {"error": f"Booking cannot be paid in current status '{bk['status']}'."},
+                400,
+            )
+            return
+
         st = cur.execute("SELECT subscription_tier FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
         if st and st["subscription_tier"] == "free":
             conn.close()
@@ -3279,7 +3346,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
             return
 
-        new_status = "confirmed" if bk["status"] == "requested" else bk["status"]
+        new_status = "checked_in" if bk["status"] == "requested" else bk["status"]
         cur.execute(
             """
             UPDATE bookings
@@ -3289,10 +3356,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             """,
             (new_status, booking_id),
         )
-        if new_status == "confirmed":
+        if new_status == "checked_in":
             cur.execute(
                 "UPDATE room_slots SET status = 'booked', blocked_reason = ? WHERE booking_id = ?",
-                (f"Confirmed Check-In ({expected_pin}): {bk['creator_project']}", booking_id),
+                (f"Checked In ({expected_pin}): {bk['creator_project']}", booking_id),
             )
         conn.commit()
         updated_bk = dict(cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone())
@@ -3351,6 +3418,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         else:
             new_estimated = int(bk["estimated_amount"])
 
+        next_status = "completed" if bk["status"] == "completed" else "delivery_ready"
+
         cur.execute(
             """
             UPDATE bookings
@@ -3361,7 +3430,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 handoff_voucher = ?,
                 overtime_notes = ?,
                 estimated_amount = ?,
-                final_bill_approved = 1
+                final_bill_approved = 1,
+                status = ?
             WHERE id = ?
             """,
             (
@@ -3372,6 +3442,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 voucher,
                 overtime_notes,
                 new_estimated,
+                next_status,
                 booking_id,
             ),
         )
@@ -3429,6 +3500,23 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Booking not found"}, 404)
             return
 
+        if bk["status"] in ("requested", "checked_in", "confirmed"):
+            conn.close()
+            self._send_json(
+                {
+                    "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
+                },
+                400,
+            )
+            return
+        if bk["status"] != "delivery_ready":
+            conn.close()
+            self._send_json(
+                {"error": f"Booking cannot be paid in current status '{bk['status']}'."},
+                400,
+            )
+            return
+
         studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
         is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
 
@@ -3471,11 +3559,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         if inv:
             pts_awarded = max(50, int(round(inv["total_amount"] / 50.0)))
+            token_paid = int(bk["token_amount"] or inv["advance_paid"] or 0)
             cur.execute(
                 """
                 UPDATE invoices
                 SET payment_status = 'paid',
-                    advance_paid = total_amount,
+                    advance_paid = ?,
                     balance_due = 0,
                     loyalty_points_awarded = ?,
                     paid_at = ?,
@@ -3485,7 +3574,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     paid_net_of_tds = ?
                 WHERE id = ?
                 """,
-                (pts_awarded, now_str, tds_rate, tds_amount, tds_pan, paid_net_of_tds, inv["id"]),
+                (token_paid, pts_awarded, now_str, tds_rate, tds_amount, tds_pan, paid_net_of_tds, inv["id"]),
             )
             inv_number = inv["invoice_number"]
         else:
@@ -3535,7 +3624,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     gst_pct,
                     gst_amount,
                     total_amount,
-                    total_amount,
+                    int(bk["token_amount"] or 0),
                     0,
                     "paid",
                     pts_awarded,
