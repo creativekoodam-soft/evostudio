@@ -747,7 +747,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
     }
     bk.checked_in = 1;
     if (bk.status === 'requested') {
-      bk.status = 'confirmed';
+      bk.status = 'checked_in';
     }
     saveLocalStore(state);
     return { ...state, updated_booking: bk };
@@ -756,6 +756,9 @@ function localEngineDispatch(endpoint, p, dateStr) {
   if (endpoint === '/api/bookings/configure-delivery') {
     const bk = state.bookings.find((b) => b.id === p.booking_id);
     if (!bk) throw new Error('Booking not found');
+    if (bk.status === 'requested') {
+      throw new Error('Cannot deliver output before client arrives and checks in.');
+    }
     if (p.delivery_mode) bk.delivery_mode = p.delivery_mode;
     if (p.delivery_file_label) bk.delivery_file_label = p.delivery_file_label;
     if (p.preview_url !== undefined) bk.preview_url = p.preview_url;
@@ -764,13 +767,21 @@ function localEngineDispatch(endpoint, p, dateStr) {
     if (!bk.handoff_voucher) {
       bk.handoff_voucher = generateStrongEvoPassphrase();
     }
+    const st = state.studios.find((s) => s.id === bk.studio_id);
+    const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
+    const tokenPaid = Number(bk.token_amount || 0);
     if (p.adjusted_total_amount !== undefined && p.adjusted_total_amount !== null) {
-      const adj = Math.max(0, Number(p.adjusted_total_amount));
+      const adj = Math.max(tokenPaid, Number(p.adjusted_total_amount));
       bk.estimated_amount = adj;
-      bk.subtotal_amount = adj;
-      bk.balance_due = Math.max(0, adj - (bk.advance_paid || 0));
+      bk.subtotal_amount = adj + Number(bk.discount_amount || 0);
+      bk.final_subtotal = adj;
+      bk.gst_amount = isGst ? Math.round(adj * 0.18) : 0;
+      bk.gross_total = adj + bk.gst_amount;
+      bk.remaining_balance = bk.status === 'completed' ? 0 : Math.max(0, bk.gross_total - tokenPaid);
+      bk.balance_due = bk.remaining_balance;
     }
     if (p.overtime_notes !== undefined) bk.overtime_notes = p.overtime_notes;
+    if (bk.status !== 'completed') bk.status = 'delivery_ready';
     saveLocalStore(state);
     return { ...state, updated_booking: bk };
   }
@@ -778,12 +789,33 @@ function localEngineDispatch(endpoint, p, dateStr) {
   if (endpoint === '/api/bookings/pay-balance') {
     const bk = state.bookings.find((b) => b.id === p.booking_id);
     if (!bk) throw new Error('Booking not found');
+    if (bk.status !== 'delivery_ready') {
+      throw new Error('Balance payment is locked until the studio delivers output & final bill (delivery_ready).');
+    }
     const st = state.studios.find((s) => s.id === bk.studio_id);
-    const remaining = Math.max(0, (bk.estimated_amount || 0) - (bk.advance_paid || 0));
+    const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
+    const finalSubtotal = Math.max(0, Number(bk.final_subtotal ?? bk.estimated_amount ?? 0));
+    const gstAmount = isGst ? Math.round(finalSubtotal * 0.18) : 0;
+    const grossTotal = finalSubtotal + gstAmount;
+    const tokenPaid = Number(bk.token_paid ?? bk.token_amount ?? 0);
+    const tdsRate = Number(p.tds_rate || 0);
+    const tdsAmount = tdsRate > 0 ? Math.round(finalSubtotal * tdsRate) : 0;
+    const remaining = Math.max(0, grossTotal - tokenPaid);
+    const netPayable = Math.max(0, remaining - tdsAmount);
 
     bk.status = 'completed';
-    bk.advance_paid = bk.estimated_amount;
+    bk.advance_paid = grossTotal;
+    bk.final_subtotal = finalSubtotal;
+    bk.gst_amount = gstAmount;
+    bk.gross_total = grossTotal;
+    bk.token_paid = tokenPaid;
+    bk.tds_rate = tdsRate;
+    bk.tds_amount = tdsAmount;
+    bk.tds_pan = p.tds_pan || null;
+    bk.paid_net_of_tds = tdsAmount > 0 ? 1 : 0;
+    bk.remaining_balance = 0;
     bk.balance_due = 0;
+    bk.kdm_key = bk.handoff_voucher;
 
     if (remaining > 0 && st) {
       state.token_payouts.unshift({
@@ -2558,6 +2590,59 @@ function renderStudioShowcasePage() {
 // ============================================================================
 // 4. CREATOR VIEW 2: BOOKING HISTORY, 90% IN-APP BALANCE PAY & STUDIO RATINGS
 // ============================================================================
+function getBookingFinancials(bk) {
+  const st = (APP_STATE.studios || []).find((s) => s.id === bk.studio_id);
+  const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
+  const finalSubtotal =
+    bk.final_subtotal !== undefined && bk.final_subtotal !== null
+      ? Number(bk.final_subtotal)
+      : Math.max(0, Number(bk.estimated_amount || 0));
+  const gstAmount =
+    bk.gst_amount !== undefined && bk.gst_amount !== null
+      ? Number(bk.gst_amount)
+      : isGst
+      ? Math.round(finalSubtotal * 0.18)
+      : 0;
+  const grossTotal =
+    bk.gross_total !== undefined && bk.gross_total !== null
+      ? Number(bk.gross_total)
+      : finalSubtotal + gstAmount;
+  const tokenPaid =
+    bk.token_paid !== undefined && bk.token_paid !== null
+      ? Number(bk.token_paid)
+      : Number(bk.token_amount || 0);
+  const tdsAmount = Number(bk.tds_amount || 0);
+  const isCompleted = bk.status === 'completed';
+  const remainingBalance =
+    bk.remaining_balance !== undefined && bk.remaining_balance !== null
+      ? Number(bk.remaining_balance)
+      : isCompleted
+      ? 0
+      : Math.max(0, grossTotal - tokenPaid);
+  const netPayable = Math.max(0, remainingBalance - tdsAmount);
+  return { isGst, finalSubtotal, gstAmount, grossTotal, tokenPaid, tdsAmount, remainingBalance, netPayable };
+}
+
+function getInvoiceFinancials(inv) {
+  const finalSubtotal = Math.max(0, Number(inv.subtotal || 0) - Number(inv.discount_amount || 0));
+  const gstAmount = Number(inv.gst_amount || 0);
+  const grossTotal =
+    inv.gross_total !== undefined && inv.gross_total !== null
+      ? Number(inv.gross_total)
+      : Number(inv.total_amount || finalSubtotal + gstAmount);
+  const tokenPaid =
+    inv.token_paid !== undefined && inv.token_paid !== null
+      ? Number(inv.token_paid)
+      : Number(inv.advance_paid || 0);
+  const tdsAmount = Number(inv.tds_amount || 0);
+  const netPayable =
+    inv.net_payable !== undefined && inv.net_payable !== null
+      ? Number(inv.net_payable)
+      : Math.max(0, grossTotal - tokenPaid - tdsAmount);
+  const isPaid = inv.payment_status === 'paid';
+  return { finalSubtotal, gstAmount, grossTotal, tokenPaid, tdsAmount, netPayable, isPaid };
+}
+
 function renderCreatorHistoryPage() {
   const container = document.getElementById('creatorHistoryContent');
   if (!container || !APP_STATE) return;
@@ -2586,16 +2671,49 @@ function renderCreatorHistoryPage() {
         ${APP_STATE.bookings
           .map((bk) => {
             const st = APP_STATE.studios.find((s) => s.id === bk.studio_id);
-            const tokenAmt = bk.token_amount || Math.round(bk.estimated_amount * 0.1);
-            const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
-            const isCompleted = bk.status === 'completed' || remBalance === 0;
-            const potentialPts = Math.max(50, Math.round(bk.estimated_amount / 50));
+            const { finalSubtotal, gstAmount, grossTotal, tokenPaid, tdsAmount, remainingBalance, netPayable } =
+              getBookingFinancials(bk);
+            const isCompleted = bk.status === 'completed';
+            const isDeliveryReady = bk.status === 'delivery_ready';
+            const isCheckedIn = bk.status === 'checked_in';
+            const isCancelled = bk.status === 'cancelled' || bk.status === 'no_show';
+            const potentialPts = Math.max(50, Math.round(grossTotal / 50));
             const mode = bk.delivery_mode || (bk.id === 'bk-102' ? 'browser_file' : bk.id === 'bk-103' ? 'physical_hdd' : 'cloud_link');
-            const voucher = bk.handoff_voucher || (bk.id === 'bk-102' ? 'EVO-4920' : bk.id === 'bk-103' ? 'EVO-7741' : 'EVO-8810');
+            const voucher = isCompleted ? (bk.kdm_key || bk.handoff_voucher || 'EVO-8810') : null;
             const fileLabel = bk.delivery_file_label || (bk.id === 'bk-102' ? 'MadrasNights_Ep3_24bit_WAV_Stems (4.2 GB)' : bk.id === 'bk-103' ? 'Veyil_4K_DI_ProRes4444_Master (310 GB on Client SSD)' : 'Kadaloram_Trailer_Atmos_7.1.4_Master (18.4 GB)');
+            const slotSummary = bk.slot_summary || `${bk.room_name ? bk.room_name + ' · ' : ''}${formatHourList(bk.slot_hours)}`;
 
             let methodBoxHtml = '';
-            if (mode === 'cloud_link') {
+            if (isCheckedIn) {
+              methodBoxHtml = `
+                <div style="margin-top:8px; padding:10px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <span style="font-size:0.74rem; font-weight:800; color:#047857;">
+                      ✓ Checked In · Session In Progress
+                    </span>
+                    <span class="tag" style="background:#fff; color:#047857; border-color:#a7f3d0; font-weight:700;">
+                      Output & Final Bill Pending Studio Delivery
+                    </span>
+                  </div>
+                  <div style="font-size:0.72rem; color:#065f46; margin-top:4px;">
+                    Your session is underway. Watermarked preview and final balance payment will unlock once the studio delivers output.
+                  </div>
+                </div>
+              `;
+            } else if (bk.status === 'requested' || bk.status === 'confirmed') {
+              methodBoxHtml = `
+                <div style="margin-top:8px; padding:10px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <span style="font-size:0.72rem; font-weight:700; color:var(--text-secondary);">
+                      ⏳ Awaiting Studio Arrival Check-In
+                    </span>
+                    <span class="tag" style="background:#fff; font-weight:700; color:var(--text-secondary);">
+                      Pay-to-Release Gate Locked
+                    </span>
+                  </div>
+                </div>
+              `;
+            } else if (!isCancelled && mode === 'cloud_link') {
               methodBoxHtml = `
                 <div style="margin-top:8px; padding:10px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
@@ -2603,7 +2721,7 @@ function renderCreatorHistoryPage() {
                       ☁️ Method 1: Cloud Master Link (Google Drive / Frame.io)
                     </span>
                     <span class="tag" style="background:#fff; font-weight:700; color:${isCompleted ? '#047857' : '#b45309'};">
-                      ${isCompleted ? t('master_link_active', '✓ Master Link Active') : t('pending_90', 'Pending 90% Completion')}
+                      ${isCompleted ? t('master_link_active', '✓ Master Link Unlocked') : '🔒 Pay Balance to Unlock Master Link'}
                     </span>
                   </div>
                   <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
@@ -2612,51 +2730,75 @@ function renderCreatorHistoryPage() {
                       ${t('watch_preview', '▶ Watch Watermarked Preview')}
                     </a>
                     ${
-                      isCompleted
-                        ? `<a href="${escapeHtml(bk.master_url || 'https://drive.google.com')}" target="_blank" rel="noopener" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;">
+                      isCompleted && bk.master_url
+                        ? `<a href="${escapeHtml(bk.master_url)}" target="_blank" rel="noopener" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;">
                             ${t('download_master', '⬇ Download Master Output →')}
                           </a>`
-                        : `<button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
-                            Pay 90% (₹${remBalance.toLocaleString('en-IN')}) to Activate Master Link →
+                        : isDeliveryReady
+                        ? `<button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
+                            Pay Balance (₹${remainingBalance.toLocaleString('en-IN')}) to Unlock Master Link →
                           </button>`
+                        : ''
                     }
                   </div>
                 </div>
               `;
-            } else if (mode === 'browser_file') {
+            } else if (!isCancelled && mode === 'browser_file') {
               methodBoxHtml = `
                 <div style="margin-top:8px; padding:10px; border-radius:10px; background:#f5f3ff; border:1px solid #ddd6fe;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                     <span style="font-size:0.7rem; font-weight:800; color:#6d28d9; text-transform:uppercase;">
-                      📦 Studio Package + 14-Char Release Key
+                      📦 Studio Package + KDM Release Key
                     </span>
                     <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#6d28d9'};">
-                      Key: ${isCompleted ? voucher : 'EVO-••••-••••-••'}
+                      KDM Key: ${isCompleted && voucher ? escapeHtml(voucher) : 'EVO-••••-••••-••'}
                     </span>
                   </div>
                   <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
-                    <button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem; background:#fff; border-color:#c4b5fd; color:#5b21b6; font-weight:700;" onclick="openDeliverySimulatorModal('${bk.id}')">
-                      🔑 ${isCompleted ? `View 14-Char Key (${voucher})` : 'Verify Key / Settle Final Bill →'}
-                    </button>
+                    ${
+                      isDeliveryReady && bk.preview_url
+                        ? `<a href="${escapeHtml(bk.preview_url)}" target="_blank" rel="noopener" class="btn btn-ghost" style="padding:4px 9px; font-size:0.72rem; background:#fff;">
+                            ${t('watch_preview', '▶ Watch Watermarked Preview')}
+                          </a>`
+                        : ''
+                    }
+                    ${
+                      isCompleted
+                        ? `<button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="openDeliverySimulatorModal('${bk.id}')">
+                            🔑 View KDM Key (${escapeHtml(voucher)})
+                          </button>`
+                        : isDeliveryReady
+                        ? `<button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
+                            Pay Balance (₹${remainingBalance.toLocaleString('en-IN')}) to Unlock KDM Key →
+                          </button>`
+                        : ''
+                    }
                   </div>
                 </div>
               `;
-            } else {
+            } else if (!isCancelled) {
               methodBoxHtml = `
                 <div style="margin-top:8px; padding:10px; border-radius:10px; background:#fffbeb; border:1px solid #fde68a;">
                   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                     <span style="font-size:0.7rem; font-weight:800; color:#b45309; text-transform:uppercase;">
-                      💽 Physical SSD Handoff · Counter QR / 14-Char Key
+                      💽 Physical SSD Handoff · Counter QR / KDM Key
                     </span>
                     <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#b45309'};">
-                      SSD Key: ${isCompleted ? voucher : 'EVO-••••-••••-••'}
+                      KDM Key: ${isCompleted && voucher ? escapeHtml(voucher) : 'EVO-••••-••••-••'}
                     </span>
                   </div>
                   <div style="font-size:0.76rem; font-weight:700; margin-top:4px;">${escapeHtml(fileLabel)}</div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                    ${
+                      isDeliveryReady && bk.preview_url
+                        ? `<a href="${escapeHtml(bk.preview_url)}" target="_blank" rel="noopener" class="btn btn-ghost" style="padding:4px 9px; font-size:0.72rem; background:#fff;">
+                            ${t('watch_preview', '▶ Watch Watermarked Preview')}
+                          </a>`
+                        : ''
+                    }
                     <button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.72rem; background:#fff; border-color:#fcd34d; color:#92400e; font-weight:700;" onclick="openDeliverySimulatorModal('${bk.id}')">
-                      💽 ${isCompleted ? `View SSD Key (${voucher})` : 'Open SSD Handoff & Counter QR →'}
+                      💽 ${isCompleted ? `View KDM Key (${escapeHtml(voucher)})` : 'Open SSD Handoff & Counter QR →'}
                     </button>
                   </div>
                 </div>
@@ -2669,7 +2811,7 @@ function renderCreatorHistoryPage() {
                   <div style="flex:1; min-width:0;">
                     <div style="font-weight:700; font-size:0.88rem;">
                       ${escapeHtml(bk.creator_project)}
-                      <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isCompleted ? 'var(--brand)' : 'var(--gold)'};">${bk.status}</span>
+                      <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isCompleted ? 'var(--brand)' : isCheckedIn ? '#047857' : 'var(--gold)'};">${bk.status}</span>
                       ${
                         bk.evotrap_locked && !isCompleted
                           ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:monospace;">${t('evotrap_locked', '🔒 EvoTrap Locked')} (${bk.evotrap_file_count || 1} files)</span>`
@@ -2677,14 +2819,14 @@ function renderCreatorHistoryPage() {
                       }
                     </div>
                     <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
-                      ${escapeHtml(st?.name || '')} · ${escapeHtml(bk.room_name)}
+                      ${escapeHtml(st?.name || '')}${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                     </div>
                     <div style="font-size:0.74rem; color:var(--text-secondary);">
-                      Date: ${bk.booking_date} · Slots: ${formatHourList(bk.slot_hours)} · #${bk.booking_code}
+                      Date: ${bk.booking_date} · ${escapeHtml(slotSummary)} · #${bk.booking_code}
                     </div>
                     <div style="margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                       ${
-                        bk.checked_in || isCompleted
+                        bk.checked_in || isCheckedIn || isDeliveryReady || isCompleted
                           ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
                               ${t('verified_checkin', '✓ Studio Arrival Verified')} (PIN ${escapeHtml(bk.check_in_pin || '7492')})
                             </span>`
@@ -2699,19 +2841,21 @@ function renderCreatorHistoryPage() {
                     <div style="font-size:0.74rem; color:var(--brand); font-weight:600; margin-top:4px;">
                       ${
                         isCompleted
-                          ? `✓ 100% Paid in App (₹${bk.estimated_amount.toLocaleString('en-IN')}) · Work Completed`
-                          : `10% Token Paid: ₹${tokenAmt.toLocaleString('en-IN')} · Remaining 90% Balance: ₹${remBalance.toLocaleString('en-IN')}`
+                          ? `✓ 100% Settled (Gross: ₹${grossTotal.toLocaleString('en-IN')}${tdsAmount > 0 ? ` · TDS: -₹${tdsAmount.toLocaleString('en-IN')}` : ''}) · Master & KDM Unlocked`
+                          : `Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}`
                       }
                     </div>
                   </div>
                   <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
-                    <div style="font-weight:800; font-size:0.92rem;">₹${bk.estimated_amount.toLocaleString('en-IN')}</div>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <div style="font-weight:800; font-size:0.92rem;">₹${grossTotal.toLocaleString('en-IN')}</div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                       ${
-                        !isCompleted && bk.status !== 'cancelled' && bk.status !== 'no_show'
+                        isDeliveryReady
                           ? `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${bk.id}')">
-                              Pay 90% (₹${remBalance.toLocaleString('en-IN')}) & Earn +${potentialPts}★
+                              Pay Balance (₹${remainingBalance.toLocaleString('en-IN')}) & Earn +${potentialPts}★
                             </button>`
+                          : isCheckedIn
+                          ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">✓ Checked In · Session In Progress</span>`
                           : ''
                       }
                       <button class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openRateStudioModal('${bk.studio_id}', '${bk.id}')">
@@ -2731,7 +2875,9 @@ function renderCreatorHistoryPage() {
         <h2 style="font-size:0.98rem; font-weight:700; margin-bottom:12px;">Studio Tax Invoices (${APP_STATE.invoices.length})</h2>
         ${APP_STATE.invoices
           .map((inv) => {
-            const isPaid = inv.payment_status === 'paid';
+            const { grossTotal, tokenPaid, tdsAmount, netPayable, isPaid } = getInvoiceFinancials(inv);
+            const linkedBk = APP_STATE.bookings.find((b) => b.id === inv.booking_id);
+            const canPayInApp = !isPaid && linkedBk && linkedBk.status === 'delivery_ready';
             return `
               <div class="row-item">
                 <div>
@@ -2743,12 +2889,12 @@ function renderCreatorHistoryPage() {
                     ${escapeHtml(inv.project_title)} · ${escapeHtml(inv.room_name)}
                   </div>
                   <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
-                    Total: ₹${inv.total_amount.toLocaleString('en-IN')} · Paid: ₹${inv.advance_paid.toLocaleString('en-IN')} · Due: ₹${inv.balance_due.toLocaleString('en-IN')}
+                    Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')}${tdsAmount > 0 ? ` · TDS: ₹${tdsAmount.toLocaleString('en-IN')}` : ''} · ${isPaid ? `Net Settled: ₹${netPayable.toLocaleString('en-IN')}` : `Net Payable: ₹${netPayable.toLocaleString('en-IN')}`}
                   </div>
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                   ${
-                    !isPaid && inv.booking_id
+                    canPayInApp
                       ? `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openPayBalanceModal('${inv.booking_id}')">
                           Pay Balance in App
                         </button>`
@@ -2864,9 +3010,10 @@ function openDeliverySimulatorModal(bookingId) {
   const bk = APP_STATE.bookings.find((b) => b.id === bookingId) || APP_STATE.bookings[0];
   if (!bk) return;
 
-  const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
-  const isPaid = bk.status === 'completed' || remBalance === 0;
-  const voucher = bk.handoff_voucher || 'EVO-4920-3P8Q-5M';
+  const { remainingBalance } = getBookingFinancials(bk);
+  const isPaid = bk.status === 'completed';
+  const canPay = bk.status === 'delivery_ready';
+  const voucher = isPaid ? (bk.kdm_key || bk.handoff_voucher || 'EVO-4920-3P8Q-5M') : null;
   const isSSD = bk.delivery_mode === 'physical_hdd';
 
   const body = document.getElementById('deliverOutputModalBody') || document.getElementById('invoicePrintContent');
@@ -2879,7 +3026,7 @@ function openDeliverySimulatorModal(bookingId) {
           ${isSSD ? '💽 Physical SSD Counter QR or 14-Char Key Handoff' : '📦 Cloud / WhatsApp Package + 14-Char Release Key'}
         </span>
         <span class="tag" style="background:#fff; font-weight:800; color:${isPaid ? '#047857' : '#b45309'};">
-          ${isPaid ? '✓ Final Bill Settled' : `Final Balance Due: ₹${remBalance.toLocaleString('en-IN')}`}
+          ${isPaid ? '✓ Final Bill Settled' : `Final Balance Due: ₹${remainingBalance.toLocaleString('en-IN')}`}
         </span>
       </div>
       <div style="font-weight:800; font-size:0.9rem; margin-top:4px;">
@@ -2919,7 +3066,7 @@ function openDeliverySimulatorModal(bookingId) {
               </button>
             </div>`
           : `<div style="padding:10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:0.8rem; color:#92400e;">
-              ⏳ <strong>Held on Server Until Final Bill Settlement:</strong> <code>EVO-••••-••••-••</code> — Settle the final balance (<strong>₹${remBalance.toLocaleString('en-IN')}</strong>) to release the key.
+              ⏳ <strong>Held on Server Until Final Bill Settlement:</strong> <code>EVO-••••-••••-••</code> — Settle the final balance (<strong>₹${remainingBalance.toLocaleString('en-IN')}</strong>) to release the key.
             </div>`
       }
     </div>
@@ -2953,9 +3100,9 @@ function openDeliverySimulatorModal(bookingId) {
         </button>
       </div>
       ${
-        !isPaid
+        canPay
           ? `<button type="button" class="btn btn-emerald" onclick="closeModal('deliverOutputModal'); openPayBalanceModal('${bk.id}');">
-              Pay Final Bill (₹${remBalance.toLocaleString('en-IN')}) Now →
+              Pay Final Bill (₹${remainingBalance.toLocaleString('en-IN')}) Now →
             </button>`
           : `<button type="button" class="btn btn-ghost" onclick="closeModal('deliverOutputModal')">Done</button>`
       }
@@ -3031,7 +3178,7 @@ async function verifyStudioCheckInPin(bookingId, inputElId) {
       APP_STATE = res;
     } else {
       bk.checked_in = 1;
-      if (bk.status === 'requested') bk.status = 'confirmed';
+      if (bk.status === 'requested') bk.status = 'checked_in';
       saveLocalStore(APP_STATE);
     }
     renderAll();
@@ -3054,8 +3201,8 @@ function renderDeliverOutputModalBody(bookingId) {
     bk.handoff_voucher = generateStrongEvoPassphrase();
   }
   const voucher = bk.handoff_voucher;
-  const remBalance = Math.max(0, bk.estimated_amount - bk.advance_paid);
-  const isCheckedIn = Boolean(bk.checked_in || bk.status === 'completed');
+  const { isGst, finalSubtotal, gstAmount, grossTotal, tokenPaid, remainingBalance } = getBookingFinancials(bk);
+  const isCheckedIn = Boolean(bk.checked_in || bk.status === 'checked_in' || bk.status === 'delivery_ready' || bk.status === 'completed');
 
   body.innerHTML = `
     <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:12px; padding:10px 12px;">
@@ -3082,7 +3229,7 @@ function renderDeliverOutputModalBody(bookingId) {
         }
       </div>
       <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
-        Client: <strong>${escapeHtml(bk.creator_name)}</strong> · 10% Token Paid: ₹${bk.advance_paid.toLocaleString('en-IN')} · Current Balance Due: <strong style="color:var(--brand);">₹${remBalance.toLocaleString('en-IN')}</strong>
+        Client: <strong>${escapeHtml(bk.creator_name)}</strong> · Gross Total: <strong>₹${grossTotal.toLocaleString('en-IN')}</strong> (${isGst ? 'incl. 18% GST' : '0% GST'}) · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance Due: <strong style="color:var(--brand);">₹${remainingBalance.toLocaleString('en-IN')}</strong>
       </div>
     </div>
 
@@ -3093,13 +3240,16 @@ function renderDeliverOutputModalBody(bookingId) {
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Final Total Session Value (₹)</label>
-          <input type="number" id="delivFinalBillInput" class="field" value="${bk.estimated_amount}" style="background:#fff; font-weight:800;" />
+          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Final Taxable Subtotal (₹, excl. GST)</label>
+          <input type="number" id="delivFinalBillInput" class="field" value="${finalSubtotal}" style="background:#fff; font-weight:800;" />
         </div>
         <div>
           <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Overtime / Final Bill Note</label>
-          <input type="text" id="delivOvertimeNote" class="field" value="${escapeHtml(bk.notes || 'Standard call sheet hours')}" style="background:#fff;" />
+          <input type="text" id="delivOvertimeNote" class="field" value="${escapeHtml(bk.overtime_notes || bk.notes || 'Standard call sheet hours')}" style="background:#fff;" />
         </div>
+      </div>
+      <div style="font-size:0.71rem; color:#92400e; margin-top:6px;">
+        Current Breakdown: Subtotal ₹${finalSubtotal.toLocaleString('en-IN')} + ${isGst ? `18% GST ₹${gstAmount.toLocaleString('en-IN')}` : '0% GST'} = Gross ₹${grossTotal.toLocaleString('en-IN')}
       </div>
     </div>
 
@@ -3122,7 +3272,7 @@ function renderDeliverOutputModalBody(bookingId) {
       <div style="font-size:0.74rem; color:#cbd5e1; margin-bottom:6px;">
         ${
           bk.evotrap_locked
-            ? `Encrypted .evotrap package generated with 20-char KDM key <code style="color:#6ee7b7; font-family:monospace; font-weight:800;">${escapeHtml(voucher)}</code>. Client balance: <strong>₹${remBalance.toLocaleString('en-IN')}</strong>. Original master files untouched.`
+            ? `Encrypted .evotrap package generated with 20-char KDM key <code style="color:#6ee7b7; font-family:monospace; font-weight:800;">${escapeHtml(voucher)}</code>. Client balance: <strong>₹${remainingBalance.toLocaleString('en-IN')}</strong>. Original master files untouched.`
             : `Non-destructively export to client SSD with AES-256-GCM. Original master files remain 100% untouched:`
         }
       </div>
@@ -3265,13 +3415,9 @@ function openPayBalanceModal(bookingId) {
   const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
   if (!bk) return;
   const st = APP_STATE.studios.find((s) => s.id === bk.studio_id);
-  const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
-
-  const subtotal = (bk.subtotal_amount || bk.estimated_amount) - (bk.discount_amount || 0);
-  const gstAmount = isGst ? Math.round(subtotal * 0.18) : 0;
-  const grandTotal = subtotal + gstAmount;
-  const tokenPaid = bk.advance_paid || 0;
-  const balanceBeforeTds = Math.max(0, grandTotal - tokenPaid);
+  const { isGst, finalSubtotal: subtotal, gstAmount, grossTotal: grandTotal, tokenPaid, remainingBalance: balanceBeforeTds } =
+    getBookingFinancials(bk);
+  const slotSummary = bk.slot_summary || `${bk.room_name ? bk.room_name + ' · ' : ''}${formatHourList(bk.slot_hours)}`;
   const ptsToEarn = Math.max(50, Math.round(grandTotal / 50));
   ACTIVE_STAR_RATING = 5;
 
@@ -3329,8 +3475,15 @@ function openPayBalanceModal(bookingId) {
     <div class="card-box" style="background:var(--surface-2); box-shadow:none; margin-bottom:14px;">
       <div style="font-weight:800; font-size:0.94rem;">${escapeHtml(st?.name || 'Studio Session')} — ${escapeHtml(bk.room_name)}</div>
       <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
-        Project: <strong>${escapeHtml(bk.creator_project)}</strong> · ${bk.booking_date} (${formatHourList(bk.slot_hours)})
+        Project: <strong>${escapeHtml(bk.creator_project)}</strong> · ${bk.booking_date} (${escapeHtml(slotSummary)})
       </div>
+      ${
+        bk.overtime_notes
+          ? `<div style="font-size:0.72rem; color:#92400e; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:4px 8px; margin-top:6px;">
+              <strong>Overtime / Billing Note:</strong> ${escapeHtml(bk.overtime_notes)}
+            </div>`
+          : ''
+      }
       <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:0.8rem;">
         <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
           <span style="color:var(--text-secondary);">Taxable Session Subtotal</span>
@@ -3873,8 +4026,11 @@ function renderStudioOSPage() {
           ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No bookings yet for this facility.</p>`
           : studioBookings
               .map((bk) => {
-                const tokenAmt = bk.token_amount || Math.round(bk.estimated_amount * 0.1);
-                const isCheckedIn = Boolean(bk.checked_in || bk.status === 'completed');
+                const { finalSubtotal, gstAmount, grossTotal, tokenPaid, remainingBalance } = getBookingFinancials(bk);
+                const isCheckedIn = Boolean(
+                  bk.checked_in || bk.status === 'checked_in' || bk.status === 'delivery_ready' || bk.status === 'completed'
+                );
+                const slotSummary = bk.slot_summary || `${bk.room_name ? bk.room_name + ' · ' : ''}${formatHourList(bk.slot_hours)}`;
                 return `
                   <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
@@ -3894,10 +4050,10 @@ function renderStudioOSPage() {
                           }
                         </div>
                         <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
-                          ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)}) · ${escapeHtml(bk.room_name)}
+                          ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                         </div>
                         <div style="font-size:0.72rem; color:var(--text-secondary);">
-                          Date: <strong>${bk.booking_date}</strong> · Mode: <strong>${escapeHtml(bk.shift_name || (bk.booking_mode === 'shift' ? 'Shift' : 'Hourly'))}</strong> · Slots: ${formatHourList(bk.slot_hours)} · #${bk.booking_code}
+                          Date: <strong>${bk.booking_date}</strong> · ${escapeHtml(slotSummary)} · #${bk.booking_code}
                         </div>
                         ${
                           bk.engineer_name
@@ -3907,7 +4063,7 @@ function renderStudioOSPage() {
                             : ''
                         }
                         <div style="font-size:0.72rem; color:var(--brand); font-weight:600; margin-top:2px;">
-                          Paid in App: ₹${bk.advance_paid.toLocaleString('en-IN')} / ₹${bk.estimated_amount.toLocaleString('en-IN')} (10% Token: ₹${tokenAmt.toLocaleString('en-IN')})
+                          Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
                         </div>
                       </div>
                       <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -3916,23 +4072,26 @@ function renderStudioOSPage() {
                             ? `<button class="btn btn-ghost" style="font-size:0.7rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Upgrade ₹999</button>`
                             : bk.status === 'requested'
                             ? `
-                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'confirmed')">${t('confirm', 'Confirm')}</button>
-                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('deliver_output', '🎬 Deliver Output')}</button>
-                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
+                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="document.getElementById('rowCheckInPin_${bk.id}')?.focus()">Verify Check-In</button>
                             ${!isCheckedIn ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'no_show')">${t('no_show', 'No-Show')}</button>` : ''}
                           `
-                            : bk.status === 'confirmed'
+                            : bk.status === 'checked_in' || bk.status === 'confirmed'
                             ? `
-                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('deliver_output', '🎬 Deliver Output')}</button>
+                            <button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">Deliver Output &amp; Bill</button>
                             <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openCreateInvoiceModal('${bk.id}')">${t('invoice', 'Invoice')}</button>
-                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
-                            ${!isCheckedIn ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingStatus('${bk.id}', 'no_show')">${t('no_show', 'No-Show')}</button>` : ''}
                           `
-                            : `
+                            : bk.status === 'delivery_ready'
+                            ? `
+                            <span class="tag" style="background:#fffbeb; color:#b45309; border-color:#fde68a; font-weight:700; padding:5px 10px;">⏳ Awaiting Creator Payment</span>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">Edit Output / Bill</button>
+                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
+                          `
+                            : bk.status === 'completed'
+                            ? `
+                            <span class="pill-open" style="font-size:0.68rem;">✓ Paid &amp; Released</span>
                             <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openDeliverOutputModal('${bk.id}')">${t('output_settings', '🎬 Output Settings')}</button>
-                            <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentPreviewLink('${bk.id}')" title="Send WhatsApp Payment & Preview link to Creator">📲 ${t('wa_payment_preview', 'WhatsApp Payment & Preview Link')}</button>
-                            <span class="pill-open" style="font-size:0.68rem;">${t('completed_badge', 'Completed ✓')}</span>
                           `
+                            : `<span class="tag" style="text-transform:uppercase;">${bk.status}</span>`
                         }
                       </div>
                     </div>
@@ -3986,22 +4145,22 @@ function renderStudioOSPage() {
           ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No invoices issued yet.</p>`
           : studioInvoices
               .map((inv) => {
-                const isPaid = inv.payment_status === 'paid';
+                const { grossTotal, tokenPaid, tdsAmount, netPayable, isPaid } = getInvoiceFinancials(inv);
                 const waMsg = encodeURIComponent(
-                  `Invoice ${inv.invoice_number} from ${inv.studio_name}\nProject: ${inv.project_title}\nTotal: ₹${inv.total_amount} (Paid: ₹${inv.advance_paid} · Balance Due: ₹${inv.balance_due})`
+                  `Invoice ${inv.invoice_number} from ${inv.studio_name}\nProject: ${inv.project_title}\nGross: ₹${grossTotal} (Token Paid: ₹${tokenPaid}${tdsAmount > 0 ? ` · TDS: ₹${tdsAmount}` : ''} · Net Payable: ₹${netPayable})`
                 );
                 return `
                   <div class="row-item">
                     <div style="flex:1; min-width:0;">
                       <div style="font-weight:700; font-size:0.86rem;">
-                        ${inv.invoice_number} — ₹${inv.total_amount.toLocaleString('en-IN')}
+                        ${inv.invoice_number} — ₹${grossTotal.toLocaleString('en-IN')}
                         <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isPaid ? 'var(--brand)' : 'var(--gold)'};">${inv.payment_status}</span>
                       </div>
                       <div style="font-size:0.74rem; color:var(--text-secondary);">
                         ${escapeHtml(inv.client_name)} · ${escapeHtml(inv.project_title)}
                       </div>
                       <div style="font-size:0.72rem; color:var(--text-secondary);">
-                        Paid: ₹${inv.advance_paid.toLocaleString('en-IN')} · Due: ₹${inv.balance_due.toLocaleString('en-IN')}
+                        Token Paid: ₹${tokenPaid.toLocaleString('en-IN')}${tdsAmount > 0 ? ` · TDS: ₹${tdsAmount.toLocaleString('en-IN')}` : ''} · ${isPaid ? `Net Settled: ₹${netPayable.toLocaleString('en-IN')}` : `Net Payable: ₹${netPayable.toLocaleString('en-IN')}`}
                       </div>
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -4359,6 +4518,8 @@ function renderAdminOSPage() {
         ${bookings
           .map((bk) => {
             const st = studios.find((s) => s.id === bk.studio_id);
+            const { grossTotal, tokenPaid, remainingBalance } = getBookingFinancials(bk);
+            const slotSummary = bk.slot_summary || `${bk.room_name ? bk.room_name + ' · ' : ''}${formatHourList(bk.slot_hours)}`;
             return `
               <div class="row-item">
                 <div>
@@ -4367,10 +4528,10 @@ function renderAdminOSPage() {
                     <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
                   </div>
                   <div style="font-size:0.74rem; color:var(--text-secondary);">
-                    ${escapeHtml(st?.name || '')} · ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})
+                    ${escapeHtml(st?.name || '')}${bk.room_name ? ` · ${escapeHtml(bk.room_name)}` : ''} · ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})
                   </div>
                   <div style="font-size:0.72rem; color:var(--brand); font-weight:600;">
-                    Date: ${bk.booking_date} · Paid: ₹${bk.advance_paid.toLocaleString('en-IN')} / ₹${bk.estimated_amount.toLocaleString('en-IN')}
+                    Date: ${bk.booking_date} · ${escapeHtml(slotSummary)} · Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
                   </div>
                 </div>
               </div>
@@ -4990,7 +5151,8 @@ function openPrintableInvoice(invoiceId) {
   const inv = APP_STATE.invoices.find((i) => i.id === invoiceId);
   if (!inv) return;
 
-  const isBillOfSupply = inv.is_bill_of_supply === 1 || inv.gst_amount === 0 || !inv.gst_amount;
+  const { finalSubtotal, gstAmount, grossTotal, tokenPaid, tdsAmount, netPayable, isPaid } = getInvoiceFinancials(inv);
+  const isBillOfSupply = inv.is_bill_of_supply === 1 || gstAmount === 0;
   const docTitle = isBillOfSupply ? 'BILL OF SUPPLY (NON-GST)' : 'TAX INVOICE';
   const gstinDisplay = inv.studio_gstin ? escapeHtml(inv.studio_gstin) : (isBillOfSupply ? 'Unregistered Under GST Act' : '33AABCE1122K1Z5');
 
@@ -5015,8 +5177,8 @@ function openPrintableInvoice(invoiceId) {
 
     <table style="width:100%; border-collapse:collapse; margin-bottom:16px; font-size:0.86rem;">
       <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:8px 0;">Session Charges (Base Taxable Subtotal)</td>
-        <td style="padding:8px 0; text-align:right;">₹${inv.subtotal.toLocaleString('en-IN')}</td>
+        <td style="padding:8px 0;">Session Charges (Before Discount)</td>
+        <td style="padding:8px 0; text-align:right;">₹${(inv.subtotal || 0).toLocaleString('en-IN')}</td>
       </tr>
       ${
         inv.discount_amount > 0
@@ -5026,29 +5188,33 @@ function openPrintableInvoice(invoiceId) {
             </tr>`
           : ''
       }
+      <tr style="border-bottom:1px solid var(--border); font-weight:600;">
+        <td style="padding:8px 0;">Final Taxable Subtotal</td>
+        <td style="padding:8px 0; text-align:right;">₹${finalSubtotal.toLocaleString('en-IN')}</td>
+      </tr>
       <tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:8px 0;">${isBillOfSupply ? 'GST (0% — Non-GST Studio / Bill of Supply)' : `GST (${inv.gst_percentage}%)`}</td>
-        <td style="padding:8px 0; text-align:right;">₹${(inv.gst_amount || 0).toLocaleString('en-IN')}</td>
+        <td style="padding:8px 0;">${isBillOfSupply ? 'GST (0% — Non-GST Studio / Bill of Supply)' : `GST (${inv.gst_percentage || 18}%)`}</td>
+        <td style="padding:8px 0; text-align:right;">₹${gstAmount.toLocaleString('en-IN')}</td>
       </tr>
       <tr style="border-bottom:1px solid var(--border); font-weight:700; font-size:0.98rem;">
-        <td style="padding:10px 0;">Total Session Amount</td>
-        <td style="padding:10px 0; text-align:right;">₹${inv.total_amount.toLocaleString('en-IN')}</td>
+        <td style="padding:10px 0;">Gross Total Session Amount</td>
+        <td style="padding:10px 0; text-align:right;">₹${grossTotal.toLocaleString('en-IN')}</td>
       </tr>
       <tr>
         <td style="padding:6px 0; color:var(--text-secondary);">Less: 10% Confirmation Token Paid via Escrow</td>
-        <td style="padding:6px 0; text-align:right;">-₹${(inv.advance_paid > 0 ? (inv.payment_status === 'paid' ? Math.round(inv.total_amount * 0.1) : inv.advance_paid) : 0).toLocaleString('en-IN')}</td>
+        <td style="padding:6px 0; text-align:right;">-₹${tokenPaid.toLocaleString('en-IN')}</td>
       </tr>
       ${
-        inv.tds_amount > 0
+        tdsAmount > 0
           ? `<tr style="color:#d97706;">
-              <td style="padding:6px 0;">Less: Corporate TDS Withheld (${(inv.tds_rate * 100).toFixed(0)}% Sec 194C/J - PAN ${escapeHtml(inv.tds_pan || 'N/A')})</td>
-              <td style="padding:6px 0; text-align:right;">-₹${inv.tds_amount.toLocaleString('en-IN')}</td>
+              <td style="padding:6px 0;">Less: Corporate TDS Withheld (${((inv.tds_rate || 0) * 100).toFixed(0)}% Sec 194C/J - PAN ${escapeHtml(inv.tds_pan || 'N/A')})</td>
+              <td style="padding:6px 0; text-align:right;">-₹${tdsAmount.toLocaleString('en-IN')}</td>
             </tr>`
           : ''
       }
       <tr style="font-weight:700; border-top:1px solid var(--border);">
-        <td style="padding:8px 0;">Balance Due</td>
-        <td style="padding:8px 0; text-align:right;">₹${inv.balance_due.toLocaleString('en-IN')} (${inv.payment_status.toUpperCase()})</td>
+        <td style="padding:8px 0;">${isPaid ? 'Net Settled (Balance Due: ₹0)' : 'Net Payable Balance'}</td>
+        <td style="padding:8px 0; text-align:right;">₹${netPayable.toLocaleString('en-IN')} (${inv.payment_status.toUpperCase()})</td>
       </tr>
     </table>
 
