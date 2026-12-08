@@ -3293,15 +3293,6 @@ function renderDeliverOutputModalBody(bookingId) {
           <label>Master Download URL (Locked Until Paid)</label>
           <input type="text" id="delivMasterUrl" class="field" value="${escapeHtml(bk.master_url || '')}" placeholder="https://drive.google.com/..." />
         </div>
-        <div class="form-row">
-          <label>Release Key</label>
-          <div style="display:flex; gap:6px;">
-            <input type="text" id="delivVoucherInput" class="field mono-num" value="${escapeHtml(voucher)}" readonly style="font-weight:800; background:var(--surface-2); color:#047857;" />
-            <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
-              📋 Copy Key
-            </button>
-          </div>
-        </div>
       `
         : `
         <div class="card-box" style="background:var(--surface-2); border:1px solid var(--border); box-shadow:none; margin-bottom:12px; padding:12px;">

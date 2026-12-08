@@ -4,12 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#FFFFFF" />
+  <meta name="theme-color" content="#F5F7FA" />
   <title>Evostudio Admin — Founder Back-Office & SaaS Command Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body style="background:var(--bg-subtle);">
+<body>
   <!-- ========================================================================
        1. STANDALONE INTERNAL ADMIN OTP LOGIN (admin.evostudio.in)
        ======================================================================== -->
@@ -55,12 +58,12 @@
        2. STANDALONE FOUNDER ADMIN CONSOLE SHELL (Working Upper Menu + Modern SaaS UI)
        ======================================================================== -->
   <div id="adminConsoleShell" style="display:none;">
-    <header class="app-header" style="background:#ffffff;">
+    <header class="app-header">
       <div class="header-left" style="flex-wrap:wrap; gap:14px;">
         <div style="display:flex; align-items:center; gap:8px; cursor:pointer;" onclick="switchAdminSubtab('overview')">
           <img src="icon.svg" alt="Evostudio" class="brand-logo-svg" />
           <span style="font-weight:800; font-size:1.1rem;">Evostudio</span>
-          <span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">Founder OS</span>
+          <span class="tag" style="background:var(--brand-soft); color:var(--brand); border-color:var(--brand-border); font-weight:700;">Founder OS</span>
         </div>
 
         <nav class="nav-links admin-nav-links" id="adminTopNav">
