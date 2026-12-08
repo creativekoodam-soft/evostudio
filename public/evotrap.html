@@ -3,8 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#F5F7FA" />
   <meta name="robots" content="noindex, nofollow" />
   <title>EvoTrap — Copy-on-Export AES-256-GCM Deliverable Locker | Evostudio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <style>
     .evotrap-container {
@@ -95,12 +99,13 @@
       flex: 1;
     }
     .key-display {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 1.2rem;
       font-weight: 700;
       letter-spacing: 1px;
       background: var(--surface-2);
-      border: 1px dashed var(--border);
+      border: 1px dashed var(--border-hover);
       padding: 12px 16px;
       border-radius: var(--radius-md);
       color: var(--text);
@@ -129,7 +134,7 @@
       background: var(--rose);
     }
     .status-toast.success {
-      background: var(--brand);
+      background: var(--emerald);
     }
     @keyframes fadeIn {
       from { opacity: 0; transform: translateY(8px); }
@@ -170,7 +175,7 @@
         <div>
           <h1 style="font-size: 1.35rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 8px;">
             EvoTrap Desktop
-            <span class="badge badge-emerald" style="font-size: 0.7rem;">Copy-on-Export AES-256-GCM</span>
+            <span class="badge badge-ember" style="font-size: 0.7rem;">Copy-on-Export AES-256-GCM</span>
           </h1>
           <p style="font-size: 0.82rem; color: var(--text-muted); margin: 2px 0 0;">
             Non-Destructive Cinema Deliverable Packaging & 20-Char KDM Key Escrow
@@ -185,7 +190,7 @@
     </header>
 
     <!-- Client / Producer Unlock Header Banner -->
-    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:16px; padding:10px 14px; border-radius:var(--radius-md); background:#f8fafc; border:1px solid var(--border);">
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:16px; padding:10px 14px; border-radius:var(--radius-md); background:var(--surface); backdrop-filter:blur(12px); border:1px solid var(--border);">
       <span style="font-size:0.86rem; font-weight:700; color:var(--text);">
         🔓 Client / Producer — Decrypt &amp; Unlock Deliverables
       </span>
@@ -197,13 +202,13 @@
     <!-- UNLOCK FOLDER & SINGLE FILE -->
     <div class="tab-pane active" id="paneUnlock">
       <!-- ZERO-INSTALL CHROME/EDGE BROWSER UNLOCK -->
-      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 2px solid var(--brand-border); background: #ffffff; margin-bottom: 24px;">
+      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1.5px solid var(--brand-border); background: var(--surface); backdrop-filter: blur(12px); margin-bottom: 24px;">
         <div style="margin-bottom: 18px;">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <h2 style="font-size: 1.15rem; font-weight: 700; margin: 0; color: var(--text);">
               🌐 Zero-Install Browser Unlock (Chrome / Edge)
             </h2>
-            <span class="badge badge-emerald" style="font-size: 0.72rem;">AES-256-GCM Decryption</span>
+            <span class="badge badge-ember" style="font-size: 0.72rem;">AES-256-GCM Decryption</span>
           </div>
           <p style="font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5; margin-top: 6px;">
             Unlock master deliverables directly in Google Chrome or Microsoft Edge with zero installation.
@@ -284,11 +289,11 @@
               </div>
               <div class="meta-item">
                 <small>Booking Code</small>
-                <strong id="browserBookingCode">-</strong>
+                <strong id="browserBookingCode" class="mono-num">-</strong>
               </div>
               <div class="meta-item">
                 <small>Balance Due</small>
-                <strong id="browserBalanceDue" style="color: var(--brand);">-</strong>
+                <strong id="browserBalanceDue" class="mono-num" style="color: var(--brand);">-</strong>
               </div>
             </div>
 
@@ -312,7 +317,7 @@
           <!-- Browser Unlock Actions -->
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
             <!-- Auto-Unlock in Browser -->
-            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: #ffffff;">
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: var(--surface); backdrop-filter: blur(12px);">
               <h3 style="font-size: 0.92rem; font-weight: 700; margin-bottom: 4px;">Method 1: Auto-Unlock</h3>
               <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 12px;">
                 Queries Evostudio server for session payment completion and decrypts directly in Chrome.
@@ -323,13 +328,13 @@
             </div>
 
             <!-- Manual 20-char Key Unlock in Browser -->
-            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: #ffffff;">
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: var(--surface); backdrop-filter: blur(12px);">
               <h3 style="font-size: 0.92rem; font-weight: 700; margin-bottom: 4px;">Method 2: 20-Char Key</h3>
               <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 8px;">
                 Decrypts all nested <code style="background:var(--surface-2); padding:1px 4px; border-radius:3px;">.evotrap</code> files into <code style="background:var(--surface-2); padding:1px 4px; border-radius:3px;">&lt;cleanedFolderName&gt;/</code> with AES-256-GCM.
               </p>
               <div style="display: flex; gap: 6px;">
-                <input type="text" id="browserKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: monospace; text-transform: uppercase;" />
+                <input type="text" id="browserKeyInput" class="input mono-num" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: var(--font-mono); text-transform: uppercase;" />
                 <button class="btn btn-primary" type="button" id="btnBrowserKeyUnlock" onclick="browserKeyUnlock()" style="padding: 8px 12px; font-size: 0.82rem; white-space: nowrap;">
                   🔓 Unlock
                 </button>
@@ -343,8 +348,8 @@
               <span class="badge badge-emerald" id="browserUnlockStatusBadge">✓ RESTORED COMPLETELY</span>
               <span id="browserUnlockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
             </div>
-            <div style="background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 14px 16px;">
-              <strong style="font-size: 0.85rem; color: var(--brand); display: block; margin-bottom: 4px;" id="browserUnlockResultTitle">
+            <div style="background: var(--emerald-bg); border: 1px solid var(--emerald-border); border-radius: var(--radius-md); padding: 14px 16px;">
+              <strong style="font-size: 0.85rem; color: #047857; display: block; margin-bottom: 4px;" id="browserUnlockResultTitle">
                 ✓ Restored Clean Master Files!
               </strong>
               <p style="font-size: 0.8rem; color: var(--text); margin: 0; line-height: 1.45;" id="browserUnlockResultDesc">
@@ -374,21 +379,21 @@
             </div>
             <div class="form-group" style="margin-bottom: 14px;">
               <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
-              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
+              <input type="text" id="singleFileKeyInput" class="input mono-num" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: var(--font-mono); text-transform: uppercase;" />
             </div>
             <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
               🔓 Decrypt &amp; Download Clean File
             </button>
           </div>
-          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
-            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
+          <div id="singleUnlockResultArea" style="display: none; background: var(--emerald-bg); border: 1px solid var(--emerald-border); border-radius: var(--radius-md); padding: 12px 14px;">
+            <strong style="font-size: 0.84rem; color: #047857; display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
             <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
           </div>
         </div>
       </div>
 
       <!-- DESKTOP SERVER UNLOCK (SAFARI / FIREFOX / NATIVE FINDER) -->
-      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1px solid var(--border);">
+      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1px solid var(--border); background: var(--surface); backdrop-filter: blur(12px);">
         <div style="margin-bottom: 20px;">
           <h2 style="font-size: 1.05rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px;">
             🖥️ Method B: Local Desktop Server Unlock
@@ -430,17 +435,17 @@
               </div>
               <div class="meta-item">
                 <small>Booking Code</small>
-                <strong id="inspectBookingCode">-</strong>
+                <strong id="inspectBookingCode" class="mono-num">-</strong>
               </div>
               <div class="meta-item">
                 <small>Balance Due</small>
-                <strong id="inspectBalanceDue" style="color: var(--brand);">-</strong>
+                <strong id="inspectBalanceDue" class="mono-num" style="color: var(--brand);">-</strong>
               </div>
             </div>
 
             <!-- Server Unlock Actions -->
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
-              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: #ffffff;">
+              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: var(--surface); backdrop-filter: blur(12px);">
                 <h4 style="font-size: 0.88rem; font-weight: 700; margin-bottom: 4px;">Server Auto-Unlock</h4>
                 <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 10px;">
                   Unlocks automatically once final payment is verified on the local Evostudio server.
@@ -450,13 +455,13 @@
                 </button>
               </div>
 
-              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: #ffffff;">
+              <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; background: var(--surface); backdrop-filter: blur(12px);">
                 <h4 style="font-size: 0.88rem; font-weight: 700; margin-bottom: 4px;">Unlock with 20-Char Key</h4>
                 <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;">
                   Enter the 20-character KDM key received via invoice receipt or SMS.
                 </p>
                 <div style="display: flex; gap: 6px;">
-                  <input type="text" id="serverKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: monospace; text-transform: uppercase;" />
+                  <input type="text" id="serverKeyInput" class="input mono-num" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: var(--font-mono); text-transform: uppercase;" />
                   <button class="btn btn-primary" type="button" onclick="unlockFolderServer(document.getElementById('serverKeyInput').value.trim())" style="padding: 6px 12px; font-size: 0.82rem; white-space: nowrap;">
                     🔓 Unlock
                   </button>
@@ -494,14 +499,14 @@
             </div>
             <div class="form-group" style="margin-bottom: 14px;">
               <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
-              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
+              <input type="text" id="singleFileKeyInput" class="input mono-num" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: var(--font-mono); text-transform: uppercase;" />
             </div>
             <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
               🔓 Decrypt &amp; Download Clean File
             </button>
           </div>
-          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
-            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
+          <div id="singleUnlockResultArea" style="display: none; background: var(--emerald-bg); border: 1px solid var(--emerald-border); border-radius: var(--radius-md); padding: 12px 14px;">
+            <strong style="font-size: 0.84rem; color: #047857; display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
             <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
           </div>
         </div>

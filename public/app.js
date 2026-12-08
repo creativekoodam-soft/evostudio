@@ -2075,7 +2075,7 @@ function renderExploreDirectory() {
           <div class="bms-poster-card" onclick="openStudioShowcaseBySlug('${st.slug}')">
             <div class="bms-poster-img-wrap">
               <img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />
-              ${idx < 2 ? `<span class="bms-promoted-tag">PROMOTED</span>` : `<span class="bms-promoted-tag" style="background:#059669;">VERIFIED</span>`}
+              ${idx < 2 ? `<span class="bms-promoted-tag">PROMOTED</span>` : `<span class="bms-promoted-tag" style="background:#EA580C;">VERIFIED</span>`}
               <span class="bms-open-tag" style="${noSlotsToday ? 'color:#fbbf24;' : ''}">${noSlotsToday ? '● Booked Today · Next Day Open' : `● ${st.total_available_slots} slots open`}</span>
             </div>
             <div class="bms-poster-stats">
@@ -2750,7 +2750,7 @@ function renderCreatorHistoryPage() {
                     <span style="font-size:0.7rem; font-weight:800; color:#6d28d9; text-transform:uppercase;">
                       📦 Studio Package + KDM Release Key
                     </span>
-                    <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#6d28d9'};">
+                    <span class="tag" style="background:#fff; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:800; color:${isCompleted ? '#047857' : '#6d28d9'};">
                       KDM Key: ${isCompleted && voucher ? escapeHtml(voucher) : 'EVO-••••-••••-••'}
                     </span>
                   </div>
@@ -2784,7 +2784,7 @@ function renderCreatorHistoryPage() {
                     <span style="font-size:0.7rem; font-weight:800; color:#b45309; text-transform:uppercase;">
                       💽 Physical SSD Handoff · Counter QR / KDM Key
                     </span>
-                    <span class="tag" style="background:#fff; font-family:monospace; font-weight:800; color:${isCompleted ? '#047857' : '#b45309'};">
+                    <span class="tag" style="background:#fff; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:800; color:${isCompleted ? '#047857' : '#b45309'};">
                       KDM Key: ${isCompleted && voucher ? escapeHtml(voucher) : 'EVO-••••-••••-••'}
                     </span>
                   </div>
@@ -2811,10 +2811,10 @@ function renderCreatorHistoryPage() {
                   <div style="flex:1; min-width:0;">
                     <div style="font-weight:700; font-size:0.88rem;">
                       ${escapeHtml(bk.creator_project)}
-                      <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isCompleted ? 'var(--brand)' : isCheckedIn ? '#047857' : 'var(--gold)'};">${bk.status}</span>
+                      <span class="tag" style="margin-left:4px; text-transform:uppercase; color:${isCompleted ? '#047857' : isCheckedIn ? '#047857' : 'var(--gold)'};">${bk.status}</span>
                       ${
                         bk.evotrap_locked && !isCompleted
-                          ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:monospace;">${t('evotrap_locked', '🔒 EvoTrap Locked')} (${bk.evotrap_file_count || 1} files)</span>`
+                          ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">${t('evotrap_locked', '🔒 EvoTrap Locked')} (${bk.evotrap_file_count || 1} files)</span>`
                           : ''
                       }
                     </div>
@@ -2822,23 +2822,23 @@ function renderCreatorHistoryPage() {
                       ${escapeHtml(st?.name || '')}${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                     </div>
                     <div style="font-size:0.74rem; color:var(--text-secondary);">
-                      Date: ${bk.booking_date} · ${escapeHtml(slotSummary)} · #${bk.booking_code}
+                      Date: ${bk.booking_date} · ${escapeHtml(slotSummary)} · <span class="mono-num">#${bk.booking_code}</span>
                     </div>
                     <div style="margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                       ${
                         bk.checked_in || isCheckedIn || isDeliveryReady || isCompleted
                           ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
-                              ${t('verified_checkin', '✓ Studio Arrival Verified')} (PIN ${escapeHtml(bk.check_in_pin || '7492')})
+                              ${t('verified_checkin', '✓ Studio Arrival Verified')} (PIN <span class="mono-num">${escapeHtml(bk.check_in_pin || '7492')}</span>)
                             </span>`
                           : `<span class="tag" style="background:#eff6ff; color:#1d4ed8; border-color:#93c5fd; font-weight:800;">
-                              ${t('checkin_pin_label', '📍 Studio Arrival Check-In PIN:')} <strong style="font-family:monospace; font-size:0.82rem; margin-left:3px;">${escapeHtml(bk.check_in_pin || '7492')}</strong> ${t('checkin_pin_desc', '(Share at studio desk to start session)')}
+                              ${t('checkin_pin_label', '📍 Studio Arrival Check-In PIN:')} <strong class="mono-num" style="font-size:0.82rem; margin-left:3px;">${escapeHtml(bk.check_in_pin || '7492')}</strong> ${t('checkin_pin_desc', '(Share at studio desk to start session)')}
                             </span>
                             <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem; color:#047857; background:#fff; border-color:#a7f3d0; font-weight:700;" onclick="sendCheckInPinViaWhatsApp('${bk.id}')">
                               ${t('send_pin_wa', '📲 Send Check-In PIN via WhatsApp')}
                             </button>`
                       }
                     </div>
-                    <div style="font-size:0.74rem; color:var(--brand); font-weight:600; margin-top:4px;">
+                    <div class="mono-num" style="font-size:0.74rem; color:var(--brand); font-weight:600; margin-top:4px;">
                       ${
                         isCompleted
                           ? `✓ 100% Settled (Gross: ₹${grossTotal.toLocaleString('en-IN')}${tdsAmount > 0 ? ` · TDS: -₹${tdsAmount.toLocaleString('en-IN')}` : ''}) · Master & KDM Unlocked`
@@ -2847,7 +2847,7 @@ function renderCreatorHistoryPage() {
                     </div>
                   </div>
                   <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
-                    <div style="font-weight:800; font-size:0.92rem;">₹${grossTotal.toLocaleString('en-IN')}</div>
+                    <div class="mono-num" style="font-weight:800; font-size:0.92rem;">₹${grossTotal.toLocaleString('en-IN')}</div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                       ${
                         isDeliveryReady
@@ -3060,7 +3060,7 @@ function openDeliverySimulatorModal(bookingId) {
           ? `<div style="padding:10px; border-radius:8px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:0.8rem; color:#065f46; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
               <div>
                 ✅ <strong>Final Bill Settled!</strong> App-Generated 14-Char Key:
-                <span style="font-family:monospace; font-size:0.95rem; font-weight:800; background:#fff; padding:2px 8px; border-radius:6px; margin-left:4px; border:1px solid #6ee7b7;">${voucher}</span>
+                <span class="mono-num" style="font-size:0.95rem; font-weight:800; background:#fff; padding:2px 8px; border-radius:6px; margin-left:4px; border:1px solid #6ee7b7;">${voucher}</span>
               </div>
               <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem; background:#fff;" onclick="copyGeneratedVoucher('${voucher}')">
                 Copy Key
@@ -3081,7 +3081,7 @@ function openDeliverySimulatorModal(bookingId) {
           class="field"
           value="${isPaid ? voucher : ''}"
           placeholder="Try typing EVO-1111 before paying, or pay to auto-fill!"
-          style="font-family:monospace; font-weight:800; font-size:0.9rem;"
+          style="font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:800; font-size:0.9rem;"
         />
         <button type="button" class="btn btn-emerald" onclick="verifySimulatorVoucher('${bk.id}')">
           Verify →
@@ -3129,7 +3129,7 @@ function verifySimulatorVoucher(bookingId) {
         <div style="margin-bottom:6px;">
           <strong>${escapeHtml(bk.delivery_file_label)}</strong> is verified and ready for your NLE / DAW timeline.
         </div>
-        <div style="font-family:monospace; font-size:0.74rem; background:#fff; padding:8px; border-radius:6px; border:1px solid #a7f3d0;">
+        <div style="font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-size:0.74rem; background:#fff; padding:8px; border-radius:6px; border:1px solid #a7f3d0;">
           Manifest #${bk.booking_code} · 24-bit WAV / 4K ProRes 4444 Checksum OK
         </div>
       </div>
@@ -3223,7 +3223,7 @@ function renderDeliverOutputModalBody(bookingId) {
                   class="field"
                   maxlength="4"
                   placeholder="4-Digit PIN"
-                  style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:monospace; font-weight:800; text-align:center;"
+                  style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:800; text-align:center;"
                 />
                 <button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem;" onclick="verifyStudioCheckInPin('${bk.id}', 'modalCheckInPin_${bk.id}')">
                   Verify Check-In
@@ -3296,7 +3296,7 @@ function renderDeliverOutputModalBody(bookingId) {
         <div class="form-row">
           <label>Release Key</label>
           <div style="display:flex; gap:6px;">
-            <input type="text" id="delivVoucherInput" class="field" value="${escapeHtml(voucher)}" readonly style="font-family:monospace; font-weight:800; background:var(--surface-2); color:#047857;" />
+            <input type="text" id="delivVoucherInput" class="field mono-num" value="${escapeHtml(voucher)}" readonly style="font-weight:800; background:var(--surface-2); color:#047857;" />
             <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
               📋 Copy Key
             </button>
@@ -3322,7 +3322,7 @@ function renderDeliverOutputModalBody(bookingId) {
               <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem;" onclick="evoTrapModalPickSource('${bk.id}')">
                 📁 Pick Source Master Folder
               </button>
-              <div id="evoTrapModalSourceName" style="font-size:0.7rem; color:#047857; margin-top:4px; font-family:monospace; word-break:break-all;">
+              <div id="evoTrapModalSourceName" style="font-size:0.7rem; color:#047857; margin-top:4px; font-family:var(--font-mono); font-variant-numeric:tabular-nums; word-break:break-all;">
                 ${evoTrapModalSourceHandle ? `✓ ${escapeHtml(evoTrapModalSourceHandle.name)}` : 'Not selected'}
               </div>
             </div>
@@ -3331,7 +3331,7 @@ function renderDeliverOutputModalBody(bookingId) {
               <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem;" onclick="evoTrapModalPickDest('${bk.id}')">
                 💾 Pick Client Drive / Pen Drive
               </button>
-              <div id="evoTrapModalDestName" style="font-size:0.7rem; color:var(--brand); margin-top:4px; font-family:monospace; word-break:break-all;">
+              <div id="evoTrapModalDestName" style="font-size:0.7rem; color:var(--brand); margin-top:4px; font-family:var(--font-mono); font-variant-numeric:tabular-nums; word-break:break-all;">
                 ${
                   evoTrapModalDestHandle
                     ? `✓ ${escapeHtml(evoTrapModalDestHandle.name)}/${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '<folder>_evotrap'}/`
@@ -3355,7 +3355,7 @@ function renderDeliverOutputModalBody(bookingId) {
         <div class="form-row">
           <label>20-Char Unlock Key</label>
           <div style="display:flex; gap:6px;">
-            <input type="text" id="delivVoucherInput" class="field" value="${escapeHtml(voucher)}" readonly style="font-family:monospace; font-weight:800; background:var(--surface-2); color:#047857;" />
+            <input type="text" id="delivVoucherInput" class="field mono-num" value="${escapeHtml(voucher)}" readonly style="font-weight:800; background:var(--surface-2); color:#047857;" />
             <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
               📋 Copy Key
             </button>
@@ -3895,7 +3895,7 @@ function openPayBalanceModal(bookingId) {
             class="field"
             maxlength="10"
             placeholder="e.g. AABCM1234K"
-            style="text-transform:uppercase; font-family:monospace; font-weight:700; font-size:0.82rem;"
+            style="text-transform:uppercase; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:700; font-size:0.82rem;"
           />
         </div>
         <div style="font-size:0.7rem; color:var(--text-secondary); margin-top:4px;">
@@ -3916,11 +3916,11 @@ function openPayBalanceModal(bookingId) {
       <div style="background:#ffffff; border-radius:8px; padding:10px; font-size:0.78rem; border:1px solid #bfdbfe;">
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
           <span style="color:var(--text-secondary);">Virtual Account Number:</span>
-          <strong style="font-family:monospace; letter-spacing:0.04em;">EVO2026${bk.booking_code.replace(/[^A-Za-z0-9]/g, '')}</strong>
+          <strong style="font-family:var(--font-mono); font-variant-numeric:tabular-nums; letter-spacing:0.04em;">EVO2026${bk.booking_code.replace(/[^A-Za-z0-9]/g, '')}</strong>
         </div>
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
           <span style="color:var(--text-secondary);">IFSC Code:</span>
-          <strong style="font-family:monospace;">YESB0CMSNOC</strong>
+          <strong style="font-family:var(--font-mono); font-variant-numeric:tabular-nums;">YESB0CMSNOC</strong>
         </div>
         <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
           <span style="color:var(--text-secondary);">Beneficiary Name:</span>
@@ -4408,7 +4408,7 @@ function renderStudioOSPage() {
                           }
                           ${
                             bk.evotrap_locked && bk.status !== 'completed'
-                              ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:monospace;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
+                              ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
                               : ''
                           }
                         </div>
@@ -4416,7 +4416,7 @@ function renderStudioOSPage() {
                           ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                         </div>
                         <div style="font-size:0.72rem; color:var(--text-secondary);">
-                          Date: <strong>${bk.booking_date}</strong> · ${escapeHtml(slotSummary)} · #${bk.booking_code}
+                          Date: <strong>${bk.booking_date}</strong> · ${escapeHtml(slotSummary)} · <span class="mono-num">#${bk.booking_code}</span>
                         </div>
                         ${
                           bk.engineer_name
@@ -4425,7 +4425,7 @@ function renderStudioOSPage() {
                               </div>`
                             : ''
                         }
-                        <div style="font-size:0.72rem; color:var(--brand); font-weight:600; margin-top:2px;">
+                        <div class="mono-num" style="font-size:0.72rem; color:var(--brand); font-weight:600; margin-top:2px;">
                           Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
                         </div>
                       </div>
@@ -4472,7 +4472,7 @@ function renderStudioOSPage() {
                                 class="field"
                                 maxlength="4"
                                 placeholder="4-Digit PIN"
-                                style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:monospace; font-weight:800; text-align:center; background:#fff;"
+                                style="width:105px; padding:4px 8px; font-size:0.76rem; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:800; text-align:center; background:#fff;"
                               />
                               <button type="button" class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="verifyStudioCheckInPin('${bk.id}', 'rowCheckInPin_${bk.id}')">
                                 ${t('checkin_verify_btn', 'Verify Check-In →')}
@@ -4749,7 +4749,7 @@ function renderAdminOSPage() {
                     <div style="font-weight:800; font-size:0.88rem;">${escapeHtml(st.name)}</div>
                     <div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(st.locality)} · ★ ${st.rating} (${st.review_count})</div>
                   </div>
-                  <span class="tag" style="background:${isPro ? '#ecfdf5' : '#fef3c7'}; color:${isPro ? '#047857' : '#92400e'}; border-color:${isPro ? '#a7f3d0' : '#f59e0b'};">
+                  <span class="tag" style="background:${isPro ? 'var(--brand-soft)' : '#fef3c7'}; color:${isPro ? 'var(--brand)' : '#92400e'}; border-color:${isPro ? 'var(--brand-border)' : '#f59e0b'};">
                     ${isPro ? 'Pro ₹999' : `Free (${st.monthly_bookings_count || 0}/10)`}
                   </span>
                 </div>
@@ -5627,7 +5627,7 @@ function openStudioTaxProfileModal(studioId) {
         maxlength="15"
         value="${escapeHtml(st.gstin || '')}"
         placeholder="33AABCS8821M1Z5"
-        style="text-transform:uppercase; font-family:monospace; font-weight:700;"
+        style="text-transform:uppercase; font-family:var(--font-mono); font-variant-numeric:tabular-nums; font-weight:700;"
       />
       <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:4px;">
         Must start with state code '33' for Tamil Nadu.

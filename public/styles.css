@@ -1,44 +1,51 @@
 :root {
-  /* Light Theme with Evostudio Brand Colours (BMS-Inspired Clean Architecture) */
-  --bg: #ffffff;
-  --bg-subtle: #f4f6f9;
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --surface-3: #e2e8f0;
-  --border: #e2e8f0;
-  --border-hover: #cbd5e1;
-  --text: #0f172a;
+  /* Emberglass Design System (Unified with Flutter Mobile App) */
+  --bg: #F5F7FA;
+  --bg-subtle: #EEF2F6;
+  --surface: rgba(255, 255, 255, 0.92);
+  --surface-solid: #ffffff;
+  --surface-2: #F1F5F9;
+  --surface-3: #E2E8F0;
+  --border: rgba(15, 23, 42, 0.08);
+  --border-hover: rgba(15, 23, 42, 0.16);
+  --text: #0F172A;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #64748B;
 
-  /* Brand Palette: Evo Emerald + Cinema Rose Accent + EvoClub Gold */
-  --brand: #059669;
-  --brand-light: #10b981;
-  --brand-soft: #ecfdf5;
-  --brand-border: #a7f3d0;
+  /* Brand Palette: Ember Primary + Semantic Emerald + EvoClub Gold */
+  --brand: #DC2626;
+  --brand-light: #F97316;
+  --brand-accent: #EA580C;
+  --brand-gradient: linear-gradient(135deg, #F97316, #DC2626);
+  --brand-gradient-hover: linear-gradient(135deg, #EA580C, #B91C1C);
+  --brand-soft: #FFF1EE;
+  --brand-border: rgba(220, 38, 38, 0.22);
 
-  --rose: #e11d48;
-  --rose-soft: #fff1f2;
+  --rose: #DC2626;
+  --rose-soft: #FFF1EE;
 
-  --gold: #d97706;
-  --gold-bg: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
-  --gold-border: #f59e0b;
+  --gold: #D97706;
+  --gold-bg: linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%);
+  --gold-border: #F59E0B;
 
+  /* Semantic Positive Status (Strictly for Checked In, Settled, Open) */
   --emerald: #059669;
-  --emerald-bg: #ecfdf5;
-  --emerald-border: #6ee7b7;
+  --emerald-bg: #ECFDF5;
+  --emerald-border: #6EE7B7;
 
-  --amber: #d97706;
-  --amber-bg: #fffbeb;
-  --amber-border: #fcd34d;
+  --amber: #D97706;
+  --amber-bg: #FFFBEB;
+  --amber-border: #FCD34D;
 
-  --danger: #e11d48;
-  --radius-sm: 10px;
-  --radius-md: 14px;
+  --danger: #DC2626;
+  --radius-sm: 12px;
+  --radius-md: 16px;
   --radius-lg: 20px;
-  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-floating: 0 10px 30px rgba(15, 23, 42, 0.14);
+  --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07);
+  --shadow-floating: 0 12px 32px rgba(15, 23, 42, 0.12);
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 *,
@@ -50,13 +57,25 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", sans-serif;
-  background-color: var(--bg);
+  font-family: var(--font-sans);
+  background:
+    radial-gradient(900px 520px at 88% -8%, rgba(249, 115, 22, 0.09), transparent 60%),
+    radial-gradient(760px 460px at 8% 14%, rgba(220, 38, 38, 0.05), transparent 55%),
+    #F5F7FA;
+  background-attachment: fixed;
   color: var(--text);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
   overflow-x: hidden;
+}
+
+.mono-num,
+.price-from strong,
+.admin-kpi-val,
+.url-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Prevent any grid or flex child from expanding past its parent track width */
@@ -319,9 +338,10 @@ body.mobile-sim-active .auth-quote h2 {
 .auth-box {
   width: 100%;
   max-width: 420px;
-  background: #ffffff;
+  background: var(--surface);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   padding: 18px 16px;
   box-shadow: var(--shadow-md);
 }
@@ -387,8 +407,8 @@ body.mobile-sim-active .auth-quote h2 {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
   padding: 12px 24px;
   display: flex;
@@ -492,6 +512,7 @@ body.mobile-sim-active .bms-headline {
 .nav-item.active {
   color: var(--brand);
   background: var(--brand-soft);
+  border: 1px solid var(--brand-border);
   font-weight: 700;
 }
 
@@ -652,13 +673,13 @@ body.mobile-sim-active .mobile-bottom-nav {
 }
 
 .mob-tab.active {
-  background: #e2e8f0;
-  color: var(--text);
+  background: var(--brand-soft);
+  color: var(--brand);
   font-weight: 700;
 }
 
 .mob-tab.active svg {
-  stroke: var(--rose);
+  stroke: var(--brand);
 }
 
 .mob-tab svg {
@@ -697,8 +718,8 @@ body.mobile-sim-active .mobile-bottom-nav {
 }
 
 .bms-category-pill {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
+  background: var(--surface);
+  border: 1px solid var(--border);
   color: var(--text);
   padding: 6px 13px;
   border-radius: 999px;
@@ -712,9 +733,10 @@ body.mobile-sim-active .mobile-bottom-nav {
 }
 
 .bms-category-pill.active {
-  background: var(--text);
-  border-color: var(--text);
+  background: var(--brand-gradient);
+  border-color: transparent;
   color: #ffffff;
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22);
 }
 
 .bms-section-row {
@@ -794,7 +816,7 @@ body.mobile-sim-active .mobile-bottom-nav {
   position: absolute;
   top: 8px;
   right: 8px;
-  background: var(--rose);
+  background: var(--brand-gradient);
   color: #ffffff;
   font-size: 0.56rem;
   font-weight: 800;
@@ -913,9 +935,9 @@ body.mobile-sim-active .mobile-bottom-nav {
 }
 
 .cal-day-btn {
-  background: #ffffff;
+  background: var(--surface);
   border: 1.5px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 7px 10px;
   min-width: 68px;
   text-align: center;
@@ -930,15 +952,15 @@ body.mobile-sim-active .cal-day-btn {
 }
 
 .cal-day-btn:hover {
-  border-color: var(--brand);
+  border-color: var(--brand-light);
   background: var(--brand-soft);
 }
 
 .cal-day-btn.active {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-gradient);
+  border-color: transparent;
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(5, 150, 105, 0.25);
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.25);
 }
 
 .cal-day-dow {
@@ -1012,7 +1034,8 @@ body.mobile-sim-active .directory-grid {
 }
 
 .studio-card {
-  background: #ffffff;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -1252,7 +1275,8 @@ body.mobile-sim-active .gallery-side {
 }
 
 .suite-card {
-  background: #ffffff;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px;
@@ -1332,10 +1356,10 @@ body.mobile-sim-active .slot-matrix {
 }
 
 .slot-cell.selected {
-  background: #10b981;
-  border-color: #059669;
+  background: var(--brand-gradient);
+  border-color: var(--brand);
   color: #ffffff;
-  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3);
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.28);
 }
 
 .slot-cell.hold {
@@ -1391,11 +1415,12 @@ body.mobile-sim-active .slot-matrix {
 .admin-bar-fill {
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, #059669 0%, #10b981 100%);
+  background: linear-gradient(90deg, #F97316 0%, #DC2626 100%);
 }
 
 .admin-kpi-card {
-  background: #ffffff;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 15px;
@@ -1454,13 +1479,20 @@ body.mobile-sim-active .slot-matrix {
   background: #1e293b;
 }
 
-.btn-emerald {
-  background: var(--brand);
+.btn-emerald,
+.btn-ember,
+.btn-primary {
+  background: var(--brand-gradient);
   color: #ffffff;
+  border: none;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.2);
 }
 
-.btn-emerald:hover {
-  background: #047857;
+.btn-emerald:hover,
+.btn-ember:hover,
+.btn-primary:hover {
+  background: var(--brand-gradient-hover);
+  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.28);
 }
 
 .btn-rose {
@@ -1468,14 +1500,64 @@ body.mobile-sim-active .slot-matrix {
   color: #ffffff;
 }
 
-.btn-ghost {
-  background: #ffffff;
-  border-color: #cbd5e1;
+.btn-ghost,
+.btn-outline {
+  background: var(--surface);
+  border-color: var(--border-hover);
   color: var(--text);
 }
 
-.btn-ghost:hover {
+.btn-ghost:hover,
+.btn-outline:hover {
   background: var(--surface-2);
+}
+
+.btn-secondary {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+
+.badge-emerald {
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+  color: #047857;
+}
+
+.badge-rose,
+.badge-ember {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--brand);
+}
+
+.input {
+  background: var(--surface);
+  border: 1px solid var(--border-hover);
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--brand);
 }
 
 .btn-danger-ghost {
@@ -1534,7 +1616,8 @@ body.mobile-sim-active .grid-4 {
 }
 
 .card-box {
-  background: #ffffff;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 15px;
