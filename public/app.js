@@ -3288,10 +3288,10 @@ function renderDeliverOutputModalBody(bookingId) {
         </button>
       </div>
       <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-        <span style="font-size:0.7rem; color:#94a3b8;">Prefer GUI with native Finder picker?</span>
-        <button type="button" class="btn btn-emerald" style="padding:4px 10px; font-size:0.72rem; display:inline-flex; align-items:center; gap:6px; border-radius:6px; font-weight:700;" onclick="openEvoTrapDesktopUI('${bk.id}')">
-          🚀 Open EvoTrap Desktop UI →
-        </button>
+        <span style="font-size:0.7rem; color:#94a3b8;">Client / Producer unlock portal:</span>
+        <a href="/evotrap.html?booking=${encodeURIComponent(bk.id)}" target="_blank" rel="noopener" style="font-size:0.72rem; color:#38bdf8; text-decoration:underline; font-weight:600;">
+          🔓 Client Unlock Page (/evotrap.html) ↗
+        </a>
       </div>
     </div>
 
@@ -3344,6 +3344,48 @@ function renderDeliverOutputModalBody(bookingId) {
             }
           </div>
         </div>
+        ${
+          mode === 'browser_file' || mode === 'evotrap_aes'
+            ? `
+            <div class="card-box" style="background:#0f172a; border:1px solid #334155; box-shadow:none; margin-bottom:12px; padding:12px; color:#f8fafc;">
+              <div style="font-size:0.76rem; font-weight:800; color:#38bdf8; text-transform:uppercase; margin-bottom:6px;">
+                🌐 Browser AES-256-GCM Copy-on-Export (No Install)
+              </div>
+              <div style="font-size:0.72rem; color:#cbd5e1; margin-bottom:10px;">
+                Non-destructively encrypts your master folder into <code style="color:#6ee7b7;">&lt;folder&gt;_evotrap/</code> on the client's SSD/pen drive using the 20-char KDM key above. Original master files are never modified.
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+                <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:8px;">
+                  <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:4px; font-weight:700;">1. SOURCE MASTER FOLDER</div>
+                  <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem; background:#1e293b; color:#f8fafc; border-color:#334155;" onclick="evoTrapModalPickSource('${bk.id}')">
+                    📁 Pick Source Master Folder
+                  </button>
+                  <div id="evoTrapModalSourceName" style="font-size:0.7rem; color:#34d399; margin-top:4px; font-family:monospace; word-break:break-all;">
+                    ${evoTrapModalSourceHandle ? `✓ ${escapeHtml(evoTrapModalSourceHandle.name)}` : 'Not selected'}
+                  </div>
+                </div>
+                <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:8px;">
+                  <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:4px; font-weight:700;">2. CLIENT SSD / PEN DRIVE</div>
+                  <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem; background:#1e293b; color:#f8fafc; border-color:#334155;" onclick="evoTrapModalPickDest('${bk.id}')">
+                    💾 Pick Client SSD / Pen Drive
+                  </button>
+                  <div id="evoTrapModalDestName" style="font-size:0.7rem; color:#38bdf8; margin-top:4px; font-family:monospace; word-break:break-all;">
+                    ${
+                      evoTrapModalDestHandle
+                        ? `✓ ${escapeHtml(evoTrapModalDestHandle.name)}/${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '<folder>_evotrap'}/`
+                        : 'Will create <folder>_evotrap/ inside'
+                    }
+                  </div>
+                </div>
+              </div>
+              <button type="button" id="btnEvoTrapModalExport" class="btn btn-emerald" style="width:100%; padding:8px 12px; font-size:0.78rem; font-weight:800;" onclick="evoTrapModalExportAndLock('${bk.id}')">
+                🔒 Export &amp; Lock ${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '&lt;folder&gt;_evotrap'} Now
+              </button>
+              <div id="evoTrapModalExportResult" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(16,185,129,0.12); border:1px solid #10b981; font-size:0.72rem; color:#6ee7b7;"></div>
+            </div>
+            `
+            : ''
+        }
       `
     }
 
@@ -3354,6 +3396,284 @@ function renderDeliverOutputModalBody(bookingId) {
       </button>
     </div>
   `;
+}
+
+let evoTrapModalSourceHandle = null;
+let evoTrapModalDestHandle = null;
+
+function evoTrapBytesToHex(bytes) {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function evoTrapDeriveAesKey(keyStr, saltBytes) {
+  const enc = new TextEncoder();
+  const normalizedKey = keyStr.trim().toUpperCase();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(normalizedKey),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveKey']
+  );
+  return await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function evoTrapCollectFiles(dirHandle, basePath = '') {
+  const files = [];
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (name.startsWith('.')) continue;
+    if (name === 'OPEN_TO_UNLOCK.html') continue;
+    if (name.toUpperCase() === 'README_EVOTRAP.TXT') continue;
+    if (name.toLowerCase().startsWith('evotrap')) continue;
+    if (name === 'Thumbs.db' || name === 'desktop.ini' || name === 'ehthumbs.db') continue;
+    const relPath = basePath ? `${basePath}/${name}` : name;
+    if (handle.kind === 'file') {
+      files.push({ relPath, handle });
+    } else if (handle.kind === 'directory') {
+      const sub = await evoTrapCollectFiles(handle, relPath);
+      files.push(...sub);
+    }
+  }
+  return files;
+}
+
+async function evoTrapGetOrCreateFileHandle(dirHandle, relPath) {
+  const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+  let curr = dirHandle;
+  for (let i = 0; i < parts.length - 1; i++) {
+    curr = await curr.getDirectoryHandle(parts[i], { create: true });
+  }
+  return await curr.getFileHandle(parts[parts.length - 1], { create: true });
+}
+
+function evoTrapUpdateModalFolderLabels() {
+  const srcEl = document.getElementById('evoTrapModalSourceName');
+  const dstEl = document.getElementById('evoTrapModalDestName');
+  const btnEl = document.getElementById('btnEvoTrapModalExport');
+  if (srcEl) {
+    srcEl.textContent = evoTrapModalSourceHandle ? `✓ ${evoTrapModalSourceHandle.name}` : 'Not selected';
+  }
+  if (dstEl) {
+    const subName = evoTrapModalSourceHandle ? `${evoTrapModalSourceHandle.name}_evotrap` : '<folder>_evotrap';
+    dstEl.textContent = evoTrapModalDestHandle
+      ? `✓ ${evoTrapModalDestHandle.name}/${subName}/`
+      : `Will create ${subName}/ inside`;
+  }
+  if (btnEl && !btnEl.disabled) {
+    const subName = evoTrapModalSourceHandle ? `${evoTrapModalSourceHandle.name}_evotrap` : '<folder>_evotrap';
+    btnEl.textContent = `🔒 Export & Lock ${subName} Now`;
+  }
+}
+
+async function evoTrapModalPickSource(bookingId) {
+  if (!('showDirectoryPicker' in window)) {
+    showToast('File System Access API requires Chrome or Edge desktop browser.');
+    return;
+  }
+  try {
+    evoTrapModalSourceHandle = await window.showDirectoryPicker({ mode: 'read' });
+    evoTrapUpdateModalFolderLabels();
+  } catch (err) {
+    if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message);
+  }
+}
+
+async function evoTrapModalPickDest(bookingId) {
+  if (!('showDirectoryPicker' in window)) {
+    showToast('File System Access API requires Chrome or Edge desktop browser.');
+    return;
+  }
+  try {
+    evoTrapModalDestHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    evoTrapUpdateModalFolderLabels();
+  } catch (err) {
+    if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message);
+  }
+}
+
+async function evoTrapModalExportAndLock(bookingId) {
+  const bk = APP_STATE.bookings.find((b) => b.id === bookingId);
+  if (!bk) return;
+  if (!evoTrapModalSourceHandle || !evoTrapModalDestHandle) {
+    showToast('Please pick both Source Master Folder and Client SSD / Pen Drive first.');
+    return;
+  }
+  if (await evoTrapModalSourceHandle.isSameEntry(evoTrapModalDestHandle)) {
+    showToast('Source Master Folder and Client SSD cannot be the same! EvoTrap never modifies original masters.');
+    return;
+  }
+
+  let kdmKey = (document.getElementById('delivVoucherInput')?.value || bk.kdm_key || bk.handoff_voucher || '')
+    .trim()
+    .toUpperCase();
+  if (!kdmKey || kdmKey.length < 19) {
+    kdmKey = generateStrongEvoPassphrase();
+    bk.handoff_voucher = kdmKey;
+    bk.kdm_key = kdmKey;
+    const inp = document.getElementById('delivVoucherInput');
+    if (inp) inp.value = kdmKey;
+  }
+
+  const btn = document.getElementById('btnEvoTrapModalExport');
+  const resBox = document.getElementById('evoTrapModalExportResult');
+  const lockedFolderName = `${evoTrapModalSourceHandle.name}_evotrap`;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `🔒 Encrypting & Exporting to ${lockedFolderName}/...`;
+  }
+  if (resBox) resBox.style.display = 'none';
+
+  try {
+    const newTotal = Number(document.getElementById('delivFinalBillInput')?.value || bk.estimated_amount);
+    const lbl = (document.getElementById('delivFileLabel')?.value || bk.delivery_file_label || '').trim();
+    const note = (document.getElementById('delivOvertimeNote')?.value || '').trim();
+
+    // Sync final bill + KDM key to server first
+    const cfgRes = await apiCall('/api/bookings/configure-delivery', {
+      booking_id: bk.id,
+      delivery_mode: 'browser_file',
+      delivery_file_label: lbl,
+      handoff_voucher: kdmKey,
+      adjusted_total_amount: newTotal,
+      overtime_notes: note,
+      selected_date: APP_STATE.selected_date,
+    });
+    if (cfgRes && cfgRes.bookings) {
+      APP_STATE = cfgRes;
+    }
+
+    const lockedDestHandle = await evoTrapModalDestHandle.getDirectoryHandle(lockedFolderName, { create: true });
+    if (await evoTrapModalSourceHandle.isSameEntry(lockedDestHandle)) {
+      throw new Error('Source Master Folder and Destination locked folder cannot be the same.');
+    }
+
+    try {
+      await lockedDestHandle.getFileHandle('.evotrap_manifest.json');
+      throw new Error(`Destination subfolder '${lockedFolderName}' is already locked by EvoTrap. Unlock it or pick another folder.`);
+    } catch (chkErr) {
+      if (chkErr.name !== 'NotFoundError' && chkErr.message.includes('already locked')) {
+        throw chkErr;
+      }
+    }
+
+    const t0 = performance.now();
+    const targetFiles = await evoTrapCollectFiles(evoTrapModalSourceHandle);
+    if (targetFiles.length === 0) {
+      throw new Error('No target media files found in selected Source Master Folder.');
+    }
+
+    const saltBytes = new Uint8Array(16);
+    crypto.getRandomValues(saltBytes);
+    const saltHex = evoTrapBytesToHex(saltBytes);
+    const aesKey = await evoTrapDeriveAesKey(kdmKey, saltBytes);
+    const filesMeta = [];
+
+    for (const item of targetFiles) {
+      const file = await item.handle.getFile();
+      const fileBuf = await file.arrayBuffer();
+      const ivBytes = new Uint8Array(12);
+      crypto.getRandomValues(ivBytes);
+      const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivBytes }, aesKey, fileBuf);
+      const combined = new Uint8Array(12 + cipherBuf.byteLength);
+      combined.set(ivBytes, 0);
+      combined.set(new Uint8Array(cipherBuf), 12);
+
+      const encHandle = await evoTrapGetOrCreateFileHandle(lockedDestHandle, `${item.relPath}.evotrap`);
+      const writable = await encHandle.createWritable();
+      await writable.write(combined);
+      await writable.close();
+
+      filesMeta.push({
+        rel_path: item.relPath,
+        evotrap_path: `${item.relPath}.evotrap`,
+        size: file.size,
+        iv: evoTrapBytesToHex(ivBytes),
+      });
+    }
+
+    const updatedBk = (APP_STATE.bookings || []).find((b) => b.id === bookingId) || bk;
+    const studioObj = (APP_STATE.studios || []).find((s) => s.id === updatedBk.studio_id);
+    const { remainingBalance } = getBookingFinancials(updatedBk);
+
+    const manifestData = {
+      evotrap_version: 2,
+      algorithm: 'AES-256-GCM',
+      kdf: 'PBKDF2-HMAC-SHA256',
+      iterations: 100000,
+      salt: saltHex,
+      locked_at: new Date().toISOString(),
+      source_folder_name: evoTrapModalSourceHandle.name,
+      locked_folder_name: lockedFolderName,
+      booking_id: updatedBk.id,
+      booking_code: updatedBk.booking_code,
+      project_title: updatedBk.creator_project,
+      studio_name: studioObj ? studioObj.name : 'Partner Studio',
+      balance_due: remainingBalance,
+      preview_url: updatedBk.preview_url || 'https://vimeo.com/showcase/atmos-reel',
+      server_url: window.location.origin,
+      file_count: targetFiles.length,
+      files: filesMeta,
+    };
+
+    const mHandle = await lockedDestHandle.getFileHandle('.evotrap_manifest.json', { create: true });
+    const mWritable = await mHandle.createWritable();
+    await mWritable.write(JSON.stringify(manifestData, null, 2));
+    await mWritable.close();
+
+    const readmeLines = [
+      'EvoTrap — Protected Studio Deliverables',
+      '========================================',
+      `Project: ${updatedBk.creator_project || evoTrapModalSourceHandle.name}`,
+      `Booking ID: ${updatedBk.id}`,
+      `Booking Code: #${updatedBk.booking_code || updatedBk.id}`,
+      `Studio: ${studioObj ? studioObj.name : 'Partner Studio'}`,
+      '',
+      'These files are encrypted with full-file AES-256-GCM.',
+      'To unlock and restore the original master files:',
+      `1. Open: ${window.location.origin}/evotrap.html`,
+      `2. Select this folder (${lockedFolderName}) and pick a destination folder.`,
+      '3. Enter your 20-character KDM release key (or click Auto-Unlock after payment).',
+      '',
+    ];
+    const readmeHandle = await lockedDestHandle.getFileHandle('README_EVOTRAP.txt', { create: true });
+    const readmeWritable = await readmeHandle.createWritable();
+    await readmeWritable.write(readmeLines.join('\n'));
+    await readmeWritable.close();
+
+    await apiCall('/api/evotrap/register-lock', {
+      booking_id: updatedBk.id,
+      file_count: targetFiles.length,
+      release_key: kdmKey,
+      manifest_backup: manifestData,
+    });
+
+    const elapsedMs = performance.now() - t0;
+    updatedBk.evotrap_locked = true;
+    updatedBk.evotrap_file_count = targetFiles.length;
+    updatedBk.handoff_voucher = kdmKey;
+    updatedBk.kdm_key = kdmKey;
+    saveLocalStore(APP_STATE);
+
+    if (resBox) {
+      resBox.style.display = 'block';
+      resBox.innerHTML = `✅ Exported &amp; locked <strong>${targetFiles.length} files</strong> to <code>${escapeHtml(evoTrapModalDestHandle.name)}/${escapeHtml(lockedFolderName)}/</code> in ${elapsedMs.toFixed(1)} ms!`;
+    }
+    showToast(`Exported & locked ${targetFiles.length} files to ${lockedFolderName}/!`);
+    renderAll();
+  } catch (err) {
+    showToast('EvoTrap Export failed: ' + (err.message || err));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = `🔒 Export & Lock ${lockedFolderName} Now`;
+    }
+  }
 }
 
 async function openEvoTrapDesktopUI(bookingId) {
@@ -4095,8 +4415,8 @@ function renderStudioOSPage() {
                 const slotSummary = bk.slot_summary || `${bk.room_name ? bk.room_name + ' · ' : ''}${formatHourList(bk.slot_hours)}`;
                 return `
                   <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
-                      <div style="flex:1; min-width:0;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+                      <div class="flex-1 min-w-[240px]" style="flex:1 1 240px; min-width:240px;">
                         <div style="font-weight:700; font-size:0.86rem;">
                           ${escapeHtml(bk.creator_project)}
                           <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
@@ -4128,7 +4448,7 @@ function renderStudioOSPage() {
                           Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
                         </div>
                       </div>
-                      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                      <div class="flex flex-wrap items-center gap-2" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                         ${
                           isFreeTier
                             ? `<button class="btn btn-ghost" style="font-size:0.7rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Upgrade ₹999</button>`

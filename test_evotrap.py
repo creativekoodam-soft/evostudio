@@ -479,6 +479,30 @@ def run_tests():
             assert evotrap.compute_file_sha256(os.path.join(server_dest_dir, rel_p)) == orig_c
         print("  ✓ /api/evotrap/unlock-folder auto-unlocked paid booking byte-for-byte!")
 
+        # 12f: /api/evotrap/bookings rejects unauthenticated & scopes to logged-in studio
+        h_unauth = MockHandler()
+        h_unauth.handle_evotrap_bookings()
+        assert h_unauth.status == 401, f"Expected 401 for unauthenticated /api/evotrap/bookings, got {h_unauth.status}"
+
+        creator_token = server.create_session_token("usr-creator-1", "creator")
+        h_creator = MockHandler(headers={"Authorization": f"Bearer {creator_token}"})
+        h_creator.handle_evotrap_bookings()
+        assert h_creator.status == 403, f"Expected 403 for creator /api/evotrap/bookings, got {h_creator.status}"
+
+        h_stu1 = MockHandler(headers={"Authorization": f"Bearer {stu1_token}"})
+        h_stu1.handle_evotrap_bookings()
+        assert h_stu1.status == 200
+        stu1_bks = h_stu1.data.get("bookings", [])
+        assert len(stu1_bks) >= 1 and all(b["studio_id"] == "stu-1" for b in stu1_bks), "Studio 1 must only see its own bookings"
+
+        admin_token = server.create_session_token("usr-admin-1", "admin")
+        h_admin = MockHandler(headers={"Authorization": f"Bearer {admin_token}"})
+        h_admin.handle_evotrap_bookings()
+        assert h_admin.status == 200
+        admin_bks = h_admin.data.get("bookings", [])
+        assert len(admin_bks) >= len(stu1_bks)
+        print("  ✓ /api/evotrap/bookings rejected unauthenticated (401), creator (403), and scoped to studio!")
+
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
 

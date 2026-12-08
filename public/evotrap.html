@@ -184,215 +184,18 @@
       </div>
     </header>
 
-    <!-- Tab Switcher -->
-    <div class="tab-nav">
-      <button class="tab-btn active" id="tabBtnLock" onclick="switchTab('lock')">
-        🔒 Studio Engineer (Export & Lock)
-      </button>
-      <button class="tab-btn" id="tabBtnUnlock" onclick="switchTab('unlock')">
-        🔓 Client / Producer (Decrypt & Unlock)
-      </button>
+    <!-- Client / Producer Unlock Header Banner -->
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:16px; padding:10px 14px; border-radius:var(--radius-md); background:#f8fafc; border:1px solid var(--border);">
+      <span style="font-size:0.86rem; font-weight:700; color:var(--text);">
+        🔓 Client / Producer — Decrypt &amp; Unlock Deliverables
+      </span>
+      <span style="font-size:0.75rem; color:var(--text-muted);">
+        Studio Export &amp; Lock is available inside your authenticated Studio Partner OS dashboard.
+      </span>
     </div>
 
-    <!-- TAB 1: LOCK FOLDER -->
-    <div class="tab-pane active" id="paneLock">
-      <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 1px solid var(--border);">
-        <div style="margin-bottom: 20px;">
-          <h2 style="font-size: 1.1rem; font-weight: 700; margin-bottom: 6px;">Export Master Deliverables to Client SSD</h2>
-          <p style="font-size: 0.84rem; color: var(--text-secondary); line-height: 1.5;">
-            Non-destructively packages deliverables from your master storage onto the client's drive with full-file AES-256-GCM encryption.
-            <strong>Your original studio master folder is never modified.</strong> Deliverables unlock seamlessly once session payment is completed.
-          </p>
-        </div>
-
-        <div class="form-group">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label style="margin: 0;">Associated Evostudio Booking</label>
-            <button class="btn btn-outline" onclick="loadBookings()" style="padding: 2px 8px; font-size: 0.72rem;">
-              🔄 Refresh Bookings
-            </button>
-          </div>
-          <select id="lockBookingSelect" class="input" style="width: 100%; font-size: 0.88rem;" onchange="onBookingSelected()">
-            <option value="">Loading active bookings...</option>
-          </select>
-          <div id="bookingDetailsCard" class="meta-box" style="display: none; margin-top: 10px;">
-            <div class="meta-grid">
-              <div class="meta-item">
-                <small>Creator / Client</small>
-                <strong id="bkCreator">-</strong>
-              </div>
-              <div class="meta-item">
-                <small>Project Title</small>
-                <strong id="bkProject">-</strong>
-              </div>
-              <div class="meta-item">
-                <small>Session Status</small>
-                <strong id="bkStatus">-</strong>
-              </div>
-              <div class="meta-item">
-                <small>Balance Due</small>
-                <strong id="bkBalance" style="color: var(--brand);">-</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- ZERO-INSTALL CHROME/EDGE BROWSER EXPORT & LOCK (PRIMARY FLOW) -->
-        <div style="border: 2px solid var(--brand-border); border-radius: var(--radius-md); padding: 20px; background: #ffffff; margin-top: 20px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <h3 style="font-size: 1rem; font-weight: 700; margin: 0; color: var(--text);">
-                🌐 Export & Lock Directly in Chrome / Edge (Zero-Install)
-              </h3>
-              <span class="badge badge-emerald" style="font-size: 0.7rem;">Primary Flow</span>
-            </div>
-            <span style="font-size: 0.75rem; color: var(--brand); font-weight: 600;">Full-File AES-256-GCM</span>
-          </div>
-          <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 14px; line-height: 1.45;">
-            Reads from your source folder and writes encrypted <code style="background:var(--surface-2); padding:1px 5px; border-radius:3px;">.evotrap</code> packages to the client SSD. Original master files remain untouched.
-          </p>
-
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px;">
-            <div style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
-              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
-                1. Source Master Folder (Read-Only)
-              </label>
-              <div style="display: flex; flex-direction: column; gap: 6px;">
-                <button class="btn btn-primary" type="button" id="btnPickSourceFolderBrowser" onclick="pickSourceFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
-                  📂 Pick Source Master...
-                </button>
-                <span id="browserSelectedSourceFolderName" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
-                  Untouched Original
-                </span>
-              </div>
-            </div>
-
-            <div style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
-              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
-                2. Destination Client SSD Folder
-              </label>
-              <div style="display: flex; flex-direction: column; gap: 6px;">
-                <button class="btn btn-outline" type="button" id="btnPickDestFolderBrowser" onclick="pickDestFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
-                  📂 Pick Destination SSD...
-                </button>
-                <span id="browserSelectedDestFolderName" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
-                  Will create &lt;source&gt;_evotrap/ inside
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <button class="btn btn-emerald" id="btnLockFolderBrowser" type="button" onclick="exportPackageInBrowser()" style="width: 100%; padding: 12px; font-size: 0.95rem; font-weight: 700;">
-            🔒 Export AES-256-GCM Package to Client SSD
-          </button>
-
-          <!-- Browser Lock Result Area -->
-          <div id="browserLockResultArea" style="display: none; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
-              <span class="badge badge-emerald" id="browserLockStatusBadge">✓ EXPORTED & ENCRYPTED TO CLIENT SSD</span>
-              <span id="browserLockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
-            </div>
-
-            <p style="font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 6px;">
-              Generated 20-Character Offline KDM Release Key (synced with Evostudio server):
-            </p>
-            <div class="key-display">
-              <span id="browserLockReleaseKeyDisplay">EVO-XXXX-XXXX-XXXX-XXXX</span>
-              <button class="btn btn-outline" type="button" onclick="copyBrowserReleaseKey()" style="font-size: 0.75rem; padding: 4px 10px;">
-                📋 Copy Key
-              </button>
-            </div>
-
-            <div style="background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px; margin-top: 12px;">
-              <strong style="font-size: 0.82rem; color: var(--brand); display: block; margin-bottom: 4px;">✓ Original Master Untouched</strong>
-              <p style="font-size: 0.78rem; color: var(--text); margin: 0; line-height: 1.45;" id="browserLockResultDesc">
-                AES-256-GCM ciphertext files (<code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">.evotrap</code>), manifest, and <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">README_EVOTRAP.txt</code> were written into a dedicated <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">&lt;source&gt;_evotrap/</code> folder on the destination SSD. Source master files were never modified.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <!-- FALLBACK: LOCAL SERVER / FINDER FOLDER EXPORT -->
-        <div style="margin-top: 24px; padding-top: 18px; border-top: 1px dashed var(--border);">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <h3 style="font-size: 0.95rem; font-weight: 700; color: var(--text-secondary); margin: 0;">
-              🖥️ Fallback: Local Server / Finder Dual-Folder Export
-            </h3>
-            <span class="badge" style="font-size: 0.68rem; background: var(--surface-2); color: var(--text-muted);">Safari / Local Server</span>
-          </div>
-          <div class="form-group" style="margin-bottom: 10px;">
-            <label style="font-size: 0.78rem;">Source Master Folder Path (Read-Only)</label>
-            <div class="path-input-group">
-              <input type="text" id="lockSourcePath" class="input" placeholder="/Volumes/StudioMaster/Project_Masters" style="font-size: 0.84rem;" />
-              <button class="btn btn-outline" type="button" onclick="pickFolder('lockSource')" style="white-space: nowrap; font-size: 0.82rem;">
-                📂 Pick Source
-              </button>
-            </div>
-          </div>
-          <div class="form-group" style="margin-bottom: 12px;">
-            <label style="font-size: 0.78rem;">Destination Client SSD Folder Path</label>
-            <div class="path-input-group">
-              <input type="text" id="lockDestPath" class="input" placeholder="/Volumes/ClientSSD/Deliverables" style="font-size: 0.84rem;" />
-              <button class="btn btn-outline" type="button" onclick="pickFolder('lockDest')" style="white-space: nowrap; font-size: 0.82rem;">
-                📂 Pick Dest
-              </button>
-            </div>
-          </div>
-          <button class="btn btn-outline" id="btnLockFolder" type="button" onclick="lockFolder()" style="width: 100%; padding: 8px; font-size: 0.86rem; font-weight: 600;">
-            🔒 Export Package via Local Server (server.py)
-          </button>
-
-          <!-- Server Lock Result Area -->
-          <div id="lockResultArea" style="display: none; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-              <span class="badge badge-emerald" id="lockStatusBadge">✓ PACKAGE EXPORTED TO SSD</span>
-              <span id="lockTimingText" style="font-size: 0.82rem; color: var(--text-muted);"></span>
-            </div>
-            <div class="key-display">
-              <span id="lockReleaseKeyDisplay">EVO-XXXX-XXXX-XXXX-XXXX</span>
-              <button class="btn btn-outline" type="button" onclick="copyReleaseKey()" style="font-size: 0.75rem; padding: 4px 10px;">
-                📋 Copy Key
-              </button>
-            </div>
-          </div>
-        </div>
-        </div>
-
-        <!-- MODE 2: UNLOCK SINGLE .EVOTRAP FILE -->
-        <div id="unlockSingleModeSection" style="display: none;">
-          <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-bottom: 14px;">
-            <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.45;">
-              Decrypt a single <code style="background:#fff; padding:1px 5px; border-radius:3px;">.evotrap</code> file in your browser and download the restored original file.
-            </p>
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label style="font-size: 0.78rem;">1. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap</code> File</label>
-              <input type="file" id="singleEvotrapFileInput" class="input" accept=".evotrap" style="padding: 8px;" />
-            </div>
-            <div class="form-group" style="margin-bottom: 12px;">
-              <label style="font-size: 0.78rem;">2. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap_manifest.json</code> (for PBKDF2 salt)</label>
-              <input type="file" id="singleManifestFileInput" class="input" accept=".json" style="padding: 8px;" />
-              <small style="display: block; margin-top: 4px; font-size: 0.74rem; color: var(--text-muted);">
-                Optional if you already loaded the locked folder in the folder tab.
-              </small>
-            </div>
-            <div class="form-group" style="margin-bottom: 14px;">
-              <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
-              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
-            </div>
-            <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
-              🔓 Decrypt &amp; Download Clean File
-            </button>
-          </div>
-          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
-            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
-            <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 2: UNLOCK FOLDER -->
-    <div class="tab-pane" id="paneUnlock">
+    <!-- UNLOCK FOLDER & SINGLE FILE -->
+    <div class="tab-pane active" id="paneUnlock">
       <!-- ZERO-INSTALL CHROME/EDGE BROWSER UNLOCK -->
       <div class="card" style="padding: 24px; border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); border: 2px solid var(--brand-border); background: #ffffff; margin-bottom: 24px;">
         <div style="margin-bottom: 18px;">
@@ -788,77 +591,6 @@
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     }
 
-    async function loadBookings() {
-      try {
-        const res = await fetch('/api/state?role=studio', {
-          credentials: 'same-origin',
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) throw new Error('Failed to fetch bookings (HTTP ' + res.status + ')');
-        const data = await res.json();
-        bookingsList = data.bookings || [];
-
-        const sel = document.getElementById('lockBookingSelect');
-        sel.innerHTML = '<option value="">-- Select Active Booking to Deliver --</option>';
-
-        bookingsList.forEach((b) => {
-          const opt = document.createElement('option');
-          opt.value = b.id;
-          const statusTag = b.evotrap_locked ? ' [🔒 LOCKED]' : '';
-          opt.textContent = `#${b.booking_code} · ${b.creator_project} (${b.creator_name})${statusTag}`;
-          sel.appendChild(opt);
-        });
-
-        const urlParams = new URLSearchParams(window.location.search);
-        const preselect = urlParams.get('booking');
-        if (preselect) {
-          sel.value = preselect;
-          onBookingSelected();
-        }
-      } catch (err) {
-        showToast('Error loading bookings: ' + err.message, true);
-      }
-    }
-
-    function onBookingSelected() {
-      const bId = document.getElementById('lockBookingSelect').value;
-      const card = document.getElementById('bookingDetailsCard');
-      if (!bId) {
-        card.style.display = 'none';
-        return;
-      }
-      const b = bookingsList.find((x) => x.id === bId);
-      if (!b) return;
-
-      card.style.display = 'block';
-      document.getElementById('bkCreator').textContent = b.creator_name;
-      document.getElementById('bkProject').textContent = b.creator_project;
-      document.getElementById('bkStatus').textContent = (b.status || 'requested').toUpperCase();
-
-      const isCompleted = b.status === 'completed';
-      let bal;
-      if (isCompleted) {
-        bal = 0;
-      } else if (b.remaining_balance !== undefined && b.remaining_balance !== null) {
-        bal = Math.max(0, Number(b.remaining_balance));
-      } else if (b.balance_due !== undefined && b.balance_due !== null) {
-        bal = Math.max(0, Number(b.balance_due));
-      } else {
-        const est = Number(b.estimated_amount || 0);
-        const adv = Number(b.advance_paid ?? b.token_amount ?? 0);
-        bal = Math.max(0, est - adv);
-      }
-
-      const balEl = document.getElementById('bkBalance');
-      if (isCompleted || bal === 0) {
-        balEl.textContent = '✓ Final Bill Settled (₹0 due)';
-        balEl.style.color = 'var(--emerald)';
-      } else {
-        balEl.textContent = '₹' + bal.toLocaleString('en-IN');
-        balEl.style.color = 'var(--brand)';
-      }
-    }
-
     async function pickFolder(target) {
       try {
         const res = await fetch('/api/evotrap/pick-folder', {
@@ -1015,7 +747,6 @@
         document.getElementById('inspectLockBadge').className = 'badge badge-emerald';
         document.getElementById('inspectLockBadge').textContent = '✓ UNLOCKED & RESTORED';
         showToast(`Folder decrypted and restored completely in ${(data.elapsed_ms || 0).toFixed(1)} ms!`, false);
-        loadBookings();
       } catch (err) {
         showToast(err.message, true);
       }
@@ -1780,15 +1511,7 @@
       prefilledBookingId = (urlParams.get('booking') || '').trim();
       prefilledKdmKey = (urlParams.get('key') || '').trim().toUpperCase();
 
-      loadBookings();
       checkBrowserSupport();
-
-      const tabParam = urlParams.get('tab');
-      if (tabParam === 'unlock') {
-        switchTab('unlock');
-      } else if (tabParam === 'lock') {
-        switchTab('lock');
-      }
     });
   </script>
 </body>

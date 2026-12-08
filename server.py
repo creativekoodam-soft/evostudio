@@ -2450,6 +2450,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 user = self.get_current_user()
                 self._send_json(build_state_payload(date_str, current_user=user))
                 return
+            if parsed.path == "/api/evotrap/bookings":
+                self.handle_evotrap_bookings()
+                return
             if parsed.path == "/api/evotrap/booking-info":
                 self.handle_evotrap_booking_info(parsed)
                 return
@@ -4775,9 +4778,68 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         state["caption"] = caption
         self._send_json(state)
 
+    def handle_evotrap_bookings(self):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"error": "Unauthorized: Studio authentication required"}, 401)
+            return
+        role = user.get("role")
+        if role not in ("studio", "admin"):
+            self._send_json({"error": "Forbidden: Studio Partner or Admin access required"}, 403)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        if role == "admin":
+            rows = cur.execute("SELECT * FROM bookings ORDER BY created_at DESC, id DESC").fetchall()
+        else:
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid:
+                conn.close()
+                self._send_json({"ok": True, "bookings": []})
+                return
+            rows = cur.execute(
+                "SELECT * FROM bookings WHERE studio_id = ? ORDER BY created_at DESC, id DESC",
+                (u_sid,),
+            ).fetchall()
+
+        studio_names = {
+            r["id"]: r["name"] for r in cur.execute("SELECT id, name FROM studios").fetchall()
+        }
+        conn.close()
+
+        result = []
+        for r in rows:
+            bk = dict(r)
+            est = int(bk.get("estimated_amount") or 0)
+            adv = int(bk.get("advance_paid") or 0)
+            token_paid = int(bk.get("token_amount") or 0)
+            balance_due = 0 if bk.get("status") == "completed" else max(0, est - adv)
+            result.append({
+                "id": bk["id"],
+                "booking_code": bk["booking_code"],
+                "studio_id": bk["studio_id"],
+                "studio_name": studio_names.get(bk["studio_id"], "Studio Partner"),
+                "creator_project": bk["creator_project"],
+                "creator_name": bk["creator_name"],
+                "booking_date": bk["booking_date"],
+                "status": bk["status"],
+                "estimated_amount": est,
+                "advance_paid": adv,
+                "token_amount": token_paid,
+                "balance_due": balance_due,
+                "delivery_mode": bk.get("delivery_mode"),
+                "delivery_file_label": bk.get("delivery_file_label"),
+                "handoff_voucher": bk.get("handoff_voucher"),
+                "kdm_key": bk.get("handoff_voucher"),
+                "evotrap_locked": bool(bk.get("evotrap_locked", 0)),
+                "evotrap_file_count": int(bk.get("evotrap_file_count", 0)),
+            })
+        self._send_json({"ok": True, "bookings": result})
+
     def handle_evotrap_booking_info(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
-        booking_id = qs.get("booking_id", [None])[0]
+        booking_id = qs.get("booking_id", [None])[0] or qs.get("booking", [None])[0]
         if not booking_id:
             self._send_json({"error": "booking_id parameter is required"}, 400)
             return
@@ -4794,6 +4856,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
+
+        user = self.get_current_user()
+        if user and user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(b["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
+                return
 
         bk = dict(b)
         st = cur.execute("SELECT name FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
@@ -4819,21 +4890,17 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     is_authorized_studio = True
 
         handoff_voucher = bk["handoff_voucher"] if (bk["status"] == "completed" or is_authorized_studio) else None
+        is_settled = bk["status"] == "completed"
 
         self._send_json(
             {
                 "booking_id": bk["id"],
                 "booking_code": bk["booking_code"],
                 "project_title": bk["creator_project"],
-                "creator_name": bk["creator_name"],
-                "studio_id": bk["studio_id"],
                 "studio_name": studio_name,
                 "status": bk["status"],
-                "estimated_amount": est,
-                "advance_paid": adv,
-                "balance_due": balance_due,
-                "delivery_mode": bk.get("delivery_mode"),
-                "delivery_file_label": bk.get("delivery_file_label"),
+                "settled": is_settled,
+                "balance_due": 0 if is_settled else balance_due,
                 "preview_url": bk.get("preview_url") or "https://vimeo.com/showcase/atmos-reel",
                 "handoff_voucher": handoff_voucher,
                 "evotrap_locked": bool(bk.get("evotrap_locked", 0)),
@@ -4858,6 +4925,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
+
+        user = self.get_current_user()
+        if user and user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(b["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
+                return
 
         manifest_backup = p.get("manifest_backup")
         manifest_json = None
@@ -4957,6 +5033,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
+
+        user = self.get_current_user()
+        if user and user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(b["studio_id"])
+            if u_sid != b_sid:
+                conn.close()
+                self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
+                return
 
         bk = dict(b)
         user = self.get_current_user()
