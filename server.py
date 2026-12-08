@@ -1933,8 +1933,10 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         rooms_by_studio.setdefault(rd["studio_id"], []).append(rd)
 
     studios = []
+    studio_gst_map = {}
     for st in studios_rows:
         sd = dict(st)
+        studio_gst_map[sd["id"]] = bool(sd["gst_registered"]) if "gst_registered" in sd else True
         sd["gallery"] = json.loads(sd.pop("gallery_json"))
         sd["studio_photos"] = list(sd["gallery"])
         sd["services"] = json.loads(sd.pop("services_json"))
@@ -1979,8 +1981,21 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         bd["room_name"] = room_name
         est = int(bd.get("estimated_amount", 0))
         adv = int(bd.get("advance_paid", 0))
-        bd["balance_due"] = max(0, est - adv)
-        bd["balance_payment_status"] = "paid_full" if bd["balance_due"] == 0 else "balance_pending"
+        token_paid = int(bd.get("token_amount") or 0)
+        is_gst_reg = studio_gst_map.get(bd.get("studio_id"), True)
+        final_subtotal = max(0, est)
+        gst_amount = int(round(final_subtotal * 0.18)) if is_gst_reg else 0
+        gross_total = final_subtotal + gst_amount
+        is_completed = bd.get("status") == "completed"
+        remaining_balance = 0 if is_completed else max(0, gross_total - token_paid)
+
+        bd["final_subtotal"] = final_subtotal
+        bd["gst_amount"] = gst_amount
+        bd["gross_total"] = gross_total
+        bd["token_paid"] = token_paid
+        bd["remaining_balance"] = remaining_balance
+        bd["balance_due"] = remaining_balance
+        bd["balance_payment_status"] = "paid_full" if remaining_balance == 0 else "balance_pending"
         bd["evotrap_locked"] = bool(bd.get("evotrap_locked", 0))
         bd["evotrap_file_count"] = int(bd.get("evotrap_file_count", 0))
         bd["engineer_name"] = eng_map.get(bd.get("engineer_id"))
@@ -3420,10 +3435,25 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         overtime_notes = p.get("overtime_notes") or bk["overtime_notes"] or ""
 
         # Overtime bill adjustment
-        if "adjusted_total_amount" in p and p["adjusted_total_amount"] is not None:
-            new_estimated = max(int(bk["advance_paid"]), int(p["adjusted_total_amount"]))
+        base_discount = int(bk["discount_amount"] or 0)
+        base_taxable = max(0, int(bk["subtotal_amount"] or 0) - base_discount)
+        token_paid = int(bk["token_amount"] or 0)
+
+        if "overtime_amount" in p and p["overtime_amount"] is not None:
+            overtime_amt = max(0, int(p["overtime_amount"]))
+            final_subtotal = max(0, base_taxable + overtime_amt)
+        elif "adjusted_total_amount" in p and p["adjusted_total_amount"] is not None:
+            final_subtotal = max(token_paid, int(p["adjusted_total_amount"]))
         else:
-            new_estimated = int(bk["estimated_amount"])
+            final_subtotal = int(bk["estimated_amount"])
+
+        new_subtotal_amount = final_subtotal + base_discount
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
+        gst_pct = 18.0 if is_gst_reg else 0.0
+        gst_amount = int(round(final_subtotal * 0.18)) if is_gst_reg else 0
+        gross_total = final_subtotal + gst_amount
+        remaining_balance = max(0, gross_total - token_paid)
 
         next_status = "completed" if bk["status"] == "completed" else "delivery_ready"
 
@@ -3436,6 +3466,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 master_url = ?,
                 handoff_voucher = ?,
                 overtime_notes = ?,
+                subtotal_amount = ?,
                 estimated_amount = ?,
                 final_bill_approved = 1,
                 status = ?
@@ -3448,7 +3479,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 master_url,
                 voucher,
                 overtime_notes,
-                new_estimated,
+                new_subtotal_amount,
+                final_subtotal,
                 next_status,
                 booking_id,
             ),
@@ -3456,23 +3488,21 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         inv = cur.execute("SELECT * FROM invoices WHERE booking_id = ?", (booking_id,)).fetchone()
         if inv:
-            subtotal = new_estimated
-            discount = int(inv["discount_amount"])
-            taxable = max(0, subtotal - discount)
-            gst_amount = int(round(taxable * (float(inv["gst_percentage"]) / 100.0)))
-            total_amount = taxable + gst_amount
-            adv = int(inv["advance_paid"])
-            bal = max(0, total_amount - adv)
+            inv_discount = int(inv["discount_amount"] or 0)
+            inv_subtotal = final_subtotal + inv_discount
+            inv_bal = 0 if next_status == "completed" else remaining_balance
             cur.execute(
                 """
                 UPDATE invoices
                 SET subtotal = ?,
+                    gst_percentage = ?,
                     gst_amount = ?,
                     total_amount = ?,
+                    advance_paid = ?,
                     balance_due = ?
                 WHERE id = ?
                 """,
-                (subtotal, gst_amount, total_amount, bal, inv["id"]),
+                (inv_subtotal, gst_pct, gst_amount, gross_total, token_paid, inv_bal, inv["id"]),
             )
 
         conn.commit()
@@ -3527,18 +3557,22 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
         is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
 
-        subtotal = int(bk["subtotal_amount"])
-        discount = int(bk["discount_amount"])
-        taxable = max(0, subtotal - discount)
+        discount = int(bk["discount_amount"] or 0)
+        final_subtotal = max(0, int(bk["estimated_amount"] or 0))
+        subtotal = final_subtotal + discount
+        taxable = final_subtotal
 
         # CBDT Circular No. 23/2017: TDS is strictly computed on the taxable subtotal (excluding GST)
         tds_amount = int(round(taxable * tds_rate)) if tds_rate > 0 else 0
         paid_net_of_tds = 1 if tds_amount > 0 else 0
 
-        est_amount = int(bk["estimated_amount"])
-        already_paid = int(bk["advance_paid"])
-        remaining_room_balance = max(0, est_amount - already_paid)
-        payable_now = max(0, remaining_room_balance - tds_amount)
+        gst_pct = 18.0 if is_gst_reg else 0.0
+        gst_amount = int(round(taxable * 0.18)) if is_gst_reg else 0
+        gross_total = taxable + gst_amount
+        token_paid = int(bk["token_amount"] or 0)
+        remaining_balance = max(0, gross_total - token_paid)
+        payable_now = max(0, remaining_balance - tds_amount)
+        est_amount = final_subtotal
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -3554,7 +3588,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 paid_net_of_tds = ?
             WHERE id = ?
             """,
-            (est_amount, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+            (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
         )
         cur.execute(
             "UPDATE room_slots SET status = 'booked' WHERE booking_id = ?",
@@ -3565,12 +3599,16 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         pts_awarded = max(50, int(round(est_amount / 50.0)))
 
         if inv:
-            pts_awarded = max(50, int(round(inv["total_amount"] / 50.0)))
-            token_paid = int(bk["token_amount"] or inv["advance_paid"] or 0)
+            pts_awarded = max(50, int(round(gross_total / 50.0)))
             cur.execute(
                 """
                 UPDATE invoices
                 SET payment_status = 'paid',
+                    subtotal = ?,
+                    discount_amount = ?,
+                    gst_percentage = ?,
+                    gst_amount = ?,
+                    total_amount = ?,
                     advance_paid = ?,
                     balance_due = 0,
                     loyalty_points_awarded = ?,
@@ -3578,10 +3616,26 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     tds_rate = ?,
                     tds_amount = ?,
                     tds_pan = ?,
-                    paid_net_of_tds = ?
+                    paid_net_of_tds = ?,
+                    is_bill_of_supply = ?
                 WHERE id = ?
                 """,
-                (token_paid, pts_awarded, now_str, tds_rate, tds_amount, tds_pan, paid_net_of_tds, inv["id"]),
+                (
+                    subtotal,
+                    discount,
+                    gst_pct,
+                    gst_amount,
+                    gross_total,
+                    token_paid,
+                    pts_awarded,
+                    now_str,
+                    tds_rate,
+                    tds_amount,
+                    tds_pan,
+                    paid_net_of_tds,
+                    0 if is_gst_reg else 1,
+                    inv["id"],
+                ),
             )
             inv_number = inv["invoice_number"]
         else:

@@ -334,7 +334,8 @@ def run_tests():
 
     # 5. Verify Editable Final Session Bill (Overtime Hours) & Pay-to-Release
     bk101_before = [b for b in state["bookings"] if b["id"] == "bk-101"][0]
-    assert bk101_before["balance_due"] == 7290
+    assert bk101_before["balance_due"] == 8748  # (8100 + 18% GST 1458) - 810 token
+    assert bk101_before["remaining_balance"] == 8748
 
     # Configure delivery: unauthenticated returns 401
     api_post(
@@ -366,9 +367,19 @@ def run_tests():
     )
     bk101_adj = [b for b in adjusted_state["bookings"] if b["id"] == "bk-101"][0]
     assert bk101_adj["estimated_amount"] == 10500
-    assert bk101_adj["balance_due"] == 10500 - 810  # 9690
+    assert bk101_adj["final_subtotal"] == 10500
+    assert bk101_adj["gst_amount"] == 1890
+    assert bk101_adj["gross_total"] == 12390
+    assert bk101_adj["remaining_balance"] == 11580  # (10500 + 1890) - 810
+    assert bk101_adj["balance_due"] == 11580
     assert bk101_adj["final_bill_approved"] == 1
     assert bk101_adj["status"] == "delivery_ready"
+
+    inv_1002_adj = [i for i in adjusted_state["invoices"] if i["booking_id"] == "bk-101"][0]
+    assert inv_1002_adj["subtotal"] - inv_1002_adj["discount_amount"] == 10500
+    assert inv_1002_adj["gst_amount"] == 1890
+    assert inv_1002_adj["gross_total"] == 12390
+    assert inv_1002_adj["net_payable"] == 11580
 
     # Creator pays the adjusted final balance
     after_pay_bal = api_post(

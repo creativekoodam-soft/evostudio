@@ -1,5 +1,5 @@
 window.EVOSTUDIO_SEED_STATE = {
-  "selected_date": "2026-12-07",
+  "selected_date": "2026-12-08",
   "current_user": null,
   "wallet": {
     "phone": "+91 98401 22334",
@@ -257,7 +257,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 9000,
               "rate_formatted": "₹9,000",
               "available": false,
-              "reason": "Slot 10:00 on 2026-12-07 already reserved",
+              "reason": "Slot 10:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -273,7 +273,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 9000,
               "rate_formatted": "₹9,000",
               "available": false,
-              "reason": "Slot 16:00 on 2026-12-07 already reserved",
+              "reason": "Slot 16:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -293,7 +293,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 16500,
               "rate_formatted": "₹16,500",
               "available": false,
-              "reason": "Slot 10:00 on 2026-12-07 already reserved",
+              "reason": "Slot 10:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -476,7 +476,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 3200,
               "rate_formatted": "₹3,200",
               "available": false,
-              "reason": "Slot 14:00 on 2026-12-07 already reserved",
+              "reason": "Slot 14:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -496,7 +496,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 6000,
               "rate_formatted": "₹6,000",
               "available": false,
-              "reason": "Slot 14:00 on 2026-12-07 already reserved",
+              "reason": "Slot 14:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -933,7 +933,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 11000,
               "rate_formatted": "₹11,000",
               "available": false,
-              "reason": "Slot 11:00 on 2026-12-07 already reserved",
+              "reason": "Slot 11:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -949,7 +949,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 11000,
               "rate_formatted": "₹11,000",
               "available": false,
-              "reason": "Slot 15:00 on 2026-12-07 already reserved",
+              "reason": "Slot 15:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -969,7 +969,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 20000,
               "rate_formatted": "₹20,000",
               "available": false,
-              "reason": "Slot 11:00 on 2026-12-07 already reserved",
+              "reason": "Slot 11:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -1405,7 +1405,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 2200,
               "rate_formatted": "₹2,200",
               "available": false,
-              "reason": "Slot 10:00 on 2026-12-07 already reserved",
+              "reason": "Slot 10:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -1441,7 +1441,7 @@ window.EVOSTUDIO_SEED_STATE = {
               "rate": 4000,
               "rate_formatted": "₹4,000",
               "available": false,
-              "reason": "Slot 10:00 on 2026-12-07 already reserved",
+              "reason": "Slot 10:00 on 2026-12-08 already reserved",
               "spans_next_day": false
             },
             {
@@ -1956,7 +1956,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "creator_name": "Ananya Ramesh (Nila Creations)",
       "creator_phone": "+91 98409 77881",
       "creator_project": "OTT Anthology 'Madras Nights' Ep 3 Dubbing",
-      "booking_date": "2026-12-07",
+      "booking_date": "2026-12-08",
       "booking_type": "hourly",
       "status": "requested",
       "loyalty_perk_id": "perk-buffer-1hr",
@@ -1968,7 +1968,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "token_amount": 180,
       "token_payment_status": "paid_escrow",
       "payout_status": "scheduled_t1",
-      "payout_date": "2026-12-08",
+      "payout_date": "2026-12-09",
       "advance_paid": 180,
       "notes": "2 lead actors arriving at 1:45 PM. 10% Token Advance (₹180) paid.",
       "created_at": "2026-11-06 00:45",
@@ -1995,7 +1995,12 @@ window.EVOSTUDIO_SEED_STATE = {
         14,
         15
       ],
-      "balance_due": 1620,
+      "final_subtotal": 1800,
+      "gst_amount": 324,
+      "gross_total": 2124,
+      "token_paid": 180,
+      "remaining_balance": 1944,
+      "balance_due": 1944,
       "balance_payment_status": "balance_pending",
       "engineer_name": "Rajesh Kannan",
       "session_mode": "hourly",
@@ -2013,7 +2018,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "creator_name": "Karthik Subbaraj",
       "creator_phone": "+91 98401 22334",
       "creator_project": "Feature Film 'Kadaloram' — Theatrical Trailer Atmos Mix",
-      "booking_date": "2026-12-07",
+      "booking_date": "2026-12-08",
       "booking_type": "half_day",
       "status": "delivery_ready",
       "loyalty_perk_id": "perk-discount-10",
@@ -2025,7 +2030,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "token_amount": 810,
       "token_payment_status": "paid_escrow",
       "payout_status": "settled_to_studio",
-      "payout_date": "2026-12-07",
+      "payout_date": "2026-12-08",
       "advance_paid": 810,
       "notes": "Need 5.1 & Dolby Atmos DCP stems exported by 2 PM.",
       "created_at": "2026-11-05 18:30",
@@ -2054,7 +2059,12 @@ window.EVOSTUDIO_SEED_STATE = {
         12,
         13
       ],
-      "balance_due": 7290,
+      "final_subtotal": 8100,
+      "gst_amount": 1458,
+      "gross_total": 9558,
+      "token_paid": 810,
+      "remaining_balance": 8748,
+      "balance_due": 8748,
       "balance_payment_status": "balance_pending",
       "engineer_name": "Arun Kumar",
       "session_mode": "shift",
@@ -2072,7 +2082,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "creator_name": "Karthik Subbaraj",
       "creator_phone": "+91 98401 22334",
       "creator_project": "'Veyil' Indie Music Video — 4K HDR Grade",
-      "booking_date": "2026-12-07",
+      "booking_date": "2026-12-08",
       "booking_type": "hourly",
       "status": "completed",
       "loyalty_perk_id": null,
@@ -2084,7 +2094,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "token_amount": 600,
       "token_payment_status": "paid_escrow",
       "payout_status": "settled_to_studio",
-      "payout_date": "2026-12-07",
+      "payout_date": "2026-12-08",
       "advance_paid": 6000,
       "notes": "Bringing XML + Sony FX9 RAW drive.",
       "created_at": "2026-11-04 15:20",
@@ -2111,6 +2121,11 @@ window.EVOSTUDIO_SEED_STATE = {
         11,
         12
       ],
+      "final_subtotal": 6000,
+      "gst_amount": 1080,
+      "gross_total": 7080,
+      "token_paid": 600,
+      "remaining_balance": 0,
       "balance_due": 0,
       "balance_payment_status": "paid_full",
       "engineer_name": "Karthik Raja",
@@ -2128,7 +2143,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Dolby Atmos Mixing & ADR",
       "hourly_or_shift_rate": 500,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     },
     {
       "id": "eng-2",
@@ -2137,7 +2152,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Sound Recordist & Foley",
       "hourly_or_shift_rate": 400,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     },
     {
       "id": "eng-3",
@@ -2146,7 +2161,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Colorist (DaVinci Resolve)",
       "hourly_or_shift_rate": 750,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     },
     {
       "id": "eng-4",
@@ -2155,7 +2170,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Online Editor & Conform",
       "hourly_or_shift_rate": 450,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     },
     {
       "id": "eng-5",
@@ -2164,7 +2179,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Podcast & Vocal Engineer",
       "hourly_or_shift_rate": 300,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     },
     {
       "id": "eng-6",
@@ -2173,7 +2188,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Chief Mastering & Preview Engineer",
       "hourly_or_shift_rate": 800,
       "is_active": 1,
-      "created_at": "2026-12-07 13:44:01"
+      "created_at": "2026-12-08 13:08:21"
     }
   ],
   "shift_presets": [
@@ -2287,7 +2302,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "session_total": 1800,
       "token_amount": 180,
       "payment_ref": "UPI-UTR-631094821",
-      "scheduled_for": "2026-12-08 10:00 AM (T+1)",
+      "scheduled_for": "2026-12-09 10:00 AM (T+1)",
       "status": "scheduled_t1",
       "settled_at": null,
       "created_at": "2026-11-06 00:45",
@@ -2308,9 +2323,9 @@ window.EVOSTUDIO_SEED_STATE = {
       "session_total": 8100,
       "token_amount": 810,
       "payment_ref": "UPI-UTR-630881920",
-      "scheduled_for": "2026-12-07 10:00 AM (T+1)",
+      "scheduled_for": "2026-12-08 10:00 AM (T+1)",
       "status": "settled_to_studio",
-      "settled_at": "2026-12-07 09:58 AM",
+      "settled_at": "2026-12-08 09:58 AM",
       "created_at": "2026-11-05 18:30",
       "route_transfer_id": null,
       "easy_split_transfer_id": null,
@@ -2329,9 +2344,9 @@ window.EVOSTUDIO_SEED_STATE = {
       "session_total": 6000,
       "token_amount": 600,
       "payment_ref": "UPI-UTR-629774102",
-      "scheduled_for": "2026-12-07 10:00 AM (T+1)",
+      "scheduled_for": "2026-12-08 10:00 AM (T+1)",
       "status": "settled_to_studio",
-      "settled_at": "2026-12-07 09:55 AM",
+      "settled_at": "2026-12-08 09:55 AM",
       "created_at": "2026-11-04 15:20",
       "route_transfer_id": null,
       "easy_split_transfer_id": null,
