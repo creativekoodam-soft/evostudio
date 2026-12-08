@@ -3236,156 +3236,136 @@ function renderDeliverOutputModalBody(bookingId) {
       </div>
     </div>
 
-    <!-- EDITABLE FINAL SESSION BILL (Supports Session Overruns / Extra Hours / Discounts) -->
+    <!-- EDITABLE FINAL SESSION BILL -->
     <div class="card-box" style="background:#fffbeb; border-color:#fde68a; box-shadow:none; margin-bottom:12px; padding:10px 12px;">
       <div style="font-size:0.72rem; font-weight:800; color:#92400e; text-transform:uppercase; margin-bottom:6px;">
-        ⚡ Editable Final Session Bill (Adjust for Overtime Hours or Early Wrap)
+        Final Session Bill
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Final Taxable Subtotal (₹, excl. GST)</label>
+          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Subtotal (₹, excl. GST)</label>
           <input type="number" id="delivFinalBillInput" class="field" value="${finalSubtotal}" style="background:#fff; font-weight:800;" />
         </div>
         <div>
-          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Overtime / Final Bill Note</label>
+          <label style="font-size:0.7rem; color:#78350f; font-weight:700;">Note</label>
           <input type="text" id="delivOvertimeNote" class="field" value="${escapeHtml(bk.overtime_notes || bk.notes || 'Standard call sheet hours')}" style="background:#fff;" />
         </div>
       </div>
       <div style="font-size:0.71rem; color:#92400e; margin-top:6px;">
-        Current Breakdown: Subtotal ₹${finalSubtotal.toLocaleString('en-IN')} + ${isGst ? `18% GST ₹${gstAmount.toLocaleString('en-IN')}` : '0% GST'} = Gross ₹${grossTotal.toLocaleString('en-IN')}
-      </div>
-    </div>
-
-    <!-- ⚡ EvoTrap (Copy-on-Export AES-256-GCM) STATUS BOX -->
-    <div class="card-box" style="background:#0f172a; border-color:#334155; box-shadow:none; margin-bottom:12px; padding:10px 12px; color:#f8fafc;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-        <div style="font-size:0.75rem; font-weight:800; color:#38bdf8; text-transform:uppercase; display:flex; align-items:center; gap:6px;">
-          ⚡ EvoTrap (Copy-on-Export AES-256-GCM Cinema Locker)
-        </div>
-        ${
-          bk.evotrap_locked
-            ? `<span class="tag" style="background:rgba(239, 68, 68, 0.2); color:#fca5a5; border-color:#ef4444; font-weight:800; font-family:monospace;">
-                🔒 EXPORTED & LOCKED (${bk.evotrap_file_count || 1} files)
-              </span>`
-            : `<span class="tag" style="background:rgba(148, 163, 184, 0.15); color:#94a3b8; border-color:#475569; font-weight:700;">
-                Ready to Export
-              </span>`
-        }
-      </div>
-      <div style="font-size:0.74rem; color:#cbd5e1; margin-bottom:6px;">
-        ${
-          bk.evotrap_locked
-            ? `Encrypted .evotrap package generated with 20-char KDM key <code style="color:#6ee7b7; font-family:monospace; font-weight:800;">${escapeHtml(voucher)}</code>. Client balance: <strong>₹${remainingBalance.toLocaleString('en-IN')}</strong>. Original master files untouched.`
-            : `Non-destructively export to client SSD with AES-256-GCM. Original master files remain 100% untouched:`
-        }
-      </div>
-      <div style="display:flex; gap:6px; align-items:center; background:#020617; border:1px solid #1e293b; border-radius:6px; padding:6px 10px;">
-        <code style="font-family:monospace; font-size:0.73rem; color:#34d399; flex:1; overflow-x:auto; white-space:nowrap;">
-          python3 evotrap.py export "&lt;SOURCE_MASTER&gt;" "&lt;CLIENT_SSD&gt;" --booking ${bk.id}
-        </code>
-        <button type="button" class="btn btn-ghost" style="padding:2px 8px; font-size:0.68rem; background:#1e293b; color:#f8fafc; border-color:#334155; flex-shrink:0;" onclick="navigator.clipboard.writeText('python3 evotrap.py export &quot;&lt;SOURCE_MASTER&gt;&quot; &quot;&lt;CLIENT_SSD&gt;&quot; --booking ${bk.id}'); showToast('Copied EvoTrap CLI Command!');">
-          📋 Copy
-        </button>
-      </div>
-      <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-        <span style="font-size:0.7rem; color:#94a3b8;">Client / Producer unlock portal:</span>
-        <a href="/evotrap.html?booking=${encodeURIComponent(bk.id)}" target="_blank" rel="noopener" style="font-size:0.72rem; color:#38bdf8; text-decoration:underline; font-weight:600;">
-          🔓 Client Unlock Page (/evotrap.html) ↗
-        </a>
+        Subtotal ₹${finalSubtotal.toLocaleString('en-IN')} + ${isGst ? `18% GST ₹${gstAmount.toLocaleString('en-IN')}` : '0% GST'} = Gross ₹${grossTotal.toLocaleString('en-IN')}
       </div>
     </div>
 
     <div class="role-tabs" style="margin-bottom:12px;">
       <button type="button" class="role-tab ${mode === 'physical_hdd' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'physical_hdd')">
-        1. Counter QR (Physical SSD)
+        1. Counter Pay (No Lock)
       </button>
       <button type="button" class="role-tab ${mode === 'cloud_link' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'cloud_link')">
         2. Cloud Link (Remote)
       </button>
-      <button type="button" class="role-tab ${mode === 'browser_file' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'browser_file')">
-        3. EvoTrap KDM Export (AES-256)
+      <button type="button" class="role-tab ${mode === 'browser_file' || mode === 'evotrap_aes' ? 'active' : ''}" onclick="switchDeliverMethodTab('${bk.id}', 'browser_file')">
+        3. EvoTrap Lock (Drive / SSD)
       </button>
     </div>
 
-    <div class="form-row">
-      <label>Deliverable File Name & Size</label>
-      <input type="text" id="delivFileLabel" class="field" value="${escapeHtml(bk.delivery_file_label || '')}" />
-    </div>
-
     ${
-      mode === 'cloud_link'
+      mode === 'physical_hdd'
         ? `
         <div class="form-row">
-          <label>Watermarked Preview Link (Client Can Watch Anytime)</label>
-          <input type="text" id="delivPreviewUrl" class="field" value="${escapeHtml(bk.preview_url || 'https://vimeo.com/showcase/atmos-reel')}" />
+          <label>Deliverable Name / Note</label>
+          <input type="text" id="delivFileLabel" class="field" value="${escapeHtml(bk.delivery_file_label || '')}" placeholder="e.g. Final Master Mix (WAV + Stems)" />
         </div>
-        <div class="form-row">
-          <label>Master Download Link (Server-Gated Until Final Bill Is Paid)</label>
-          <input type="text" id="delivMasterUrl" class="field" value="${escapeHtml(bk.master_url || 'https://vimeo.com/showcase/atmos-reel')}" />
+        <div style="font-size:0.76rem; color:var(--text-secondary); background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+          Client pays balance in app or at the counter, then copy files directly—no lock or key needed.
         </div>
       `
-        : `
+        : mode === 'cloud_link'
+        ? `
         <div class="form-row">
-          <label>App-Generated 20-Char KDM Key (Read-Only — For EvoTrap AES-256-GCM / 7-Zip / Keka)</label>
+          <label>Deliverable Name</label>
+          <input type="text" id="delivFileLabel" class="field" value="${escapeHtml(bk.delivery_file_label || '')}" placeholder="e.g. Final Master Mix (WAV + Stems)" />
+        </div>
+        <div class="form-row">
+          <label>Watermarked Preview URL (Optional)</label>
+          <input type="text" id="delivPreviewUrl" class="field" value="${escapeHtml(bk.preview_url || '')}" placeholder="https://vimeo.com/..." />
+        </div>
+        <div class="form-row">
+          <label>Master Download URL (Locked Until Paid)</label>
+          <input type="text" id="delivMasterUrl" class="field" value="${escapeHtml(bk.master_url || '')}" placeholder="https://drive.google.com/..." />
+        </div>
+        <div class="form-row">
+          <label>Release Key</label>
           <div style="display:flex; gap:6px;">
             <input type="text" id="delivVoucherInput" class="field" value="${escapeHtml(voucher)}" readonly style="font-family:monospace; font-weight:800; background:var(--surface-2); color:#047857;" />
             <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
               📋 Copy Key
             </button>
-            <button type="button" class="btn btn-ghost" style="flex-shrink:0;" onclick="regenerateBookingVoucher('${bk.id}')">
-              ↻ New
-            </button>
-          </div>
-          <div style="font-size:0.7rem; color:var(--text-secondary); margin-top:4px;">
-            ${
-              mode === 'physical_hdd'
-                ? '💡 Flow 1: If client is in the studio, scan & pay via Counter UPI QR before copying — 0 encryption needed!'
-                : '💡 Flow 3: EvoTrap Copy-on-Export writes encrypted .evotrap files to client SSD with this 20-char KDM key.'
-            }
           </div>
         </div>
-        ${
-          mode === 'browser_file' || mode === 'evotrap_aes'
-            ? `
-            <div class="card-box" style="background:#0f172a; border:1px solid #334155; box-shadow:none; margin-bottom:12px; padding:12px; color:#f8fafc;">
-              <div style="font-size:0.76rem; font-weight:800; color:#38bdf8; text-transform:uppercase; margin-bottom:6px;">
-                🌐 Browser AES-256-GCM Copy-on-Export (No Install)
-              </div>
-              <div style="font-size:0.72rem; color:#cbd5e1; margin-bottom:10px;">
-                Non-destructively encrypts your master folder into <code style="color:#6ee7b7;">&lt;folder&gt;_evotrap/</code> on the client's SSD/pen drive using the 20-char KDM key above. Original master files are never modified.
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
-                <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:8px;">
-                  <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:4px; font-weight:700;">1. SOURCE MASTER FOLDER</div>
-                  <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem; background:#1e293b; color:#f8fafc; border-color:#334155;" onclick="evoTrapModalPickSource('${bk.id}')">
-                    📁 Pick Source Master Folder
-                  </button>
-                  <div id="evoTrapModalSourceName" style="font-size:0.7rem; color:#34d399; margin-top:4px; font-family:monospace; word-break:break-all;">
-                    ${evoTrapModalSourceHandle ? `✓ ${escapeHtml(evoTrapModalSourceHandle.name)}` : 'Not selected'}
-                  </div>
-                </div>
-                <div style="background:#020617; border:1px solid #1e293b; border-radius:8px; padding:8px;">
-                  <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:4px; font-weight:700;">2. CLIENT SSD / PEN DRIVE</div>
-                  <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem; background:#1e293b; color:#f8fafc; border-color:#334155;" onclick="evoTrapModalPickDest('${bk.id}')">
-                    💾 Pick Client SSD / Pen Drive
-                  </button>
-                  <div id="evoTrapModalDestName" style="font-size:0.7rem; color:#38bdf8; margin-top:4px; font-family:monospace; word-break:break-all;">
-                    ${
-                      evoTrapModalDestHandle
-                        ? `✓ ${escapeHtml(evoTrapModalDestHandle.name)}/${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '<folder>_evotrap'}/`
-                        : 'Will create <folder>_evotrap/ inside'
-                    }
-                  </div>
-                </div>
-              </div>
-              <button type="button" id="btnEvoTrapModalExport" class="btn btn-emerald" style="width:100%; padding:8px 12px; font-size:0.78rem; font-weight:800;" onclick="evoTrapModalExportAndLock('${bk.id}')">
-                🔒 Export &amp; Lock ${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '&lt;folder&gt;_evotrap'} Now
+      `
+        : `
+        <div class="card-box" style="background:var(--surface-2); border:1px solid var(--border); box-shadow:none; margin-bottom:12px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+            <span style="font-size:0.78rem; font-weight:800; color:var(--text-primary);">Copy &amp; Lock Deliverables to Client Drive</span>
+            ${
+              bk.evotrap_locked
+                ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">
+                    🔒 Locked ${escapeHtml(evoTrapModalSourceHandle ? evoTrapModalSourceHandle.name + '_evotrap' : 'folder_evotrap')} (${bk.evotrap_file_count || 1} files)
+                  </span>`
+                : ''
+            }
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+            <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:8px;">
+              <div style="font-size:0.68rem; color:var(--text-secondary); margin-bottom:4px; font-weight:700;">1. SOURCE FOLDER</div>
+              <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem;" onclick="evoTrapModalPickSource('${bk.id}')">
+                📁 Pick Source Master Folder
               </button>
-              <div id="evoTrapModalExportResult" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(16,185,129,0.12); border:1px solid #10b981; font-size:0.72rem; color:#6ee7b7;"></div>
+              <div id="evoTrapModalSourceName" style="font-size:0.7rem; color:#047857; margin-top:4px; font-family:monospace; word-break:break-all;">
+                ${evoTrapModalSourceHandle ? `✓ ${escapeHtml(evoTrapModalSourceHandle.name)}` : 'Not selected'}
+              </div>
             </div>
-            `
-            : ''
-        }
+            <div style="background:#fff; border:1px solid var(--border); border-radius:8px; padding:8px;">
+              <div style="font-size:0.68rem; color:var(--text-secondary); margin-bottom:4px; font-weight:700;">2. CLIENT DRIVE</div>
+              <button type="button" class="btn btn-ghost" style="width:100%; padding:6px 8px; font-size:0.74rem;" onclick="evoTrapModalPickDest('${bk.id}')">
+                💾 Pick Client Drive / Pen Drive
+              </button>
+              <div id="evoTrapModalDestName" style="font-size:0.7rem; color:var(--brand); margin-top:4px; font-family:monospace; word-break:break-all;">
+                ${
+                  evoTrapModalDestHandle
+                    ? `✓ ${escapeHtml(evoTrapModalDestHandle.name)}/${evoTrapModalSourceHandle ? escapeHtml(evoTrapModalSourceHandle.name) + '_evotrap' : '<folder>_evotrap'}/`
+                    : 'Not selected'
+                }
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="btnEvoTrapModalExport" class="btn btn-emerald" style="width:100%; padding:8px 12px; font-size:0.78rem; font-weight:800;" onclick="evoTrapModalExportAndLock('${bk.id}')">
+            🔒 3. Lock &amp; Copy to Client Drive
+          </button>
+          <div id="evoTrapModalExportResult" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; background:#ecfdf5; border:1px solid #a7f3d0; font-size:0.72rem; color:#047857;"></div>
+        </div>
+
+        <div class="form-row">
+          <label>Watermarked Preview URL (Optional)</label>
+          <input type="text" id="delivPreviewUrl" class="field" value="${escapeHtml(bk.preview_url || '')}" placeholder="https://vimeo.com/..." />
+        </div>
+
+        <div class="form-row">
+          <label>20-Char Unlock Key</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="delivVoucherInput" class="field" value="${escapeHtml(voucher)}" readonly style="font-family:monospace; font-weight:800; background:var(--surface-2); color:#047857;" />
+            <button type="button" class="btn btn-emerald" style="flex-shrink:0;" onclick="copyGeneratedVoucher('${voucher}')">
+              📋 Copy Key
+            </button>
+          </div>
+          <div style="margin-top:6px; font-size:0.71rem; color:var(--text-secondary);">
+            <a href="/evotrap.html?booking=${encodeURIComponent(bk.id)}" target="_blank" rel="noopener" style="color:var(--brand); text-decoration:underline;">
+              Client Unlock Page (/evotrap.html) ↗
+            </a>
+          </div>
+        </div>
       `
     }
 
@@ -3466,8 +3446,7 @@ function evoTrapUpdateModalFolderLabels() {
       : `Will create ${subName}/ inside`;
   }
   if (btnEl && !btnEl.disabled) {
-    const subName = evoTrapModalSourceHandle ? `${evoTrapModalSourceHandle.name}_evotrap` : '<folder>_evotrap';
-    btnEl.textContent = `🔒 Export & Lock ${subName} Now`;
+    btnEl.textContent = '🔒 3. Lock & Copy to Client Drive';
   }
 }
 
@@ -3532,6 +3511,7 @@ async function evoTrapModalExportAndLock(bookingId) {
   try {
     const newTotal = Number(document.getElementById('delivFinalBillInput')?.value || bk.estimated_amount);
     const lbl = (document.getElementById('delivFileLabel')?.value || bk.delivery_file_label || '').trim();
+    const prev = (document.getElementById('delivPreviewUrl')?.value || bk.preview_url || '').trim();
     const note = (document.getElementById('delivOvertimeNote')?.value || '').trim();
 
     // Sync final bill + KDM key to server first
@@ -3539,6 +3519,7 @@ async function evoTrapModalExportAndLock(bookingId) {
       booking_id: bk.id,
       delivery_mode: 'browser_file',
       delivery_file_label: lbl,
+      preview_url: prev,
       handoff_voucher: kdmKey,
       adjusted_total_amount: newTotal,
       overtime_notes: note,
@@ -3662,16 +3643,16 @@ async function evoTrapModalExportAndLock(bookingId) {
 
     if (resBox) {
       resBox.style.display = 'block';
-      resBox.innerHTML = `✅ Exported &amp; locked <strong>${targetFiles.length} files</strong> to <code>${escapeHtml(evoTrapModalDestHandle.name)}/${escapeHtml(lockedFolderName)}/</code> in ${elapsedMs.toFixed(1)} ms!`;
+      resBox.innerHTML = `✅ Locked <strong>${escapeHtml(lockedFolderName)} (${targetFiles.length} files)</strong> on <code>${escapeHtml(evoTrapModalDestHandle.name)}</code> in ${elapsedMs.toFixed(1)} ms!`;
     }
-    showToast(`Exported & locked ${targetFiles.length} files to ${lockedFolderName}/!`);
+    showToast(`Locked ${lockedFolderName} (${targetFiles.length} files)!`);
     renderAll();
   } catch (err) {
     showToast('EvoTrap Export failed: ' + (err.message || err));
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = `🔒 Export & Lock ${lockedFolderName} Now`;
+      btn.textContent = '🔒 3. Lock & Copy to Client Drive';
     }
   }
 }
