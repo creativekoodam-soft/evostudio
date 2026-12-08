@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   booking_date TEXT NOT NULL,
   slot_hours_json TEXT NOT NULL,
   booking_type TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('requested', 'confirmed', 'completed', 'cancelled', 'no_show')),
+  status TEXT NOT NULL CHECK (status IN ('requested', 'checked_in', 'delivery_ready', 'confirmed', 'completed', 'cancelled', 'no_show')),
   loyalty_perk_id TEXT,
   loyalty_perk_label TEXT,
   loyalty_points_redeemed INTEGER NOT NULL DEFAULT 0,

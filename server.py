@@ -733,6 +733,13 @@ def init_db():
         cur.executescript(schema_sql)
         conn.commit()
 
+        # Idempotent migration for existing PostgreSQL / Supabase bookings table
+        cur.execute("ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_status_check;")
+        cur.execute(
+            "ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN ('requested', 'checked_in', 'delivery_ready', 'confirmed', 'completed', 'cancelled', 'no_show'));"
+        )
+        conn.commit()
+
         u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if u_count == 0:
             seed_users(cur)
