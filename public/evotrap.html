@@ -276,7 +276,7 @@
                   📂 Pick Destination SSD...
                 </button>
                 <span id="browserSelectedDestFolderName" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
-                  Where .evotrap files are written
+                  Will create &lt;source&gt;_evotrap/ inside
                 </span>
               </div>
             </div>
@@ -305,8 +305,8 @@
 
             <div style="background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px; margin-top: 12px;">
               <strong style="font-size: 0.82rem; color: var(--brand); display: block; margin-bottom: 4px;">✓ Original Master Untouched</strong>
-              <p style="font-size: 0.78rem; color: var(--text); margin: 0; line-height: 1.45;">
-                AES-256-GCM ciphertext files (<code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">.evotrap</code>) and manifest were written to the destination SSD. Source master files were never modified.
+              <p style="font-size: 0.78rem; color: var(--text); margin: 0; line-height: 1.45;" id="browserLockResultDesc">
+                AES-256-GCM ciphertext files (<code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">.evotrap</code>), manifest, and <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">README_EVOTRAP.txt</code> were written into a dedicated <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px;">&lt;source&gt;_evotrap/</code> folder on the destination SSD. Source master files were never modified.
               </p>
             </div>
           </div>
@@ -356,6 +356,38 @@
             </div>
           </div>
         </div>
+        </div>
+
+        <!-- MODE 2: UNLOCK SINGLE .EVOTRAP FILE -->
+        <div id="unlockSingleModeSection" style="display: none;">
+          <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-bottom: 14px;">
+            <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.45;">
+              Decrypt a single <code style="background:#fff; padding:1px 5px; border-radius:3px;">.evotrap</code> file in your browser and download the restored original file.
+            </p>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">1. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap</code> File</label>
+              <input type="file" id="singleEvotrapFileInput" class="input" accept=".evotrap" style="padding: 8px;" />
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">2. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap_manifest.json</code> (for PBKDF2 salt)</label>
+              <input type="file" id="singleManifestFileInput" class="input" accept=".json" style="padding: 8px;" />
+              <small style="display: block; margin-top: 4px; font-size: 0.74rem; color: var(--text-muted);">
+                Optional if you already loaded the locked folder in the folder tab.
+              </small>
+            </div>
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
+              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
+            </div>
+            <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
+              🔓 Decrypt &amp; Download Clean File
+            </button>
+          </div>
+          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
+            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
+            <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -378,25 +410,61 @@
 
         <!-- Browser Support Notice (for Safari/Firefox) -->
         <div id="browserUnsupportedNotice" style="display: none; background: var(--amber-bg); border: 1px solid var(--amber-border); border-radius: var(--radius-md); padding: 12px 16px; margin-bottom: 16px;">
-          <strong style="font-size: 0.84rem; color: var(--amber); display: block; margin-bottom: 2px;">⚠️ Browser Compatibility Notice:</strong>
+          <strong style="font-size: 0.84rem; color: var(--amber); display: block; margin-bottom: 2px;">⚠️ Safari / Firefox Fallback Active:</strong>
           <p style="font-size: 0.8rem; color: var(--text); margin: 0; line-height: 1.45;">
-            The native File System Access API requires <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, or Chromium browsers.
-            On Safari or Firefox, please use the <strong>Local Desktop Server Unlock</strong> below or run the 1-line Python terminal command.
+            Direct folder writing requires <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong>.
+            You can still use <strong>Select Folder (Fallback)</strong> or <strong>Unlock Single .evotrap File</strong> below to decrypt and download files, or use the Local Desktop Server Unlock.
           </p>
         </div>
 
-        <!-- Pick Folder in Browser -->
-        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
-          <button class="btn btn-primary" type="button" id="btnPickFolderBrowser" onclick="pickFolderInBrowser()" style="padding: 10px 18px; font-size: 0.88rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px;">
-            📂 Pick Locked Folder in Chrome...
+        <!-- Unlock Mode Switcher -->
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 12px;">
+          <button class="btn btn-primary" type="button" id="btnModeUnlockFolder" onclick="switchBrowserUnlockMode('folder')" style="padding: 8px 14px; font-size: 0.84rem; font-weight: 700;">
+            📂 Unlock Locked Folder
           </button>
-          <span id="browserSelectedFolderName" style="font-size: 0.84rem; font-weight: 600; color: var(--text-muted);">
-            No folder selected yet
-          </span>
+          <button class="btn btn-outline" type="button" id="btnModeUnlockSingle" onclick="switchBrowserUnlockMode('single')" style="padding: 8px 14px; font-size: 0.84rem; font-weight: 600;">
+            📄 Unlock Single .evotrap File
+          </button>
         </div>
 
-        <!-- Browser Inspect Meta Card (hidden until folder selected) -->
-        <div id="browserInspectArea" style="display: none; margin-top: 14px;">
+        <!-- MODE 1: UNLOCK LOCKED FOLDER -->
+        <div id="unlockFolderModeSection">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 16px;">
+            <!-- Step 1: Locked Folder -->
+            <div style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
+                1. Locked Folder (e.g. proj 1_evotrap)
+              </label>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button class="btn btn-primary" type="button" id="btnPickFolderBrowser" onclick="pickFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
+                  📂 Pick Locked Folder...
+                </button>
+                <button class="btn btn-outline" type="button" id="btnPickFolderWebkit" onclick="document.getElementById('webkitLockedFolderInput').click()" style="padding: 8px 10px; font-size: 0.78rem; font-weight: 600;">
+                  📁 Browser Fallback
+                </button>
+                <input type="file" id="webkitLockedFolderInput" webkitdirectory directory multiple style="display: none;" onchange="handleWebkitLockedFolderSelect(event)" />
+              </div>
+              <span id="browserSelectedFolderName" style="display: block; margin-top: 8px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
+                No locked folder selected yet
+              </span>
+            </div>
+
+            <!-- Step 2: Destination Folder -->
+            <div id="unlockDestPickerBlock" style="background: var(--surface-2); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+              <label style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 6px;">
+                2. Destination Folder (Creates Clean Folder)
+              </label>
+              <button class="btn btn-outline" type="button" id="btnPickUnlockDestBrowser" onclick="pickUnlockDestFolderInBrowser()" style="padding: 8px 12px; font-size: 0.82rem; font-weight: 700;">
+                📂 Pick Destination Folder...
+              </button>
+              <span id="browserSelectedUnlockDestName" style="display: block; margin-top: 8px; font-size: 0.8rem; font-weight: 600; color: var(--text-muted); word-break: break-all;">
+                Will create &lt;cleanedFolderName&gt;/ inside
+              </span>
+            </div>
+          </div>
+
+          <!-- Browser Inspect Meta Card (hidden until folder selected) -->
+          <div id="browserInspectArea" style="display: none; margin-top: 14px;">
           <div class="meta-box" style="border-color: var(--brand-border); background: var(--surface-2);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 6px;">
               <span class="badge badge-rose" id="browserLockBadge">🔒 EVO-TRAP LOCKED</span>
@@ -455,7 +523,7 @@
             <div style="border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; background: #ffffff;">
               <h3 style="font-size: 0.92rem; font-weight: 700; margin-bottom: 4px;">Method 2: 20-Char Key</h3>
               <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 8px;">
-                Decrypts in-place with AES-256-GCM without needing an active server connection.
+                Decrypts all nested <code style="background:var(--surface-2); padding:1px 4px; border-radius:3px;">.evotrap</code> files into <code style="background:var(--surface-2); padding:1px 4px; border-radius:3px;">&lt;cleanedFolderName&gt;/</code> with AES-256-GCM.
               </p>
               <div style="display: flex; gap: 6px;">
                 <input type="text" id="browserKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-size: 0.82rem; font-family: monospace; text-transform: uppercase;" />
@@ -480,6 +548,38 @@
                 All media deliverables were decrypted and verified via AES-256-GCM authentication tags. Clean files are ready for DaVinci Resolve, Premiere Pro, and ProTools.
               </p>
             </div>
+          </div>
+        </div>
+        </div>
+
+        <!-- MODE 2: UNLOCK SINGLE .EVOTRAP FILE -->
+        <div id="unlockSingleModeSection" style="display: none;">
+          <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-bottom: 14px;">
+            <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.45;">
+              Decrypt a single <code style="background:#fff; padding:1px 5px; border-radius:3px;">.evotrap</code> file in your browser and download the restored original file.
+            </p>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">1. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap</code> File</label>
+              <input type="file" id="singleEvotrapFileInput" class="input" accept=".evotrap" style="padding: 8px;" />
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">2. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap_manifest.json</code> (for PBKDF2 salt)</label>
+              <input type="file" id="singleManifestFileInput" class="input" accept=".json" style="padding: 8px;" />
+              <small style="display: block; margin-top: 4px; font-size: 0.74rem; color: var(--text-muted);">
+                Optional if you already loaded the locked folder in the folder tab.
+              </small>
+            </div>
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
+              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
+            </div>
+            <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
+              🔓 Decrypt &amp; Download Clean File
+            </button>
+          </div>
+          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
+            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
+            <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
           </div>
         </div>
       </div>
@@ -570,6 +670,38 @@
             </div>
           </div>
         </div>
+        </div>
+
+        <!-- MODE 2: UNLOCK SINGLE .EVOTRAP FILE -->
+        <div id="unlockSingleModeSection" style="display: none;">
+          <div style="background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px; margin-bottom: 14px;">
+            <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.45;">
+              Decrypt a single <code style="background:#fff; padding:1px 5px; border-radius:3px;">.evotrap</code> file in your browser and download the restored original file.
+            </p>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">1. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap</code> File</label>
+              <input type="file" id="singleEvotrapFileInput" class="input" accept=".evotrap" style="padding: 8px;" />
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label style="font-size: 0.78rem;">2. Select <code style="background:#fff; padding:1px 4px; border-radius:3px;">.evotrap_manifest.json</code> (for PBKDF2 salt)</label>
+              <input type="file" id="singleManifestFileInput" class="input" accept=".json" style="padding: 8px;" />
+              <small style="display: block; margin-top: 4px; font-size: 0.74rem; color: var(--text-muted);">
+                Optional if you already loaded the locked folder in the folder tab.
+              </small>
+            </div>
+            <div class="form-group" style="margin-bottom: 14px;">
+              <label style="font-size: 0.78rem;">3. 20-Character KDM Release Key</label>
+              <input type="text" id="singleFileKeyInput" class="input" placeholder="EVO-XXXX-XXXX-XXXX-XXXX" style="font-family: monospace; text-transform: uppercase;" />
+            </div>
+            <button class="btn btn-primary" type="button" id="btnUnlockSingleFile" onclick="unlockSingleFileInBrowser()" style="width: 100%; padding: 10px; font-size: 0.88rem; font-weight: 700;">
+              🔓 Decrypt &amp; Download Clean File
+            </button>
+          </div>
+          <div id="singleUnlockResultArea" style="display: none; background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: var(--radius-md); padding: 12px 14px;">
+            <strong style="font-size: 0.84rem; color: var(--brand); display: block; margin-bottom: 2px;">✓ File Decrypted!</strong>
+            <span id="singleUnlockResultText" style="font-size: 0.8rem; color: var(--text);"></span>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -583,6 +715,10 @@
     let browserManifest = null;
     let browserSourceDirHandle = null;
     let browserDestDirHandle = null;
+    let browserUnlockDestDirHandle = null;
+    let browserLockedFolderName = '';
+    let webkitLockedFilesMap = null;
+    let scannedEvotrapPaths = [];
 
     function getAuthHeaders(extra = {}) {
       return { ...extra };
@@ -609,6 +745,39 @@
       const isSupported = ('showDirectoryPicker' in window);
       const notice = document.getElementById('browserUnsupportedNotice');
       if (notice) notice.style.display = isSupported ? 'none' : 'block';
+      const destBlock = document.getElementById('unlockDestPickerBlock');
+      if (destBlock && !isSupported) {
+        const hint = document.getElementById('browserSelectedUnlockDestName');
+        if (hint) hint.textContent = 'Safari/Firefox fallback: decrypted files will download directly.';
+        const btn = document.getElementById('btnPickUnlockDestBrowser');
+        if (btn) btn.style.display = 'none';
+      }
+    }
+
+    function cleanLockedFolderName(name) {
+      let cleaned = (name || 'Unlocked_Deliverables').trim();
+      cleaned = cleaned.replace(/(?:_evotrap|\.evotrap)+$/i, '');
+      return cleaned || 'Unlocked_Deliverables';
+    }
+
+    function switchBrowserUnlockMode(mode) {
+      const isFolder = mode === 'folder';
+      document.getElementById('unlockFolderModeSection').style.display = isFolder ? 'block' : 'none';
+      document.getElementById('unlockSingleModeSection').style.display = isFolder ? 'none' : 'block';
+      document.getElementById('btnModeUnlockFolder').className = isFolder ? 'btn btn-primary' : 'btn btn-outline';
+      document.getElementById('btnModeUnlockSingle').className = isFolder ? 'btn btn-outline' : 'btn btn-primary';
+    }
+
+    function triggerBlobDownload(buffer, filename) {
+      const blob = new Blob([buffer], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
     }
 
     async function loadBookings() {
@@ -861,6 +1030,28 @@
       );
     }
 
+    function updateLockDestPreviewText() {
+      const el = document.getElementById('browserSelectedDestFolderName');
+      if (!el) return;
+      if (browserDestDirHandle) {
+        const subName = browserSourceDirHandle ? `${browserSourceDirHandle.name}_evotrap` : '<source>_evotrap';
+        el.textContent = `📁 ${browserDestDirHandle.name}/${subName}/`;
+      } else {
+        el.textContent = 'Will create <source>_evotrap/ inside';
+      }
+    }
+
+    function updateUnlockDestPreviewText() {
+      const el = document.getElementById('browserSelectedUnlockDestName');
+      if (!el) return;
+      const cleaned = browserLockedFolderName ? cleanLockedFolderName(browserLockedFolderName) : '<cleanedFolderName>';
+      if (browserUnlockDestDirHandle) {
+        el.textContent = `📁 ${browserUnlockDestDirHandle.name}/${cleaned}/`;
+      } else if ('showDirectoryPicker' in window) {
+        el.textContent = `Will create ${cleaned}/ inside chosen folder`;
+      }
+    }
+
     async function pickSourceFolderInBrowser() {
       if (!('showDirectoryPicker' in window)) {
         showToast('File System Access API is not supported in this browser. Please use Chrome or Edge.', true);
@@ -869,6 +1060,7 @@
       try {
         browserSourceDirHandle = await window.showDirectoryPicker({ mode: 'read' });
         document.getElementById('browserSelectedSourceFolderName').textContent = `📁 ${browserSourceDirHandle.name}`;
+        updateLockDestPreviewText();
       } catch (err) {
         if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
       }
@@ -881,7 +1073,7 @@
       }
       try {
         browserDestDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-        document.getElementById('browserSelectedDestFolderName').textContent = `📁 ${browserDestDirHandle.name}`;
+        updateLockDestPreviewText();
       } catch (err) {
         if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
       }
@@ -892,6 +1084,7 @@
       for await (const [name, handle] of dirHandle.entries()) {
         if (name.startsWith('.')) continue;
         if (name === 'OPEN_TO_UNLOCK.html') continue;
+        if (name.toUpperCase() === 'README_EVOTRAP.TXT') continue;
         if (name.toLowerCase().startsWith('evotrap')) continue;
         if (name === 'Thumbs.db' || name === 'desktop.ini' || name === 'ehthumbs.db') continue;
 
@@ -900,6 +1093,23 @@
           files.push({ relPath, handle });
         } else if (handle.kind === 'directory') {
           const sub = await collectFilesFromDirectoryHandle(handle, relPath);
+          files.push(...sub);
+        }
+      }
+      return files;
+    }
+
+    async function collectEvotrapFilesFromDirectoryHandle(dirHandle, basePath = '') {
+      const files = [];
+      for await (const [name, handle] of dirHandle.entries()) {
+        if (name.startsWith('.')) continue;
+        const relPath = basePath ? `${basePath}/${name}` : name;
+        if (handle.kind === 'file') {
+          if (name.toLowerCase().endsWith('.evotrap')) {
+            files.push(relPath);
+          }
+        } else if (handle.kind === 'directory') {
+          const sub = await collectEvotrapFilesFromDirectoryHandle(handle, relPath);
           files.push(...sub);
         }
       }
@@ -962,10 +1172,18 @@
       btn.textContent = '🔒 Encrypting & Packaging to Client SSD...';
 
       try {
-        // Double-lock check in destination
+        const lockedFolderName = `${browserSourceDirHandle.name}_evotrap`;
+        const lockedDestHandle = await browserDestDirHandle.getDirectoryHandle(lockedFolderName, { create: true });
+
+        const isSameLocked = await browserSourceDirHandle.isSameEntry(lockedDestHandle);
+        if (isSameLocked) {
+          throw new Error('Source Master Folder and Destination locked folder cannot be the same.');
+        }
+
+        // Double-lock check inside dedicated <sourceFolderName>_evotrap subfolder
         try {
-          await browserDestDirHandle.getFileHandle('.evotrap_manifest.json');
-          throw new Error('Destination folder is already locked by EvoTrap. Please choose an empty destination or unlock the folder first.');
+          await lockedDestHandle.getFileHandle('.evotrap_manifest.json');
+          throw new Error(`Destination subfolder '${lockedFolderName}' is already locked by EvoTrap. Please choose a different destination or unlock it first.`);
         } catch (err) {
           if (err.name !== 'NotFoundError' && err.message.includes('already locked')) {
             throw err;
@@ -1014,7 +1232,7 @@
           combined.set(ivBytes, 0);
           combined.set(new Uint8Array(cipherBuf), 12);
 
-          const encHandle = await getOrCreateFileHandle(browserDestDirHandle, `${item.relPath}.evotrap`);
+          const encHandle = await getOrCreateFileHandle(lockedDestHandle, `${item.relPath}.evotrap`);
           const writable = await encHandle.createWritable();
           await writable.write(combined);
           await writable.close();
@@ -1034,6 +1252,8 @@
           iterations: 100000,
           salt: saltHex,
           locked_at: new Date().toISOString(),
+          source_folder_name: browserSourceDirHandle.name,
+          locked_folder_name: lockedFolderName,
           booking_id: bkInfo.booking_id,
           booking_code: bkInfo.booking_code,
           project_title: bkInfo.project_title,
@@ -1045,10 +1265,32 @@
           files: filesMeta
         };
 
-        const mHandle = await browserDestDirHandle.getFileHandle('.evotrap_manifest.json', { create: true });
+        const mHandle = await lockedDestHandle.getFileHandle('.evotrap_manifest.json', { create: true });
         const mWritable = await mHandle.createWritable();
         await mWritable.write(JSON.stringify(manifestData, null, 2));
         await mWritable.close();
+
+        // Write README_EVOTRAP.txt inside <sourceFolderName>_evotrap/
+        const readmeLines = [
+          'EvoTrap — Protected Studio Deliverables',
+          '========================================',
+          `Project: ${bkInfo.project_title || browserSourceDirHandle.name}`,
+          `Booking ID: ${bkInfo.booking_id}`,
+          `Booking Code: #${bkInfo.booking_code || bkInfo.booking_id}`,
+          `Studio: ${bkInfo.studio_name || 'Partner Studio'}`,
+          '',
+          'These files are encrypted with full-file AES-256-GCM.',
+          'To unlock and restore the original master files:',
+          '1. Open: https://evostudio.onrender.com/evotrap.html',
+          '2. Switch to the "Unlock Deliverables" tab.',
+          `3. Select this folder (${lockedFolderName}) and pick a destination folder.`,
+          '4. Enter your 20-character KDM release key (or click Auto-Unlock after payment).',
+          ''
+        ];
+        const readmeHandle = await lockedDestHandle.getFileHandle('README_EVOTRAP.txt', { create: true });
+        const readmeWritable = await readmeHandle.createWritable();
+        await readmeWritable.write(readmeLines.join('\n'));
+        await readmeWritable.close();
 
         try {
           await fetch('/api/evotrap/register-lock', {
@@ -1069,10 +1311,10 @@
 
         document.getElementById('browserLockResultArea').style.display = 'block';
         document.getElementById('browserLockTimingText').textContent =
-          `Exported ${targetFiles.length} files in ${elapsedMs.toFixed(1)} ms`;
+          `Exported ${targetFiles.length} files to ${browserDestDirHandle.name}/${lockedFolderName}/ in ${elapsedMs.toFixed(1)} ms`;
         document.getElementById('browserLockReleaseKeyDisplay').textContent = releaseKey;
 
-        showToast(`Exported ${targetFiles.length} files directly to SSD in ${elapsedMs.toFixed(1)} ms!`, false);
+        showToast(`Exported ${targetFiles.length} files into ${lockedFolderName}/ in ${elapsedMs.toFixed(1)} ms!`, false);
         loadBookings();
       } catch (err) {
         showToast(err.message, true);
@@ -1082,44 +1324,30 @@
       }
     }
 
-    async function pickFolderInBrowser() {
-      if (!('showDirectoryPicker' in window)) {
-        showToast('File System Access API is not supported in this browser. Please use Chrome or Edge.', true);
-        return;
-      }
-
-      try {
-        browserDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-      } catch (err) {
-        if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
-        return;
-      }
-
-      document.getElementById('browserSelectedFolderName').textContent = `📁 ${browserDirHandle.name}`;
+    function populateBrowserInspectCard(folderName, manifest, evotrapCount) {
+      const cleaned = cleanLockedFolderName(folderName);
+      document.getElementById('browserSelectedFolderName').textContent = `📁 ${folderName} → will restore as "${cleaned}/"`;
       document.getElementById('browserUnlockResultArea').style.display = 'none';
+      updateUnlockDestPreviewText();
 
-      try {
-        const manifestHandle = await browserDirHandle.getFileHandle('.evotrap_manifest.json');
-        const manifestFile = await manifestHandle.getFile();
-        const text = await manifestFile.text();
-        browserManifest = JSON.parse(text);
-
+      if (manifest) {
         document.getElementById('browserInspectArea').style.display = 'block';
         document.getElementById('browserLockBadge').className = 'badge badge-rose';
         document.getElementById('browserLockBadge').textContent = '🔒 EVO-TRAP LOCKED';
-        document.getElementById('browserFileCountText').textContent = `${browserManifest.file_count || (browserManifest.files ? browserManifest.files.length : 0)} files secured`;
-        document.getElementById('browserStudioName').textContent = browserManifest.studio_name || 'Studio Partner';
-        document.getElementById('browserProjectTitle').textContent = browserManifest.project_title || 'Project';
-        document.getElementById('browserBookingCode').textContent = '#' + (browserManifest.booking_code || browserManifest.booking_id);
-        const bal = Number(browserManifest.balance_due || 0);
+        const count = manifest.file_count || (manifest.files ? manifest.files.length : evotrapCount);
+        document.getElementById('browserFileCountText').textContent = `${count} files secured`;
+        document.getElementById('browserStudioName').textContent = manifest.studio_name || 'Studio Partner';
+        document.getElementById('browserProjectTitle').textContent = manifest.project_title || cleaned;
+        document.getElementById('browserBookingCode').textContent = '#' + (manifest.booking_code || manifest.booking_id);
+        const bal = Number(manifest.balance_due || 0);
         document.getElementById('browserBalanceDue').textContent = '₹' + bal.toLocaleString('en-IN');
 
         const warning = document.getElementById('browserPaymentWarning');
         const previewBtn = document.getElementById('browserPreviewBtn');
         if (bal > 0) {
           warning.style.display = 'block';
-          if (browserManifest.preview_url) {
-            previewBtn.href = browserManifest.preview_url;
+          if (manifest.preview_url) {
+            previewBtn.href = manifest.preview_url;
             previewBtn.style.display = 'inline-block';
           } else {
             previewBtn.style.display = 'none';
@@ -1127,10 +1355,19 @@
         } else {
           warning.style.display = 'none';
         }
-
-        showToast(`Loaded manifest for #${browserManifest.booking_code}: ${browserManifest.file_count} files locked.`);
-      } catch (err) {
-        browserManifest = null;
+        showToast(`Loaded manifest for #${manifest.booking_code || manifest.booking_id}: ${count} files locked.`);
+      } else if (evotrapCount > 0) {
+        document.getElementById('browserInspectArea').style.display = 'block';
+        document.getElementById('browserLockBadge').className = 'badge badge-rose';
+        document.getElementById('browserLockBadge').textContent = '🔒 .EVOTRAP FILES FOUND (NO MANIFEST)';
+        document.getElementById('browserFileCountText').textContent = `${evotrapCount} .evotrap files found`;
+        document.getElementById('browserStudioName').textContent = 'Unknown (no .evotrap_manifest.json)';
+        document.getElementById('browserProjectTitle').textContent = cleaned;
+        document.getElementById('browserBookingCode').textContent = '-';
+        document.getElementById('browserBalanceDue').textContent = '₹0';
+        document.getElementById('browserPaymentWarning').style.display = 'none';
+        showToast('Found .evotrap files, but .evotrap_manifest.json is missing (needed for PBKDF2 salt).', true);
+      } else {
         document.getElementById('browserInspectArea').style.display = 'block';
         document.getElementById('browserLockBadge').className = 'badge badge-emerald';
         document.getElementById('browserLockBadge').textContent = '✓ UNLOCKED / NORMAL';
@@ -1144,9 +1381,91 @@
       }
     }
 
+    async function pickFolderInBrowser() {
+      if (!('showDirectoryPicker' in window)) {
+        document.getElementById('webkitLockedFolderInput').click();
+        return;
+      }
+
+      try {
+        browserDirHandle = await window.showDirectoryPicker({ mode: 'read' });
+      } catch (err) {
+        if (err.name !== 'AbortError') showToast('Folder selection error: ' + err.message, true);
+        return;
+      }
+
+      webkitLockedFilesMap = null;
+      browserLockedFolderName = browserDirHandle.name;
+      scannedEvotrapPaths = await collectEvotrapFilesFromDirectoryHandle(browserDirHandle);
+
+      try {
+        const manifestHandle = await browserDirHandle.getFileHandle('.evotrap_manifest.json');
+        const manifestFile = await manifestHandle.getFile();
+        const text = await manifestFile.text();
+        browserManifest = JSON.parse(text);
+        populateBrowserInspectCard(browserLockedFolderName, browserManifest, scannedEvotrapPaths.length);
+      } catch (err) {
+        browserManifest = null;
+        populateBrowserInspectCard(browserLockedFolderName, null, scannedEvotrapPaths.length);
+      }
+    }
+
+    async function handleWebkitLockedFolderSelect(event) {
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
+
+      browserDirHandle = null;
+      webkitLockedFilesMap = new Map();
+      scannedEvotrapPaths = [];
+
+      const firstRel = files[0].webkitRelativePath || files[0].name;
+      browserLockedFolderName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Locked_Deliverables';
+
+      let manifestFile = null;
+      for (const file of files) {
+        const parts = (file.webkitRelativePath || file.name).split('/');
+        const relPath = parts.length > 1 ? parts.slice(1).join('/') : file.name;
+        webkitLockedFilesMap.set(relPath, file);
+        if (relPath === '.evotrap_manifest.json') {
+          manifestFile = file;
+        } else if (relPath.toLowerCase().endsWith('.evotrap')) {
+          scannedEvotrapPaths.push(relPath);
+        }
+      }
+
+      if (manifestFile) {
+        try {
+          browserManifest = JSON.parse(await manifestFile.text());
+        } catch (e) {
+          browserManifest = null;
+        }
+      } else {
+        browserManifest = null;
+      }
+
+      populateBrowserInspectCard(browserLockedFolderName, browserManifest, scannedEvotrapPaths.length);
+    }
+
+    async function pickUnlockDestFolderInBrowser() {
+      if (!('showDirectoryPicker' in window)) {
+        showToast('Destination folder writing requires Chrome or Edge. Safari/Firefox will download files directly.', true);
+        return;
+      }
+      try {
+        browserUnlockDestDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        updateUnlockDestPreviewText();
+      } catch (err) {
+        if (err.name !== 'AbortError') showToast('Destination folder error: ' + err.message, true);
+      }
+    }
+
     async function browserAutoUnlock() {
-      if (!browserDirHandle || !browserManifest) {
-        showToast('Please pick a locked folder in Chrome first', true);
+      if ((!browserDirHandle && !webkitLockedFilesMap) || !browserManifest) {
+        showToast('Please pick a locked folder first', true);
+        return;
+      }
+      if ('showDirectoryPicker' in window && !browserUnlockDestDirHandle) {
+        showToast('Please pick a Destination Folder first (Step 2)', true);
         return;
       }
 
@@ -1182,8 +1501,12 @@
     }
 
     async function browserKeyUnlock() {
-      if (!browserDirHandle || !browserManifest) {
-        showToast('Please pick a locked folder in Chrome first', true);
+      if ((!browserDirHandle && !webkitLockedFilesMap) || !browserManifest) {
+        showToast('Please pick a locked folder first', true);
+        return;
+      }
+      if ('showDirectoryPicker' in window && !browserUnlockDestDirHandle) {
+        showToast('Please pick a Destination Folder first (Step 2)', true);
         return;
       }
       const key = (document.getElementById('browserKeyInput').value || '').trim().toUpperCase();
@@ -1202,21 +1525,54 @@
       btnKey.disabled = true;
 
       try {
+        if (!browserManifest || !browserManifest.salt) {
+          throw new Error('Missing .evotrap_manifest.json or PBKDF2 salt in locked folder.');
+        }
+
         const saltBytes = hexToBytes(browserManifest.salt);
         const aesKey = await deriveAesKeyWebCrypto(key, saltBytes);
 
         const t0 = performance.now();
-        const filesList = Array.isArray(browserManifest.files)
-          ? browserManifest.files
+        let filesList = Array.isArray(browserManifest.files)
+          ? [...browserManifest.files]
           : Object.entries(browserManifest.files || {}).map(([rel_path, v]) => ({ rel_path, ...v }));
+
+        // Also include any scanned .evotrap files not listed in manifest
+        const knownEncPaths = new Set(filesList.map(m => m.evotrap_path || `${m.rel_path}.evotrap`));
+        for (const encRel of scannedEvotrapPaths) {
+          if (!knownEncPaths.has(encRel)) {
+            filesList.push({
+              rel_path: encRel.replace(/\.evotrap$/i, ''),
+              evotrap_path: encRel
+            });
+          }
+        }
+
+        const cleanedName = cleanLockedFolderName(browserLockedFolderName);
+        let outRootHandle = null;
+        if (browserUnlockDestDirHandle) {
+          outRootHandle = await browserUnlockDestDirHandle.getDirectoryHandle(cleanedName, { create: true });
+        }
 
         let restoredCount = 0;
 
         for (const meta of filesList) {
           const encPath = meta.evotrap_path || `${meta.rel_path}.evotrap`;
+          const cleanRelPath = meta.rel_path || encPath.replace(/\.evotrap$/i, '');
           try {
-            const encHandle = await getFileHandleFromPath(browserDirHandle, encPath);
-            const encFile = await encHandle.getFile();
+            let encFile;
+            if (browserDirHandle) {
+              const encHandle = await getFileHandleFromPath(browserDirHandle, encPath);
+              encFile = await encHandle.getFile();
+            } else if (webkitLockedFilesMap) {
+              encFile = webkitLockedFilesMap.get(encPath);
+              if (!encFile) {
+                throw new Error(`Missing encrypted file '${encPath}' in selected folder.`);
+              }
+            } else {
+              throw new Error('No locked folder handle available.');
+            }
+
             const encBuf = await encFile.arrayBuffer();
             const encBytes = new Uint8Array(encBuf);
 
@@ -1235,48 +1591,123 @@
                 cipherAndTag
               );
             } catch (decErr) {
-              throw new Error(`Decryption failed for '${meta.rel_path}'. Invalid release key or corrupted data.`);
+              throw new Error(`Decryption failed for '${cleanRelPath}'. Invalid release key or corrupted data.`);
             }
 
-            // Write restored clean file
-            const cleanHandle = await getOrCreateFileHandle(browserDirHandle, meta.rel_path);
-            const writable = await cleanHandle.createWritable();
-            await writable.write(decBuf);
-            await writable.close();
-
-            // Remove .evotrap file
-            try {
-              await removeFileByPath(browserDirHandle, encPath);
-            } catch (e) {}
+            if (outRootHandle) {
+              const cleanHandle = await getOrCreateFileHandle(outRootHandle, cleanRelPath);
+              const writable = await cleanHandle.createWritable();
+              await writable.write(decBuf);
+              await writable.close();
+            } else {
+              const baseName = cleanRelPath.split('/').pop() || 'restored_file';
+              triggerBlobDownload(decBuf, baseName);
+            }
 
             restoredCount++;
           } catch (fileErr) {
-            console.error(`Error restoring ${meta.rel_path}:`, fileErr);
+            console.error(`Error restoring ${cleanRelPath}:`, fileErr);
             throw fileErr;
           }
         }
 
-        // Remove manifest
-        try {
-          await browserDirHandle.removeEntry('.evotrap_manifest.json');
-        } catch (e) {}
-
         const elapsedMs = performance.now() - t0;
 
         document.getElementById('browserUnlockResultArea').style.display = 'block';
-        document.getElementById('browserUnlockTimingText').textContent =
-          `Decrypted & restored ${restoredCount} files in ${elapsedMs.toFixed(1)} ms`;
+        document.getElementById('browserUnlockTimingText').textContent = outRootHandle
+          ? `Decrypted & restored ${restoredCount} files into ${browserUnlockDestDirHandle.name}/${cleanedName}/ in ${elapsedMs.toFixed(1)} ms`
+          : `Decrypted & downloaded ${restoredCount} files in ${elapsedMs.toFixed(1)} ms`;
         document.getElementById('browserLockBadge').className = 'badge badge-emerald';
         document.getElementById('browserLockBadge').textContent = '✓ UNLOCKED & RESTORED';
         document.getElementById('browserPaymentWarning').style.display = 'none';
 
-        showToast(`Unlocked ${restoredCount} files directly in Chrome in ${elapsedMs.toFixed(1)} ms!`, false);
-        browserManifest = null;
+        showToast(
+          outRootHandle
+            ? `Unlocked ${restoredCount} files into ${cleanedName}/ in ${elapsedMs.toFixed(1)} ms!`
+            : `Decrypted & downloaded ${restoredCount} files in ${elapsedMs.toFixed(1)} ms!`,
+          false
+        );
       } catch (err) {
         showToast(err.message, true);
       } finally {
         btnAuto.disabled = false;
         btnKey.disabled = false;
+      }
+    }
+
+    async function unlockSingleFileInBrowser() {
+      const encInput = document.getElementById('singleEvotrapFileInput');
+      const manifestInput = document.getElementById('singleManifestFileInput');
+      const key = (document.getElementById('singleFileKeyInput').value || '').trim().toUpperCase();
+
+      const encFile = encInput.files && encInput.files[0];
+      if (!encFile) {
+        showToast('Please select a .evotrap file first.', true);
+        return;
+      }
+      if (!key) {
+        showToast('Please enter your 20-character KDM release key.', true);
+        return;
+      }
+
+      let saltHex = null;
+      const manifestFile = manifestInput.files && manifestInput.files[0];
+      if (manifestFile) {
+        try {
+          const parsed = JSON.parse(await manifestFile.text());
+          saltHex = parsed.salt || parsed.key_salt;
+        } catch (e) {
+          showToast('Invalid .evotrap_manifest.json file.', true);
+          return;
+        }
+      } else if (browserManifest && browserManifest.salt) {
+        saltHex = browserManifest.salt;
+      }
+
+      if (!saltHex) {
+        showToast('Please select .evotrap_manifest.json (needed for PBKDF2 salt).', true);
+        return;
+      }
+
+      const btn = document.getElementById('btnUnlockSingleFile');
+      btn.disabled = true;
+      btn.textContent = '🔓 Decrypting...';
+
+      try {
+        const saltBytes = hexToBytes(saltHex);
+        const aesKey = await deriveAesKeyWebCrypto(key, saltBytes);
+
+        const encBytes = new Uint8Array(await encFile.arrayBuffer());
+        if (encBytes.length < 28) {
+          throw new Error('Encrypted .evotrap file is corrupted (smaller than IV + Auth Tag).');
+        }
+
+        const iv = encBytes.slice(0, 12);
+        const cipherAndTag = encBytes.slice(12);
+
+        let decBuf;
+        try {
+          decBuf = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv },
+            aesKey,
+            cipherAndTag
+          );
+        } catch (decErr) {
+          throw new Error('Decryption failed. Invalid 20-character KDM key or mismatched manifest.');
+        }
+
+        const cleanName = encFile.name.replace(/\.evotrap$/i, '') || 'decrypted_file';
+        triggerBlobDownload(decBuf, cleanName);
+
+        document.getElementById('singleUnlockResultArea').style.display = 'block';
+        document.getElementById('singleUnlockResultText').textContent =
+          `Restored '${cleanName}' (${decBuf.byteLength.toLocaleString()} bytes) and started download.`;
+        showToast(`Decrypted '${cleanName}'!`, false);
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔓 Decrypt & Download Clean File';
       }
     }
 

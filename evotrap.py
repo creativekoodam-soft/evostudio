@@ -27,6 +27,8 @@ from typing import Dict, List, Optional, Tuple
 
 DEFAULT_SERVER = "http://127.0.0.1:4173"
 MANIFEST_FILENAME = ".evotrap_manifest.json"
+README_FILENAME = "README_EVOTRAP.txt"
+EVOTRAP_PUBLIC_UNLOCK_URL = "https://evostudio.onrender.com/evotrap.html"
 PBKDF2_ITERATIONS = 100000
 KEY_BYTES_LEN = 32
 IV_BYTES_LEN = 12
@@ -349,12 +351,20 @@ IGNORED_SYSTEM_NAMES = {
 }
 
 
+def clean_locked_folder_name(name: str) -> str:
+    """Strips trailing _evotrap / .evotrap suffixes from a locked folder name."""
+    cleaned = (name or "").strip()
+    while cleaned.lower().endswith("_evotrap") or cleaned.lower().endswith(".evotrap"):
+        cleaned = cleaned[:-8]
+    return cleaned or "Unlocked_Deliverables"
+
+
 def is_lockable_file(filename: str) -> bool:
     """Checks if a file is an eligible deliverable rather than OS metadata."""
     if filename.startswith("."):
         return False
     fn_lower = filename.lower()
-    if fn_lower == "open_to_unlock.html" or fn_lower.startswith("evotrap"):
+    if fn_lower == "open_to_unlock.html" or fn_lower == "readme_evotrap.txt" or fn_lower.startswith("evotrap"):
         return False
     if fn_lower in IGNORED_SYSTEM_NAMES:
         return False
@@ -471,15 +481,19 @@ def export_package(
     booking_id: str,
     key: Optional[str] = None,
     server_url: str = DEFAULT_SERVER,
+    create_subfolder: bool = False,
 ) -> Dict:
     """
     Non-destructively exports the source master folder to dest_dir as full-file AES-256-GCM packages.
     1. NEVER writes to or modifies source_dir.
     2. Refuses if source_dir == dest_dir.
-    3. Writes <rel_path>.evotrap and .evotrap_manifest.json to dest_dir.
+    3. When create_subfolder=True, writes into <dest_dir>/<source_name>_evotrap/.
+    4. Writes <rel_path>.evotrap, .evotrap_manifest.json, and README_EVOTRAP.txt.
     """
     source_dir = os.path.abspath(source_dir)
     dest_dir = os.path.abspath(dest_dir)
+    if create_subfolder:
+        dest_dir = os.path.join(dest_dir, f"{os.path.basename(source_dir)}_evotrap")
 
     if source_dir == dest_dir:
         raise ValueError("Source master folder and destination folder cannot be the same. EvoTrap never modifies original master files.")
@@ -572,6 +586,26 @@ def export_package(
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest_data, f, indent=2)
 
+    readme_path = os.path.join(dest_dir, README_FILENAME)
+    readme_lines = [
+        "EvoTrap — Protected Studio Deliverables",
+        "========================================",
+        f"Project: {project_title}",
+        f"Booking ID: {booking_id}",
+        f"Booking Code: #{booking_code}",
+        f"Studio: {studio_name}",
+        "",
+        "These files are encrypted with full-file AES-256-GCM.",
+        "To unlock and restore the original master files:",
+        f"1. Open: {EVOTRAP_PUBLIC_UNLOCK_URL}",
+        '2. Switch to the "Unlock Deliverables" tab.',
+        f"3. Select this folder ({os.path.basename(dest_dir)}) and pick a destination folder.",
+        "4. Enter your 20-character KDM release key (or click Auto-Unlock after payment).",
+        "",
+    ]
+    with open(readme_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(readme_lines))
+
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     registered = register_lock_with_server(
@@ -610,6 +644,7 @@ def unlock(
     key: Optional[str] = None,
     server_url: Optional[str] = None,
     dest_path: Optional[str] = None,
+    create_subfolder: bool = False,
 ) -> Dict:
     """
     Decrypts all .evotrap packages in folder_path back to original cinema master files.
@@ -650,7 +685,12 @@ def unlock(
 
     t0 = time.perf_counter()
     files_meta = manifest.get("files", [])
-    out_dir = os.path.abspath(dest_path) if dest_path else folder_path
+    if dest_path:
+        out_dir = os.path.abspath(dest_path)
+        if create_subfolder:
+            out_dir = os.path.join(out_dir, clean_locked_folder_name(os.path.basename(folder_path)))
+    else:
+        out_dir = folder_path
 
     # Support list or dict of files
     if isinstance(files_meta, dict):
@@ -682,9 +722,13 @@ def unlock(
         if out_dir == folder_path and os.path.exists(enc_full) and enc_full != dst_full:
             os.remove(enc_full)
 
-    # Clean up manifest on successful in-place unlock
-    if out_dir == folder_path and os.path.exists(manifest_path):
-        os.remove(manifest_path)
+    # Clean up manifest and README on successful in-place unlock
+    if out_dir == folder_path:
+        if os.path.exists(manifest_path):
+            os.remove(manifest_path)
+        readme_path = os.path.join(folder_path, README_FILENAME)
+        if os.path.exists(readme_path):
+            os.remove(readme_path)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -718,6 +762,7 @@ def main():
     export_parser.add_argument("--booking", required=True, help="Associated Evostudio Booking ID or code")
     export_parser.add_argument("--key", help="Offline 20-character KDM key (EVO-XXXX-XXXX-XXXX-XXXX)")
     export_parser.add_argument("--server", default=DEFAULT_SERVER, help="Evostudio server URL")
+    export_parser.add_argument("--subfolder", action="store_true", help="Create <source>_evotrap subfolder inside dest")
 
     # lock alias
     lock_parser = subparsers.add_parser("lock", help="Alias for export")
@@ -726,6 +771,7 @@ def main():
     lock_parser.add_argument("--booking", required=True, help="Associated Evostudio Booking ID or code")
     lock_parser.add_argument("--key", help="Offline 20-character KDM key (EVO-XXXX-XXXX-XXXX-XXXX)")
     lock_parser.add_argument("--server", default=DEFAULT_SERVER, help="Evostudio server URL")
+    lock_parser.add_argument("--subfolder", action="store_true", help="Create <source>_evotrap subfolder inside dest")
 
     # unlock command
     unlock_parser = subparsers.add_parser("unlock", help="Decrypt .evotrap package on client drive")
@@ -733,6 +779,7 @@ def main():
     unlock_parser.add_argument("--key", help="20-character KDM key (EVO-XXXX-XXXX-XXXX-XXXX)")
     unlock_parser.add_argument("--server", default=DEFAULT_SERVER, help="Evostudio server URL")
     unlock_parser.add_argument("--dest", help="Optional output folder (defaults to in-place restoration)")
+    unlock_parser.add_argument("--subfolder", action="store_true", help="Create <cleanedFolderName> inside --dest")
 
     # inspect command
     inspect_parser = subparsers.add_parser("inspect", help="Inspect deliverable or locked package folder")
@@ -748,6 +795,7 @@ def main():
                 booking_id=args.booking,
                 key=args.key,
                 server_url=args.server,
+                create_subfolder=args.subfolder,
             )
             print(f"🔒 EvoTrap: Exported {res['file_count']} files to AES-256-GCM package in {res['elapsed_ms']:.1f} ms")
             print(f"   Source Master: {res['source_folder']} (100% UNTOUCHED)")
@@ -764,6 +812,7 @@ def main():
                 key=args.key,
                 server_url=args.server,
                 dest_path=args.dest,
+                create_subfolder=args.subfolder,
             )
             print(f"🔓 EvoTrap: Restored {res['file_count']} files byte-for-byte in {res['elapsed_ms']:.1f} ms!")
         except Exception as e:
