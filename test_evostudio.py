@@ -62,6 +62,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_toggle_block(payload)
     elif endpoint == "/api/bookings/create":
         h.handle_create_booking(payload)
+    elif endpoint == "/api/bookings/create-direct":
+        h.handle_create_direct_booking(payload)
+    elif endpoint == "/api/bookings/update-tracking":
+        h.handle_update_booking_tracking(payload)
     elif endpoint == "/api/cart/checkout":
         h.handle_cart_checkout(payload)
     elif endpoint == "/api/bookings/status":
@@ -84,6 +88,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_upgrade_tier(payload)
     elif endpoint == "/api/studios/update-tax-profile":
         h.handle_update_tax_profile(payload)
+    elif endpoint == "/api/payments/create-order":
+        h.handle_payments_create_order(payload)
+    elif endpoint == "/api/payments/verify-order":
+        h.handle_payments_verify_order(payload)
     elif endpoint == "/api/payments/webhook":
         h.handle_payments_webhook(payload)
     elif endpoint == "/api/studios/rate":
@@ -954,6 +962,585 @@ def run_tests():
     rm103_state = next(r for r in stu1_state["rooms"] if r["id"] == "rm-103")
     hr20_slot = next(sl for sl in rm103_state["slot_grid"] if sl["hour"] == 20)
     assert hr20_slot["status"] == "booked", f"Expected rm-103 hour 20 status 'booked', got {hr20_slot}"
+
+    # 11. Cashfree Payment Gateway Orders, Verification & Webhook Idempotency Tests
+    from unittest.mock import patch
+
+    # 11a. Missing credentials returns 503 when EVOSTUDIO_ALLOW_MOCK_PAY is unset
+    saved_env = {
+        k: os.environ.get(k)
+        for k in ("CASHFREE_APP_ID", "CASHFREE_SECRET_KEY", "CASHFREE_CLIENT_ID", "CASHFREE_CLIENT_SECRET", "EVOSTUDIO_ALLOW_MOCK_PAY")
+    }
+    for k in saved_env:
+        os.environ.pop(k, None)
+
+    cf_test_date = "2026-12-09"
+    token_cart_payload = {
+        "purpose": "token",
+        "creator_name": "Vignesh",
+        "creator_phone": "98405 66778",
+        "creator_project": "Cashfree PG Feature Mix",
+        "selected_date": cf_test_date,
+        "items": [
+            {
+                "studio_id": "stu-1",
+                "room_id": "rm-103",
+                "slot_date": cf_test_date,
+                "slot_hours": [14],
+                "booking_mode": "hourly",
+            }
+        ],
+    }
+    missing_creds_res = api_post(
+        "/api/payments/create-order",
+        token_cart_payload,
+        expect_status=503,
+        token=vignesh_token,
+    )
+    assert "not configured" in missing_creds_res["error"].lower()
+
+    # 11b. Mocked Cashfree HTTP: create-order -> verify-order (ACTIVE 402 -> PAID 200) -> idempotent re-verify
+    os.environ["CASHFREE_APP_ID"] = "cf_test_app_id"
+    os.environ["CASHFREE_SECRET_KEY"] = "cf_test_secret_key"
+    os.environ["CASHFREE_ENV"] = "sandbox"
+
+    cf_calls = []
+    cf_order_status_state = {"status": "ACTIVE"}
+
+    def fake_cashfree_api(method, path, body=None):
+        cf_calls.append((method, path, body))
+        if method == "POST" and path == "/orders":
+            return {
+                "cf_order_id": "cf_ord_9001",
+                "order_id": body["order_id"],
+                "payment_session_id": "session_live_test_9001",
+                "order_status": "ACTIVE",
+            }
+        if method == "GET" and path.startswith("/orders/"):
+            return {
+                "cf_order_id": "cf_ord_9001",
+                "order_id": path.split("/orders/", 1)[1],
+                "order_status": cf_order_status_state["status"],
+            }
+        raise AssertionError(f"Unexpected Cashfree call: {method} {path}")
+
+    with patch.object(server, "cashfree_api_request", side_effect=fake_cashfree_api):
+        create_tok_res = api_post(
+            "/api/payments/create-order",
+            token_cart_payload,
+            expect_status=200,
+            token=vignesh_token,
+        )
+        assert create_tok_res["ok"] is True
+        assert create_tok_res["payment_session_id"] == "session_live_test_9001"
+        assert create_tok_res["cf_env"] == "sandbox"
+        assert create_tok_res["amount_inr"] > 0
+        tok_order_id = create_tok_res["order_id"]
+
+        # Verify before payment is completed -> 402
+        unpaid_res = api_post(
+            "/api/payments/verify-order",
+            {"order_id": tok_order_id, "selected_date": cf_test_date},
+            expect_status=402,
+            token=vignesh_token,
+        )
+        assert unpaid_res["ok"] is False
+
+        # Mark PAID on Cashfree -> verify-order fulfills booking
+        cf_order_status_state["status"] = "PAID"
+        paid_tok_res = api_post(
+            "/api/payments/verify-order",
+            {"order_id": tok_order_id, "selected_date": cf_test_date},
+            expect_status=200,
+            token=vignesh_token,
+        )
+        assert paid_tok_res["ok"] is True
+        cf_bk_id = paid_tok_res["created_booking_id"]
+        cf_bk_code = paid_tok_res["created_booking_code"]
+
+        # Idempotent re-verify does not create duplicate bookings
+        reverify_res = api_post(
+            "/api/payments/verify-order",
+            {"order_id": tok_order_id, "selected_date": cf_test_date},
+            expect_status=200,
+            token=vignesh_token,
+        )
+        assert reverify_res.get("already_paid") is True
+
+        # 11c. Balance payment order + Webhook HMAC-SHA256 fulfillment + Webhook & verify idempotency
+        studio_login = api_post(
+            "/api/auth/login",
+            {"phone": "9840011001", "pin": "1001", "expected_role": "studio"},
+            expect_status=200,
+        )
+        studio_token = studio_login["token"]
+        bk_obj = next(b for b in paid_tok_res["bookings"] if b["id"] == cf_bk_id)
+        api_post(
+            "/api/bookings/check-in",
+            {"booking_id": cf_bk_id, "pin": bk_obj["check_in_pin"], "selected_date": cf_test_date},
+            expect_status=200,
+            token=studio_token,
+        )
+        api_post(
+            "/api/bookings/configure-delivery",
+            {
+                "booking_id": cf_bk_id,
+                "delivery_mode": "cloud_link",
+                "delivery_file_label": "CF_Master.mov",
+                "preview_url": "https://vimeo.com/cf-preview",
+                "master_url": "https://drive.google.com/cf-master",
+                "final_bill_approved": 1,
+                "selected_date": cf_test_date,
+            },
+            expect_status=200,
+            token=studio_token,
+        )
+
+        create_bal_res = api_post(
+            "/api/payments/create-order",
+            {
+                "purpose": "balance",
+                "booking_id": cf_bk_id,
+                "tds_rate": 0.10,
+                "tds_pan": "AAACF1234A",
+                "selected_date": cf_test_date,
+            },
+            expect_status=200,
+            token=vignesh_token,
+        )
+        assert create_bal_res["ok"] is True
+        bal_order_id = create_bal_res["order_id"]
+
+        # Send signed Cashfree PAYMENT_SUCCESS_WEBHOOK
+        wh_payload = {
+            "type": "PAYMENT_SUCCESS_WEBHOOK",
+            "data": {
+                "order": {"order_id": bal_order_id, "order_amount": create_bal_res["amount_inr"]},
+                "payment": {"cf_payment_id": "cf_pay_wh_9002", "payment_amount": create_bal_res["amount_inr"]},
+            },
+        }
+        raw_wh = json.dumps(wh_payload, separators=(",", ":")).encode("utf-8")
+        wh_ts = str(int(server.time.time()))
+        wh_sig = base64.b64encode(
+            hmac.new(
+                server.CASHFREE_WEBHOOK_SECRET.encode("utf-8"),
+                wh_ts.encode("utf-8") + raw_wh,
+                hashlib.sha256,
+            ).digest()
+        ).decode("utf-8")
+
+        wh_res = api_post(
+            "/api/payments/webhook",
+            wh_payload,
+            expect_status=200,
+            custom_headers={
+                "x-webhook-timestamp": wh_ts,
+                "x-webhook-signature": wh_sig,
+            },
+        )
+        assert wh_res["ok"] is True and wh_res["status"] == "processed"
+
+        # Duplicate webhook returns duplicate=True
+        wh_res2 = api_post(
+            "/api/payments/webhook",
+            wh_payload,
+            expect_status=200,
+            custom_headers={
+                "x-webhook-timestamp": wh_ts,
+                "x-webhook-signature": wh_sig,
+            },
+        )
+        assert wh_res2.get("duplicate") is True
+
+        # Verify-order after webhook is idempotent and returns unlocked voucher
+        bal_verify_after_wh = api_post(
+            "/api/payments/verify-order",
+            {"order_id": bal_order_id, "selected_date": cf_test_date},
+            expect_status=200,
+            token=vignesh_token,
+        )
+        assert bal_verify_after_wh.get("already_paid") is True
+        assert bal_verify_after_wh.get("unlocked_handoff_voucher")
+
+    # =========================================================================
+    # DIRECT BOOKING, 3-AXIS TRACKING, LEDGER & RBAC VERIFICATION
+    # =========================================================================
+    stu4_owner_token = api_post("/api/auth/login", {"phone": "9840044004", "pin": "4404"})["token"]
+    stu1_owner_token = api_post("/api/auth/login", {"phone": "9840011001", "pin": "1001"})["token"]
+    stu1_eng_token = api_post("/api/auth/login", {"phone": "9840011099", "pin": "1099"})["token"]
+    creator1_token = api_post("/api/auth/login", {"phone": "9840122334", "pin": "2334"})["token"]
+
+    dir_date = (datetime.now() + timedelta(days=5)).strftime("%Y-%m-%d")
+
+    # 1. Free-tier Direct Booking + Multiple partial payments (10k + 20k + 30k + 40k = 100k)
+    dir_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Karthik Subbaraj",
+            "creator_phone": "9840122334",
+            "project_title": "Direct Feature Mix",
+            "room_id": "rm-401",
+            "slot_date": dir_date,
+            "slot_hours": [10, 11],
+            "rate_mode": "package",
+            "negotiated_amount": 100000,
+            "advance_amount": 10000,
+            "advance_payment_method": "cash",
+            "booking_notes": "VIP confidential studio rate",
+            "idempotency_key": "test-dir-adv-1",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    dir_bk_id = dir_res["created_booking_id"]
+    dir_bk = next(b for b in dir_res["bookings"] if b["id"] == dir_bk_id)
+    assert dir_bk["booking_source"] == "direct"
+    assert dir_bk["payment_status"] == "advance_received"
+    assert dir_bk["paid_amount"] == 10000
+    assert dir_bk["remaining_balance"] == 90000
+
+    # Partial payment 2 (+20k -> 30k)
+    p2 = api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": 20000,
+            "payment_method": "upi",
+            "idempotency_key": "test-dir-pmt-2",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    bk_p2 = next(b for b in p2["bookings"] if b["id"] == dir_bk_id)
+    assert bk_p2["payment_status"] == "partially_paid"
+    assert bk_p2["paid_amount"] == 30000
+
+    # Partial payment 3 (+30k -> 60k)
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": 30000,
+            "payment_method": "bank_transfer",
+            "idempotency_key": "test-dir-pmt-3",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+
+    # 2. Duplicate idempotency_key, negative payment, and overpayment rejections
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": 1000,
+            "payment_method": "cash",
+            "idempotency_key": "test-dir-pmt-3",
+        },
+        expect_status=409,
+        token=stu4_owner_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": -500,
+            "payment_method": "cash",
+            "idempotency_key": "test-dir-pmt-neg",
+        },
+        expect_status=400,
+        token=stu4_owner_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": 45000,
+            "payment_method": "cash",
+            "idempotency_key": "test-dir-pmt-over",
+        },
+        expect_status=400,
+        token=stu4_owner_token,
+    )
+
+    # Exact final settlement (+40k -> 100k -> paid)
+    p4 = api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "payment_amount": 40000,
+            "payment_method": "upi",
+            "idempotency_key": "test-dir-pmt-4",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    bk_p4 = next(b for b in p4["bookings"] if b["id"] == dir_bk_id)
+    assert bk_p4["payment_status"] == "paid"
+    assert bk_p4["remaining_balance"] == 0
+    assert len(bk_p4["payments"]) == 4
+
+    # 8. booking_notes stripped from Creator responses
+    creator_state = api_get_state(date_str=dir_date, token=creator1_token)
+    bk_for_creator = next(b for b in creator_state["bookings"] if b["id"] == dir_bk_id)
+    assert "booking_notes" not in bk_for_creator, "booking_notes must be stripped from Creator responses!"
+    assert "payments" not in bk_for_creator
+
+    # 3. Simultaneous room & engineer booking conflict (409)
+    api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Conflict Room",
+            "creator_phone": "9840099999",
+            "project_title": "Overlap",
+            "room_id": "rm-401",
+            "slot_date": dir_date,
+            "slot_hours": [11, 12],
+            "rate_mode": "hourly",
+        },
+        expect_status=409,
+        token=stu4_owner_token,
+    )
+    # Book stu-1 room rm-101 with eng-1, then try rm-102 with same eng-1 at overlapping hour -> 409
+    stu1_dir_date = (datetime.now() + timedelta(days=6)).strftime("%Y-%m-%d")
+    api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "Client A",
+            "creator_phone": "9840088881",
+            "project_title": "Eng Lock A",
+            "room_id": "rm-101",
+            "engineer_id": "eng-1",
+            "slot_date": stu1_dir_date,
+            "slot_hours": [14, 15],
+            "rate_mode": "hourly",
+            "negotiated_amount": 5000,
+        },
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "Client B",
+            "creator_phone": "9840088882",
+            "project_title": "Eng Lock B",
+            "room_id": "rm-102",
+            "engineer_id": "eng-1",
+            "slot_date": stu1_dir_date,
+            "slot_hours": [15, 16],
+            "rate_mode": "hourly",
+            "negotiated_amount": 5000,
+        },
+        expect_status=409,
+        token=stu1_owner_token,
+    )
+
+    # 4. Credit booking with past payment_due_date -> overdue
+    past_due = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
+    cred_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Credit Client",
+            "creator_phone": "9840077771",
+            "project_title": "Credit Overdue",
+            "room_id": "rm-401",
+            "slot_date": dir_date,
+            "slot_hours": [13],
+            "rate_mode": "hourly",
+            "negotiated_amount": 3000,
+            "advance_amount": 0,
+            "is_credit_booking": True,
+            "payment_due_date": past_due,
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    cred_bk = next(b for b in cred_res["bookings"] if b["id"] == cred_res["created_booking_id"])
+    assert cred_bk["payment_status"] == "overdue"
+
+    # 5. Complimentary booking -> ₹0 balance & paid
+    comp_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Comp Client",
+            "creator_phone": "9840077772",
+            "project_title": "Promo Test",
+            "room_id": "rm-401",
+            "slot_date": dir_date,
+            "slot_hours": [14],
+            "rate_mode": "complimentary",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    comp_bk = next(b for b in comp_res["bookings"] if b["id"] == comp_res["created_booking_id"])
+    assert comp_bk["gross_total"] == 0
+    assert comp_bk["remaining_balance"] == 0
+    assert comp_bk["payment_status"] == "paid"
+
+    # 6. Cancellation releases room slots while preserving booking_payments records
+    cancel_res = api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": dir_bk_id,
+            "session_status": "cancelled",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    cancelled_bk = next(b for b in cancel_res["bookings"] if b["id"] == dir_bk_id)
+    assert cancelled_bk["session_status"] == "cancelled"
+    assert len(cancelled_bk["payments"]) == 4, "Cancellation must preserve booking_payments history!"
+    # Slot 10 on dir_date should now be free to rebook
+    rebook_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Rebook Client",
+            "creator_phone": "9840077773",
+            "project_title": "Rebooked Slot",
+            "room_id": "rm-401",
+            "slot_date": dir_date,
+            "slot_hours": [10],
+            "rate_mode": "complimentary",
+            "selected_date": dir_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    assert rebook_res["ok"] is True
+
+    # 7. Cross-studio access rejection (403) & Engineer RBAC restrictions
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": dir_bk_id, "booking_notes": "Cross-tenant tamper"},
+        expect_status=403,
+        token=stu1_owner_token,
+    )
+    # Create a direct booking on stu-1 to test Engineer RBAC
+    stu1_dir_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "RBAC Client",
+            "creator_phone": "9840066661",
+            "project_title": "RBAC Check",
+            "room_id": "rm-101",
+            "slot_date": stu1_dir_date,
+            "slot_hours": [17],
+            "rate_mode": "hourly",
+            "negotiated_amount": 5000,
+            "advance_amount": 1000,
+            "is_credit_booking": True,
+            "idempotency_key": "test-rbac-adv",
+        },
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    rbac_bk_id = stu1_dir_res["created_booking_id"]
+    rbac_pmt_id = next(b for b in stu1_dir_res["bookings"] if b["id"] == rbac_bk_id)["payments"][0]["id"]
+    # Engineer cannot bypass PIN, change negotiated price, reverse payment, or release unpaid credit delivery
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": rbac_bk_id, "action": "check_in", "bypass_pin": True},
+        expect_status=403,
+        token=stu1_eng_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": rbac_bk_id, "negotiated_amount": 2000},
+        expect_status=403,
+        token=stu1_eng_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": rbac_bk_id, "reverse_payment_id": rbac_pmt_id, "idempotency_key": "eng-rev-1"},
+        expect_status=403,
+        token=stu1_eng_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": rbac_bk_id, "delivery_status": "released"},
+        expect_status=403,
+        token=stu1_eng_token,
+    )
+
+    # 9. Marketplace Pay-to-Release protection intact even on manual delivery_status='released'
+    ananya_token = api_post("/api/auth/login", {"phone": "9840977881", "pin": "7881"})["token"]
+    mkt_date = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
+    mkt_res = api_post(
+        "/api/bookings/create",
+        {
+            "studio_id": "stu-1",
+            "room_id": "rm-102",
+            "slot_date": mkt_date,
+            "slot_hours": [10, 11],
+            "creator_name": "Ananya Ramesh",
+            "creator_phone": "9840977881",
+            "creator_project": "Pay-to-Release Guard Test",
+        },
+        expect_status=200,
+        token=ananya_token,
+    )
+    mkt_bk_id = next(b["id"] for b in mkt_res["bookings"] if b["creator_project"] == "Pay-to-Release Guard Test")
+    api_post(
+        "/api/bookings/configure-delivery",
+        {
+            "booking_id": mkt_bk_id,
+            "delivery_mode": "cloud_link",
+            "master_url": "https://secret.example.com/master.mov",
+            "selected_date": mkt_date,
+        },
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    api_post(
+        "/api/bookings/update-tracking",
+        {"booking_id": mkt_bk_id, "delivery_status": "released", "selected_date": mkt_date},
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    ananya_state = api_get_state(date_str=mkt_date, token=ananya_token)
+    mkt_ananya = next(b for b in ananya_state["bookings"] if b["id"] == mkt_bk_id)
+    assert mkt_ananya["master_url"] is None, "Unpaid marketplace master_url must remain hidden!"
+    assert mkt_ananya["kdm_key"] is None, "Unpaid marketplace kdm_key must remain hidden!"
+
+    # 10. Running migrate_db() / init_db() twice on populated DB causes zero corruption or double-counting
+    conn_m = server.get_db()
+    cur_m = conn_m.cursor()
+    pmt_count_before = cur_m.execute("SELECT COUNT(*) FROM booking_payments").fetchone()[0]
+    pmt_sum_before = cur_m.execute("SELECT SUM(amount_paise) FROM booking_payments").fetchone()[0]
+    server.migrate_db(cur_m)
+    conn_m.commit()
+    server.migrate_db(cur_m)
+    conn_m.commit()
+    pmt_count_after = cur_m.execute("SELECT COUNT(*) FROM booking_payments").fetchone()[0]
+    pmt_sum_after = cur_m.execute("SELECT SUM(amount_paise) FROM booking_payments").fetchone()[0]
+    bk102_after = cur_m.execute("SELECT delivery_status FROM bookings WHERE id = 'bk-102'").fetchone()[0]
+    conn_m.close()
+    assert pmt_count_before == pmt_count_after, "Running migrate_db twice must not duplicate booking_payments!"
+    assert pmt_sum_before == pmt_sum_after, "Running migrate_db twice must not double-count advances!"
+    assert bk102_after == "released", "Running migrate_db twice must not reset tracking fields!"
+
+    for k, v in saved_env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
 
     # Reset DB back to clean initial state and export seed_state.js
     os.remove(server.DB_PATH)

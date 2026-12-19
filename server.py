@@ -26,7 +26,9 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional, Dict, Any, List
@@ -52,13 +54,55 @@ CASHFREE_ENV = os.environ.get("CASHFREE_ENV", "production" if IS_PRODUCTION else
 CASHFREE_WEBHOOK_SECRET = os.environ.get("CASHFREE_WEBHOOK_SECRET") or (
     "" if IS_PRODUCTION else "cf_whsec_evostudio_dev_secret_2026"
 )
-CASHFREE_CLIENT_ID = os.environ.get("CASHFREE_CLIENT_ID") or (
-    "" if IS_PRODUCTION else "cf_test_client_evostudio_dev"
-)
-CASHFREE_CLIENT_SECRET = os.environ.get("CASHFREE_CLIENT_SECRET") or (
-    "" if IS_PRODUCTION else "cf_test_secret_evostudio_dev"
-)
+CASHFREE_APP_ID = (os.environ.get("CASHFREE_APP_ID") or os.environ.get("CASHFREE_CLIENT_ID") or "").strip()
+CASHFREE_SECRET_KEY = (os.environ.get("CASHFREE_SECRET_KEY") or os.environ.get("CASHFREE_CLIENT_SECRET") or "").strip()
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "" if IS_PRODUCTION else "*").strip()
+
+
+def get_cashfree_config():
+    cf_env = os.environ.get("CASHFREE_ENV", CASHFREE_ENV).strip().lower()
+    cf_env = "production" if cf_env == "production" else "sandbox"
+    base_url = "https://api.cashfree.com/pg" if cf_env == "production" else "https://sandbox.cashfree.com/pg"
+    app_id = (os.environ.get("CASHFREE_APP_ID") or os.environ.get("CASHFREE_CLIENT_ID") or CASHFREE_APP_ID or "").strip()
+    secret_key = (
+        os.environ.get("CASHFREE_SECRET_KEY") or os.environ.get("CASHFREE_CLIENT_SECRET") or CASHFREE_SECRET_KEY or ""
+    ).strip()
+    allow_mock = os.environ.get("EVOSTUDIO_ALLOW_MOCK_PAY", "").strip() == "1"
+    return {
+        "cf_env": cf_env,
+        "base_url": base_url,
+        "app_id": app_id,
+        "secret_key": secret_key,
+        "allow_mock": allow_mock,
+    }
+
+
+def cashfree_api_request(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    cfg = get_cashfree_config()
+    url = f"{cfg['base_url']}{path}"
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "x-api-version": "2023-08-01",
+        "x-client-id": cfg["app_id"],
+        "x-client-secret": cfg["secret_key"],
+    }
+    data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        err_raw = e.read().decode("utf-8", errors="replace")
+        try:
+            err_json = json.loads(err_raw)
+            msg = err_json.get("message") or err_json.get("error") or err_raw
+        except Exception:
+            msg = err_raw or str(e)
+        raise RuntimeError(f"Cashfree API error ({e.code}): {msg}")
+    except Exception as e:
+        raise RuntimeError(f"Cashfree API request failed: {e}")
 
 
 def normalize_phone(phone: str) -> str:
@@ -542,6 +586,188 @@ def get_db():
     return DbWrapper(conn, is_postgres=False)
 
 
+def derive_payment_status(gross_paise, paid_paise, payment_due_date="", rate_mode="hourly", has_advance_only=False, today_str=None):
+    """Authoritatively derive booking payment_status from ledger totals in integer paise."""
+    if rate_mode == "complimentary" or gross_paise <= 0:
+        return "paid"
+    if paid_paise >= gross_paise:
+        return "paid"
+    due = (payment_due_date or "").strip()
+    if due:
+        if not today_str:
+            today_str = datetime.now().strftime("%Y-%m-%d")
+        if due < today_str:
+            return "overdue"
+    if paid_paise > 0:
+        return "advance_received" if has_advance_only else "partially_paid"
+    return "unpaid"
+
+
+def compute_booking_financials(bk_dict, is_gst_reg, payment_rows):
+    """Compute authoritative subtotal, GST, gross, paid, remaining in paise & INR."""
+    rate_mode = bk_dict.get("rate_mode") or "hourly"
+    if rate_mode == "complimentary":
+        subtotal_paise = 0
+        gst_paise = 0
+        gross_paise = 0
+    else:
+        neg_paise = bk_dict.get("negotiated_amount_paise")
+        if neg_paise is not None:
+            subtotal_paise = max(0, int(neg_paise))
+        else:
+            subtotal_paise = max(0, int(bk_dict.get("estimated_amount") or 0)) * 100
+        gst_paise = int(round(subtotal_paise * 18 / 100)) if is_gst_reg else 0
+        gross_paise = subtotal_paise + gst_paise
+
+    paid_paise = sum(int(r["amount_paise"] or 0) for r in payment_rows)
+    remaining_paise = max(0, gross_paise - paid_paise)
+    has_adv_only = len(payment_rows) > 0 and all(
+        r["payment_source"] in ("direct_advance", "legacy_backfill") for r in payment_rows
+    )
+    payment_status = derive_payment_status(
+        gross_paise,
+        paid_paise,
+        bk_dict.get("payment_due_date") or "",
+        rate_mode,
+        has_advance_only=has_adv_only,
+    )
+    return {
+        "subtotal_paise": subtotal_paise,
+        "gst_paise": gst_paise,
+        "gross_paise": gross_paise,
+        "paid_paise": paid_paise,
+        "remaining_paise": remaining_paise,
+        "payment_status": payment_status,
+    }
+
+
+def backfill_booking_tracking_and_payments(cur):
+    """Idempotently backfill tracking columns and legacy booking_payments rows."""
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    rows = cur.execute("SELECT * FROM bookings").fetchall()
+    studio_gst_map = {
+        r["id"]: (bool(r["gst_registered"]) if "gst_registered" in r.keys() else True)
+        for r in cur.execute("SELECT id, gst_registered FROM studios").fetchall()
+    }
+    for row in rows:
+        bk = dict(row)
+        bk_id = bk["id"]
+        legacy_status = bk.get("status") or "requested"
+        est_inr = max(0, int(bk.get("estimated_amount") or 0))
+        token_inr = max(0, int(bk.get("token_amount") or 0))
+        adv_inr = max(0, int(bk.get("advance_paid") or 0))
+        is_gst_reg = studio_gst_map.get(bk.get("studio_id"), True)
+
+        # 1. Backfill booking_payments only if no payment row exists for this booking
+        existing_pmt = cur.execute(
+            "SELECT COUNT(*) FROM booking_payments WHERE booking_id = ?",
+            (bk_id,),
+        ).fetchone()[0]
+        if existing_pmt == 0:
+            if legacy_status == "completed":
+                gst_inr = int(round(est_inr * 0.18)) if is_gst_reg else 0
+                gross_inr = est_inr + gst_inr
+                backfill_inr = max(adv_inr, token_inr, gross_inr)
+            else:
+                backfill_inr = max(token_inr, adv_inr)
+            if backfill_inr > 0:
+                idem_key = f"legacy_backfill:{bk_id}"
+                cur.execute(
+                    """
+                    INSERT INTO booking_payments (
+                        id, booking_id, amount_paise, payment_method,
+                        transaction_reference, recorded_by, payment_source,
+                        idempotency_key, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(idempotency_key) DO NOTHING
+                    """,
+                    (
+                        f"bp-legacy-{bk_id}",
+                        bk_id,
+                        backfill_inr * 100,
+                        "cashfree",
+                        f"LEGACY-{bk.get('booking_code') or bk_id}",
+                        "system_migration",
+                        "legacy_backfill",
+                        idem_key,
+                        bk.get("created_at") or datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    ),
+                )
+
+        # 2. Backfill tracking fields ONLY when uninitialized
+        needs_tracking_backfill = (
+            bk.get("negotiated_amount_paise") is None
+            or not bk.get("booking_source")
+            or not bk.get("session_status")
+            or not bk.get("payment_status")
+            or not bk.get("delivery_status")
+        )
+        if not needs_tracking_backfill:
+            continue
+
+        booking_source = bk.get("booking_source") or "marketplace"
+        rate_mode = bk.get("rate_mode") or "hourly"
+        neg_paise = bk.get("negotiated_amount_paise")
+        if neg_paise is None:
+            neg_paise = 0 if rate_mode == "complimentary" else est_inr * 100
+
+        if legacy_status in ("cancelled", "no_show"):
+            sess_st = "cancelled"
+        elif legacy_status == "completed":
+            sess_st = "completed"
+        elif legacy_status == "delivery_ready":
+            sess_st = "completed" if bk.get("checked_in") else "in_progress"
+        elif legacy_status == "checked_in" or bk.get("checked_in"):
+            sess_st = "checked_in"
+        else:
+            sess_st = "scheduled"
+
+        if legacy_status == "completed":
+            deliv_st = "released"
+        elif bk.get("evotrap_locked"):
+            deliv_st = "protected"
+        elif legacy_status == "delivery_ready" or bk.get("master_url"):
+            deliv_st = "ready"
+        else:
+            deliv_st = "pending"
+
+        pmt_rows = [
+            dict(r)
+            for r in cur.execute(
+                "SELECT amount_paise, payment_source FROM booking_payments WHERE booking_id = ?",
+                (bk_id,),
+            ).fetchall()
+        ]
+        paid_paise = sum(int(r["amount_paise"] or 0) for r in pmt_rows)
+        gst_paise = int(round(neg_paise * 18 / 100)) if (is_gst_reg and rate_mode != "complimentary") else 0
+        gross_paise = 0 if rate_mode == "complimentary" else (neg_paise + gst_paise)
+        has_adv_only = len(pmt_rows) > 0 and all(
+            r["payment_source"] in ("direct_advance", "legacy_backfill") for r in pmt_rows
+        )
+        pay_st = derive_payment_status(
+            gross_paise,
+            paid_paise,
+            bk.get("payment_due_date") or "",
+            rate_mode,
+            has_advance_only=has_adv_only,
+            today_str=today_str,
+        )
+
+        cur.execute(
+            """
+            UPDATE bookings
+            SET booking_source = ?,
+                session_status = ?,
+                payment_status = ?,
+                delivery_status = ?,
+                rate_mode = ?,
+                negotiated_amount_paise = ?
+            WHERE id = ?
+            """,
+            (booking_source, sess_st, pay_st, deliv_st, rate_mode, neg_paise, bk_id),
+        )
+
+
 def migrate_db(cur):
     existing_cols = {row[1] for row in cur.execute("PRAGMA table_info(bookings)").fetchall()}
     new_cols = [
@@ -564,6 +790,17 @@ def migrate_db(cur):
         ("engineer_id", "TEXT"),
         ("booking_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
         ("shift_name", "TEXT"),
+        ("booking_source", "TEXT NOT NULL DEFAULT 'marketplace'"),
+        ("session_status", "TEXT NOT NULL DEFAULT 'scheduled'"),
+        ("payment_status", "TEXT NOT NULL DEFAULT 'unpaid'"),
+        ("delivery_status", "TEXT NOT NULL DEFAULT 'pending'"),
+        ("advance_payment_method", "TEXT NOT NULL DEFAULT ''"),
+        ("is_credit_booking", "INTEGER NOT NULL DEFAULT 0"),
+        ("payment_due_date", "TEXT NOT NULL DEFAULT ''"),
+        ("created_by_user_id", "TEXT NOT NULL DEFAULT ''"),
+        ("rate_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
+        ("negotiated_amount_paise", "INTEGER"),
+        ("booking_notes", "TEXT NOT NULL DEFAULT ''"),
     ]
     for col_name, col_type in new_cols:
         if col_name not in existing_cols:
@@ -608,6 +845,42 @@ def migrate_db(cur):
     for col_name, col_type in [("easy_split_transfer_id", "TEXT"), ("cashfree_vendor_id", "TEXT")]:
         if col_name not in existing_payouts_cols:
             cur.execute(f"ALTER TABLE payouts ADD COLUMN {col_name} {col_type};")
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            order_id TEXT PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            user_phone TEXT,
+            booking_id TEXT,
+            payload_json TEXT,
+            amount_inr INTEGER NOT NULL,
+            cf_order_id TEXT,
+            payment_session_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            paid_at TEXT
+        );
+        """
+    )
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            order_id TEXT PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            user_phone TEXT,
+            booking_id TEXT,
+            payload_json TEXT,
+            amount_inr INTEGER NOT NULL,
+            cf_order_id TEXT,
+            payment_session_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            paid_at TEXT
+        );
+        """
+    )
 
     cur.execute(
         """
@@ -709,6 +982,23 @@ def migrate_db(cur):
 
     seed_engineers(cur)
 
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS booking_payments (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            amount_paise INTEGER NOT NULL,
+            payment_method TEXT NOT NULL,
+            transaction_reference TEXT NOT NULL DEFAULT '',
+            recorded_by TEXT NOT NULL DEFAULT '',
+            payment_source TEXT NOT NULL,
+            idempotency_key TEXT UNIQUE,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    backfill_booking_tracking_and_payments(cur)
+
 
 def init_db():
     conn = get_db()
@@ -738,6 +1028,37 @@ def init_db():
         cur.execute(
             "ALTER TABLE bookings ADD CONSTRAINT bookings_status_check CHECK (status IN ('requested', 'checked_in', 'delivery_ready', 'confirmed', 'completed', 'cancelled', 'no_show'));"
         )
+        pg_new_cols = [
+            ("booking_source", "TEXT NOT NULL DEFAULT 'marketplace'"),
+            ("session_status", "TEXT NOT NULL DEFAULT 'scheduled'"),
+            ("payment_status", "TEXT NOT NULL DEFAULT 'unpaid'"),
+            ("delivery_status", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("advance_payment_method", "TEXT NOT NULL DEFAULT ''"),
+            ("is_credit_booking", "INTEGER NOT NULL DEFAULT 0"),
+            ("payment_due_date", "TEXT NOT NULL DEFAULT ''"),
+            ("created_by_user_id", "TEXT NOT NULL DEFAULT ''"),
+            ("rate_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
+            ("negotiated_amount_paise", "INTEGER"),
+            ("booking_notes", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for col_name, col_type in pg_new_cols:
+            cur.execute(f"ALTER TABLE bookings ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS booking_payments (
+                id TEXT PRIMARY KEY,
+                booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                amount_paise INTEGER NOT NULL,
+                payment_method TEXT NOT NULL,
+                transaction_reference TEXT NOT NULL DEFAULT '',
+                recorded_by TEXT NOT NULL DEFAULT '',
+                payment_source TEXT NOT NULL,
+                idempotency_key TEXT UNIQUE,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        backfill_booking_tracking_and_payments(cur)
         conn.commit()
 
         u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
@@ -874,7 +1195,18 @@ def init_db():
             paid_net_of_tds INTEGER NOT NULL DEFAULT 0,
             engineer_id TEXT,
             booking_mode TEXT NOT NULL DEFAULT 'hourly',
-            shift_name TEXT
+            shift_name TEXT,
+            booking_source TEXT NOT NULL DEFAULT 'marketplace',
+            session_status TEXT NOT NULL DEFAULT 'scheduled',
+            payment_status TEXT NOT NULL DEFAULT 'unpaid',
+            delivery_status TEXT NOT NULL DEFAULT 'pending',
+            advance_payment_method TEXT NOT NULL DEFAULT '',
+            is_credit_booking INTEGER NOT NULL DEFAULT 0,
+            payment_due_date TEXT NOT NULL DEFAULT '',
+            created_by_user_id TEXT NOT NULL DEFAULT '',
+            rate_mode TEXT NOT NULL DEFAULT 'hourly',
+            negotiated_amount_paise INTEGER,
+            booking_notes TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS token_payouts (
@@ -964,6 +1296,20 @@ def init_db():
             created_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS payment_orders (
+            order_id TEXT PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            user_phone TEXT,
+            booking_id TEXT,
+            payload_json TEXT,
+            amount_inr INTEGER NOT NULL,
+            cf_order_id TEXT,
+            payment_session_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            paid_at TEXT
+        );
+
         CREATE TABLE IF NOT EXISTS payment_events (
             payment_id TEXT PRIMARY KEY,
             event_type TEXT NOT NULL,
@@ -1012,6 +1358,18 @@ def init_db():
             is_active INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS booking_payments (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            amount_paise INTEGER NOT NULL,
+            payment_method TEXT NOT NULL,
+            transaction_reference TEXT NOT NULL DEFAULT '',
+            recorded_by TEXT NOT NULL DEFAULT '',
+            payment_source TEXT NOT NULL,
+            idempotency_key TEXT UNIQUE,
+            created_at TEXT NOT NULL
         );
         """
     )
@@ -1518,9 +1876,24 @@ def seed_initial_data(cur):
         ),
     ]
     cur.executemany(
-        "INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        """
+        INSERT INTO bookings (
+            id, booking_code, order_group_id, studio_id, room_id, room_name,
+            creator_name, creator_phone, creator_project, booking_date,
+            slot_hours_json, booking_type, status, loyalty_perk_id,
+            loyalty_perk_label, loyalty_points_redeemed, subtotal_amount,
+            discount_amount, estimated_amount, token_amount, token_payment_status,
+            payout_status, payout_date, advance_paid, notes, created_at,
+            check_in_pin, checked_in, delivery_mode, delivery_file_label,
+            preview_url, master_url, handoff_voucher, overtime_notes,
+            final_bill_approved, evotrap_locked, evotrap_file_count,
+            evotrap_recovery_json, tds_rate, tds_amount, tds_pan,
+            paid_net_of_tds, engineer_id, booking_mode, shift_name
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
         bookings,
     )
+    backfill_booking_tracking_and_payments(cur)
 
     payouts = [
         (
@@ -1971,6 +2344,11 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         h12 = 12 if h % 12 == 0 else h % 12
         return f"{h12}:00 {suffix}"
 
+    payments_by_booking = {}
+    for pmt in cur.execute("SELECT * FROM booking_payments ORDER BY created_at ASC, id ASC").fetchall():
+        pd = dict(pmt)
+        payments_by_booking.setdefault(pd["booking_id"], []).append(pd)
+
     bookings = []
     booking_map = {}
     for b in cur.execute("SELECT * FROM bookings ORDER BY created_at DESC, id DESC").fetchall():
@@ -1983,11 +2361,17 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         adv = int(bd.get("advance_paid", 0))
         token_paid = int(bd.get("token_amount") or 0)
         is_gst_reg = studio_gst_map.get(bd.get("studio_id"), True)
-        final_subtotal = max(0, est)
-        gst_amount = int(round(final_subtotal * 0.18)) if is_gst_reg else 0
-        gross_total = final_subtotal + gst_amount
+        pmt_rows = payments_by_booking.get(bd["id"], [])
+        fin = compute_booking_financials(bd, is_gst_reg, pmt_rows)
+
+        final_subtotal = fin["subtotal_paise"] // 100
+        gst_amount = fin["gst_paise"] // 100
+        gross_total = fin["gross_paise"] // 100
         is_completed = bd.get("status") == "completed"
-        remaining_balance = 0 if is_completed else max(0, gross_total - token_paid)
+        if pmt_rows or bd.get("booking_source") == "direct":
+            remaining_balance = 0 if is_completed and bd.get("booking_source") != "direct" else (fin["remaining_paise"] // 100)
+        else:
+            remaining_balance = 0 if is_completed else max(0, gross_total - token_paid)
 
         bd["final_subtotal"] = final_subtotal
         bd["gst_amount"] = gst_amount
@@ -1996,6 +2380,18 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         bd["remaining_balance"] = remaining_balance
         bd["balance_due"] = remaining_balance
         bd["balance_payment_status"] = "paid_full" if remaining_balance == 0 else "balance_pending"
+        bd["booking_source"] = bd.get("booking_source") or "marketplace"
+        bd["session_status"] = bd.get("session_status") or "scheduled"
+        bd["payment_status"] = fin["payment_status"]
+        bd["delivery_status"] = bd.get("delivery_status") or "pending"
+        bd["advance_payment_method"] = bd.get("advance_payment_method") or ""
+        bd["is_credit_booking"] = bool(bd.get("is_credit_booking", 0))
+        bd["payment_due_date"] = bd.get("payment_due_date") or ""
+        bd["rate_mode"] = bd.get("rate_mode") or "hourly"
+        bd["paid_amount"] = fin["paid_paise"] // 100
+        bd["paid_amount_paise"] = fin["paid_paise"]
+        bd["gross_total_paise"] = fin["gross_paise"]
+        bd["remaining_balance_paise"] = fin["remaining_paise"]
         bd["evotrap_locked"] = bool(bd.get("evotrap_locked", 0))
         bd["evotrap_file_count"] = int(bd.get("evotrap_file_count", 0))
         bd["engineer_name"] = eng_map.get(bd.get("engineer_id"))
@@ -2022,24 +2418,31 @@ def build_state_payload(date_str=None, role=None, current_user=None):
 
         # Server-side gating: Derive permission strictly from current_user (never trust ?role= query param!)
         can_view_delivery = False
+        is_owning_staff = False
         if current_user:
             u_role = current_user.get("role")
             if u_role == "admin":
                 can_view_delivery = True
+                is_owning_staff = True
             elif u_role == "studio":
                 # Studio staff can view delivery info ONLY for their own studio's bookings
                 u_sid = resolve_studio_id(current_user.get("studio_id"))
                 b_sid = resolve_studio_id(bd.get("studio_id"))
                 if u_sid and b_sid and u_sid == b_sid:
                     can_view_delivery = True
+                    is_owning_staff = True
             elif u_role == "creator":
                 norm_user_p = normalize_phone(current_user.get("phone", ""))
                 norm_bk_p = normalize_phone(bd.get("creator_phone", ""))
-                if bd.get("status") == "completed" and (norm_user_p == norm_bk_p or not norm_user_p):
-                    can_view_delivery = True
+                if norm_user_p == norm_bk_p or not norm_user_p:
+                    if bd["booking_source"] == "direct":
+                        can_view_delivery = (bd["delivery_status"] == "released") or (bd.get("status") == "completed")
+                    else:
+                        # Marketplace invariant: NEVER expose master_url or kdm_key for unpaid marketplace bookings
+                        can_view_delivery = (bd.get("status") == "completed") and (fin["payment_status"] == "paid")
         else:
-            # Unauthenticated: NEVER trust role query param. Only completed bookings can reveal delivery links.
-            if bd.get("status") == "completed":
+            # Unauthenticated: NEVER trust role query param. Only completed & paid bookings can reveal delivery links.
+            if bd.get("status") == "completed" and fin["payment_status"] == "paid":
                 can_view_delivery = True
 
         if not can_view_delivery:
@@ -2048,6 +2451,14 @@ def build_state_payload(date_str=None, role=None, current_user=None):
             bd["kdm_key"] = None
         else:
             bd["kdm_key"] = bd.get("handoff_voucher")
+
+        if is_owning_staff:
+            bd["payments"] = pmt_rows
+        else:
+            bd.pop("booking_notes", None)
+            bd.pop("created_by_user_id", None)
+            bd.pop("negotiated_amount_paise", None)
+            bd.pop("payments", None)
 
         booking_map[bd["id"]] = bd
         bookings.append(bd)
@@ -2484,12 +2895,20 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_auth_logout()
             elif parsed.path == "/api/studios/update-tax-profile":
                 self.handle_update_tax_profile(payload)
+            elif parsed.path == "/api/payments/create-order":
+                self.handle_payments_create_order(payload)
+            elif parsed.path == "/api/payments/verify-order":
+                self.handle_payments_verify_order(payload)
             elif parsed.path == "/api/payments/webhook":
                 self.handle_payments_webhook(payload)
             elif parsed.path == "/api/slots/toggle-block":
                 self.handle_toggle_block(payload)
             elif parsed.path == "/api/bookings/create":
                 self.handle_create_booking(payload)
+            elif parsed.path == "/api/bookings/create-direct":
+                self.handle_create_direct_booking(payload)
+            elif parsed.path == "/api/bookings/update-tracking":
+                self.handle_update_booking_tracking(payload)
             elif parsed.path == "/api/cart/checkout":
                 self.handle_cart_checkout(payload)
             elif parsed.path == "/api/bookings/status":
@@ -2597,6 +3016,1025 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         state["updated_studio"] = updated_studio
         self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
 
+    def _prepare_cart_checkout(self, cur, p):
+        items = p.get("items") or []
+        if not items:
+            return {"error": "Cart is empty"}, 400, None
+
+        creator_name = (p.get("creator_name") or "Karthik Subbaraj").strip()
+        creator_phone = (p.get("creator_phone") or "+91 98401 22334").strip()
+        creator_project = (p.get("creator_project") or "Multi-Studio Post Session").strip()
+        perk_id = p.get("loyalty_perk_id") or None
+        notes = (p.get("notes") or "").strip()
+        selected_date = p.get("selected_date") or items[0]["slot_date"]
+
+        wallet = cur.execute("SELECT * FROM creator_wallet LIMIT 1").fetchone()
+        pts_redeemed = 0
+        perk_label = None
+        if perk_id:
+            if perk_id == "perk-buffer-1hr":
+                pts_redeemed = 200
+                perk_label = "+1 Bonus Buffer Hour (200 pts)"
+            elif perk_id == "perk-discount-10":
+                pts_redeemed = 350
+                perk_label = "10% Partner Studio Discount (350 pts)"
+            elif perk_id == "perk-priority-hold":
+                pts_redeemed = 500
+                perk_label = "Priority Multi-Suite Hold (500 pts)"
+
+            if wallet and wallet["loyalty_points"] < pts_redeemed:
+                return {"error": "Insufficient EvoPoints in wallet for this Perk Pass."}, 400, None
+
+        free_studio_dates_in_cart = set()
+        free_studio_month_adds = {}
+        claimed_engineer_slots = set()
+        prepared_items = []
+        total_token_paid = 0
+
+        for idx, it in enumerate(items):
+            slot_hours = sorted([int(h) for h in (it.get("slot_hours") or [])])
+            shift_id = it.get("shift_id")
+            shift_name = it.get("shift_name")
+            booking_mode = it.get("booking_mode")
+            if shift_id:
+                for sp in SHIFT_PRESETS:
+                    if sp["id"] == shift_id:
+                        if not shift_name:
+                            shift_name = sp["name"]
+                        if not booking_mode:
+                            booking_mode = "shift"
+                        if not slot_hours:
+                            slot_hours = sorted(sp["hours"])
+                            it["slot_hours"] = slot_hours
+                        break
+
+            if not booking_mode:
+                booking_mode = "shift" if shift_name else "hourly"
+
+            is_overnight = (
+                (shift_id == "overnight")
+                or (shift_name and "overnight" in shift_name.lower())
+                or (21 in slot_hours and 0 in slot_hours)
+            )
+            next_date_str = (datetime.strptime(it["slot_date"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+
+            st_row = cur.execute("SELECT id, name, subscription_tier FROM studios WHERE id = ?", (it["studio_id"],)).fetchone()
+            if st_row and st_row["subscription_tier"] == "free":
+                if len(slot_hours) > 1:
+                    return {
+                        "error": f"{st_row['name']} accepts 1-hour online slot bookings per session. Please select a single 1-hour slot or contact the studio for custom call sheets."
+                    }, 409, None
+
+                existing_daily_cnt = cur.execute(
+                    "SELECT COUNT(*) FROM bookings WHERE studio_id = ? AND booking_date = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (it["studio_id"], it["slot_date"]),
+                ).fetchone()[0]
+                month_prefix = it["slot_date"][:7]
+                existing_monthly_cnt = cur.execute(
+                    "SELECT COUNT(*) FROM bookings WHERE studio_id = ? AND substr(booking_date, 1, 7) = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (it["studio_id"], month_prefix),
+                ).fetchone()[0]
+
+                key = (it["studio_id"], it["slot_date"])
+                m_key = (it["studio_id"], month_prefix)
+                projected_monthly = existing_monthly_cnt + free_studio_month_adds.get(m_key, 0) + 1
+
+                if existing_monthly_cnt >= 10 or projected_monthly > 10:
+                    return {
+                        "error": f"Online slots for {st_row['name']} are currently filled. Please message the studio on WhatsApp for direct availability."
+                    }, 409, None
+
+                if existing_daily_cnt >= 1 or key in free_studio_dates_in_cart:
+                    return {
+                        "error": f"Online slots for {st_row['name']} are filled for {it['slot_date']}. Please select tomorrow's date or contact the studio."
+                    }, 409, None
+                free_studio_dates_in_cart.add(key)
+                free_studio_month_adds[m_key] = free_studio_month_adds.get(m_key, 0) + 1
+
+            # Room slot conflict check
+            if is_overnight:
+                taken_d1 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (21, 22, 23)",
+                    (it["room_id"], it["slot_date"]),
+                ).fetchall()
+                taken_d2 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (0, 1, 2, 3, 4)",
+                    (it["room_id"], next_date_str),
+                ).fetchall()
+                if taken_d1 or taken_d2:
+                    return {"error": "One or more slots in your cart were just taken."}, 409, None
+            else:
+                placeholders = ",".join(["?"] * len(slot_hours))
+                taken = cur.execute(
+                    f"SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN ({placeholders})",
+                    [it["room_id"], it["slot_date"]] + slot_hours,
+                ).fetchall()
+                if taken:
+                    return {"error": "One or more slots in your cart were just taken."}, 409, None
+
+            # Engineer conflict check
+            engineer_id = it.get("engineer_id")
+            if engineer_id:
+                if is_overnight:
+                    req_pairs = [(it["slot_date"], h) for h in [21, 22, 23]] + [(next_date_str, h) for h in [0, 1, 2, 3, 4]]
+                else:
+                    req_pairs = [(it["slot_date"], h) for h in slot_hours]
+
+                for pair in req_pairs:
+                    if (engineer_id, pair) in claimed_engineer_slots:
+                        return {"error": "Engineer is double-booked across sessions in this order."}, 409, None
+                    claimed_engineer_slots.add((engineer_id, pair))
+
+                eng_bks = cur.execute(
+                    "SELECT id, booking_date, slot_hours_json, booking_mode, shift_name FROM bookings WHERE engineer_id = ? AND status NOT IN ('cancelled', 'no_show')",
+                    (engineer_id,),
+                ).fetchall()
+                eng_row = cur.execute("SELECT name FROM engineers WHERE id = ?", (engineer_id,)).fetchone()
+                eng_name = eng_row["name"] if eng_row else engineer_id
+
+                for eb in eng_bks:
+                    eb_date = eb["booking_date"]
+                    eb_hours = json.loads(eb["slot_hours_json"])
+                    eb_next_date = (datetime.strptime(eb_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                    is_eb_overnight = (eb["shift_name"] and "overnight" in eb["shift_name"].lower()) or (21 in eb_hours and 0 in eb_hours)
+
+                    for h in eb_hours:
+                        eb_pair = (eb_next_date, h) if (is_eb_overnight and h < 12) else (eb_date, h)
+                        if eb_pair in req_pairs:
+                            return {
+                                "error": f"Engineer {eng_name} is already booked for overlapping hours on {eb_pair[0]}. Please choose another engineer or time slot."
+                            }, 409, None
+
+            room = cur.execute("SELECT * FROM studio_rooms WHERE id = ?", (it["room_id"],)).fetchone()
+            studio = cur.execute("SELECT * FROM studios WHERE id = ?", (it["studio_id"],)).fetchone()
+            if not room or not studio:
+                return {"error": "Selected studio or room not found."}, 404, None
+
+            overnight_rate = room["overnight_rate"] if ("overnight_rate" in room.keys() and room["overnight_rate"]) else room["full_day_rate"]
+            if booking_mode == "shift":
+                if is_overnight:
+                    booking_type = "overnight"
+                    subtotal = overnight_rate
+                elif shift_id == "fullday" or (shift_name and "full day" in shift_name.lower()):
+                    booking_type = "full_day"
+                    subtotal = room["full_day_rate"]
+                else:
+                    booking_type = "half_day"
+                    subtotal = room["half_day_rate"]
+            else:
+                num_hours = len(slot_hours)
+                if is_overnight:
+                    booking_type = "overnight"
+                    subtotal = overnight_rate
+                elif num_hours >= 8:
+                    booking_type = "full_day"
+                    subtotal = room["full_day_rate"] + ((num_hours - 8) * room["hourly_rate"])
+                elif num_hours >= 4:
+                    booking_type = "half_day"
+                    subtotal = room["half_day_rate"] + ((num_hours - 4) * room["hourly_rate"])
+                else:
+                    booking_type = "hourly"
+                    subtotal = num_hours * room["hourly_rate"]
+
+            discount_amount = 0
+            if idx == 0 and perk_id == "perk-discount-10":
+                discount_amount = min(1000, int(round(subtotal * 0.10)))
+
+            estimated_amount = max(0, subtotal - discount_amount)
+            token_amount = max(100, int(round(estimated_amount * 0.10)))
+            total_token_paid += token_amount
+
+            prepared_items.append({
+                "studio_id": it["studio_id"],
+                "room_id": it["room_id"],
+                "slot_date": it["slot_date"],
+                "next_date_str": next_date_str,
+                "slot_hours": slot_hours,
+                "service_note": it.get("service_note") or notes,
+                "shift_id": shift_id,
+                "shift_name": shift_name,
+                "booking_mode": booking_mode,
+                "booking_type": booking_type,
+                "is_overnight": is_overnight,
+                "engineer_id": engineer_id,
+                "room": room,
+                "studio": studio,
+                "subtotal": subtotal,
+                "discount_amount": discount_amount,
+                "estimated_amount": estimated_amount,
+                "token_amount": token_amount,
+            })
+
+        return None, 200, {
+            "creator_name": creator_name,
+            "creator_phone": creator_phone,
+            "creator_project": creator_project,
+            "perk_id": perk_id,
+            "perk_label": perk_label,
+            "pts_redeemed": pts_redeemed,
+            "wallet": wallet,
+            "selected_date": selected_date,
+            "items": prepared_items,
+            "total_token_paid": total_token_paid,
+        }
+
+    def _execute_cart_checkout(self, cur, prepared):
+        order_group_id = f"ORD-{int(datetime.now().timestamp()) % 10000:04d}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        created_codes = []
+        created_ids = []
+
+        for idx, item in enumerate(prepared["items"]):
+            studio_id = item["studio_id"]
+            room_id = item["room_id"]
+            slot_date = item["slot_date"]
+            slot_hours = item["slot_hours"]
+            room = item["room"]
+            studio = item["studio"]
+            token_amount = item["token_amount"]
+
+            bk_seq = cur.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] + 810
+            while cur.execute(
+                "SELECT 1 FROM bookings WHERE id = ? OR booking_code = ?",
+                (f"bk-{bk_seq}", f"EVO-2026-{bk_seq}"),
+            ).fetchone():
+                bk_seq += 1
+            booking_id = f"bk-{bk_seq}"
+            booking_code = f"EVO-2026-{bk_seq}"
+            created_ids.append(booking_id)
+            created_codes.append(booking_code)
+            pin = generate_check_in_pin()
+            voucher = generate_handoff_voucher()
+
+            cur.execute(
+                """
+                INSERT INTO bookings (
+                    id, booking_code, order_group_id, studio_id, room_id, room_name,
+                    creator_name, creator_phone, creator_project, booking_date,
+                    slot_hours_json, booking_type, status, loyalty_perk_id,
+                    loyalty_perk_label, loyalty_points_redeemed, subtotal_amount,
+                    discount_amount, estimated_amount, token_amount, token_payment_status,
+                    payout_status, payout_date, advance_paid, notes, created_at,
+                    check_in_pin, checked_in, delivery_mode, delivery_file_label,
+                    preview_url, master_url, handoff_voucher, overtime_notes,
+                    final_bill_approved, evotrap_locked, evotrap_file_count,
+                    evotrap_recovery_json, tds_rate, tds_amount, tds_pan,
+                    paid_net_of_tds, engineer_id, booking_mode, shift_name
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    booking_id,
+                    booking_code,
+                    order_group_id,
+                    studio_id,
+                    room_id,
+                    room["name"],
+                    prepared["creator_name"],
+                    prepared["creator_phone"],
+                    prepared["creator_project"],
+                    slot_date,
+                    json.dumps(slot_hours),
+                    item["booking_type"],
+                    "requested",
+                    prepared["perk_id"] if idx == 0 else None,
+                    prepared["perk_label"] if idx == 0 else None,
+                    prepared["pts_redeemed"] if idx == 0 else 0,
+                    item["subtotal"],
+                    item["discount_amount"],
+                    item["estimated_amount"],
+                    token_amount,
+                    "paid_escrow",
+                    "scheduled_t1",
+                    tomorrow_str,
+                    token_amount,
+                    item["service_note"],
+                    now_str,
+                    pin,
+                    0,
+                    "cloud_link",
+                    f"{prepared['creator_project']} — Master Package",
+                    "https://vimeo.com/showcase/atmos-reel",
+                    "https://drive.google.com/drive/folders/evostudio-master",
+                    voucher,
+                    None,
+                    0,
+                    0,
+                    0,
+                    None,
+                    0.0,
+                    0,
+                    None,
+                    0,
+                    item["engineer_id"],
+                    item["booking_mode"],
+                    item["shift_name"],
+                ),
+            )
+
+            if item["is_overnight"]:
+                for hr in [21, 22, 23]:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            slot_date,
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {prepared['creator_project']}",
+                        ),
+                    )
+                for hr in [0, 1, 2, 3, 4]:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            item["next_date_str"],
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {prepared['creator_project']}",
+                        ),
+                    )
+            else:
+                for hr in slot_hours:
+                    cur.execute(
+                        """
+                        INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by)
+                        VALUES (?, ?, ?, ?, 'booked', ?, ?, 'creator')
+                        ON CONFLICT (room_id, slot_date, slot_hour) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            booking_id = EXCLUDED.booking_id,
+                            blocked_reason = EXCLUDED.blocked_reason,
+                            updated_by = EXCLUDED.updated_by
+                        """,
+                        (
+                            studio_id,
+                            room_id,
+                            slot_date,
+                            hr,
+                            booking_id,
+                            f"10% Token Paid ({booking_code}): {prepared['creator_project']}",
+                        ),
+                    )
+
+            pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            while cur.execute("SELECT 1 FROM token_payouts WHERE id = ?", (f"pay-{pay_seq}",)).fetchone():
+                pay_seq += 1
+            payout_id = f"pay-{pay_seq}"
+            payment_ref = f"UPI-UTR-{631095000 + pay_seq}"
+            transfer_id = f"cf_split_tok_{pay_seq}"
+            vendor_id = f"cf_vendor_{studio_id}"
+            platform_fee = int(round(token_amount * 0.05))
+            studio_payout = token_amount - platform_fee
+            cur.execute(
+                """
+                INSERT INTO token_payouts (
+                    id, booking_id, booking_code, studio_id, studio_name,
+                    bank_account_label, creator_name, session_total, token_amount,
+                    payment_ref, scheduled_for, status, settled_at, created_at,
+                    route_transfer_id, easy_split_transfer_id, cashfree_vendor_id,
+                    studio_payout_amount, platform_fee_amount
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    payout_id,
+                    booking_id,
+                    booking_code,
+                    studio_id,
+                    studio["name"],
+                    studio["bank_account_label"],
+                    prepared["creator_name"],
+                    item["estimated_amount"],
+                    token_amount,
+                    payment_ref,
+                    f"{tomorrow_str} 10:00 AM (T+1)",
+                    "scheduled_t1",
+                    None,
+                    now_str,
+                    transfer_id,
+                    transfer_id,
+                    vendor_id,
+                    studio_payout,
+                    platform_fee,
+                ),
+            )
+
+            cur.execute(
+                """
+                INSERT INTO studio_tasks (studio_id, title, category, due_label, client_name, client_phone, is_done)
+                VALUES (?, ?, 'follow_up', ?, ?, ?, 0)
+                """,
+                (
+                    studio_id,
+                    f"Confirm {len(slot_hours)}hr slot for {room['name']} (10% Token ₹{token_amount} paid in escrow)",
+                    "10% Token Paid • Confirm Slot",
+                    prepared["creator_name"],
+                    prepared["creator_phone"],
+                ),
+            )
+
+        wallet = prepared["wallet"]
+        pts_redeemed = prepared["pts_redeemed"]
+        if pts_redeemed > 0 and wallet:
+            new_pts = wallet["loyalty_points"] - pts_redeemed
+            cur.execute(
+                "UPDATE creator_wallet SET loyalty_points = ?, loyalty_tier = ? WHERE phone = ?",
+                (new_pts, compute_tier(new_pts), wallet["phone"]),
+            )
+            cur.execute(
+                """
+                INSERT INTO loyalty_ledger (creator_phone, studio_id, studio_name, transaction_type, points, description, reference_code, created_at)
+                VALUES (?, ?, ?, 'redeemed', ?, ?, ?, ?)
+                """,
+                (
+                    wallet["phone"],
+                    prepared["items"][0]["studio_id"],
+                    "Multi-Studio Cart Checkout",
+                    -pts_redeemed,
+                    f"Redeemed Cross-Platform Perk: {prepared['perk_label']}",
+                    created_codes[0],
+                    now_str,
+                ),
+            )
+
+        return {
+            "created_booking_id": created_ids[0],
+            "created_booking_ids": created_ids,
+            "created_booking_code": created_codes[0],
+            "created_booking_codes": created_codes,
+            "total_token_paid": prepared["total_token_paid"],
+        }
+
+    def _prepare_balance_payment(self, cur, p):
+        booking_id = p.get("booking_id")
+        tds_rate = float(p.get("tds_rate", 0.0) or 0.0)
+        tds_pan = (p.get("tds_pan") or "").strip().upper() or None
+
+        if tds_rate > 0 and not tds_pan:
+            return {"error": "Deductor PAN/TAN is required when TDS is selected."}, 400, None
+
+        bk = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            return {"error": "Booking not found"}, 404, None
+
+        if bk["status"] in ("requested", "checked_in", "confirmed"):
+            return {
+                "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
+            }, 400, None
+        if bk["status"] != "delivery_ready":
+            return {"error": f"Booking cannot be paid in current status '{bk['status']}'."}, 400, None
+
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
+
+        discount = int(bk["discount_amount"] or 0)
+        final_subtotal = max(0, int(bk["estimated_amount"] or 0))
+        subtotal = final_subtotal + discount
+        taxable = final_subtotal
+
+        # CBDT Circular No. 23/2017: TDS is strictly computed on the taxable subtotal (excluding GST)
+        tds_amount = int(round(taxable * tds_rate)) if tds_rate > 0 else 0
+        paid_net_of_tds = 1 if tds_amount > 0 else 0
+
+        gst_pct = 18.0 if is_gst_reg else 0.0
+        gst_amount = int(round(taxable * 0.18)) if is_gst_reg else 0
+        gross_total = taxable + gst_amount
+        token_paid = int(bk["token_amount"] or 0)
+        remaining_balance = max(0, gross_total - token_paid)
+        payable_now = max(0, remaining_balance - tds_amount)
+
+        return None, 200, {
+            "booking_id": booking_id,
+            "bk": bk,
+            "studio": studio,
+            "is_gst_reg": is_gst_reg,
+            "discount": discount,
+            "subtotal": subtotal,
+            "taxable": taxable,
+            "est_amount": final_subtotal,
+            "tds_rate": tds_rate,
+            "tds_pan": tds_pan,
+            "tds_amount": tds_amount,
+            "paid_net_of_tds": paid_net_of_tds,
+            "gst_pct": gst_pct,
+            "gst_amount": gst_amount,
+            "gross_total": gross_total,
+            "token_paid": token_paid,
+            "payable_now": payable_now,
+            "selected_date": p.get("selected_date") or bk["booking_date"],
+        }
+
+    def _execute_balance_payment(self, cur, prepared):
+        booking_id = prepared["booking_id"]
+        bk = prepared["bk"]
+        studio = prepared["studio"]
+        is_gst_reg = prepared["is_gst_reg"]
+        gross_total = prepared["gross_total"]
+        tds_rate = prepared["tds_rate"]
+        tds_amount = prepared["tds_amount"]
+        tds_pan = prepared["tds_pan"]
+        paid_net_of_tds = prepared["paid_net_of_tds"]
+        gst_pct = prepared["gst_pct"]
+        gst_amount = prepared["gst_amount"]
+        subtotal = prepared["subtotal"]
+        discount = prepared["discount"]
+        taxable = prepared["taxable"]
+        token_paid = prepared["token_paid"]
+        est_amount = prepared["est_amount"]
+        payable_now = prepared["payable_now"]
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        cur.execute(
+            """
+            UPDATE bookings
+            SET status = 'completed',
+                session_status = 'completed',
+                payment_status = 'paid',
+                delivery_status = 'released',
+                advance_paid = ?,
+                tds_rate = ?,
+                tds_amount = ?,
+                tds_pan = ?,
+                paid_net_of_tds = ?
+            WHERE id = ?
+            """,
+            (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+        )
+        rem_bal_inr = max(0, gross_total - token_paid)
+        if rem_bal_inr > 0:
+            pmt_id = f"bp-bal-{booking_id}-{int(datetime.now().timestamp() * 1000) % 1000000}"
+            idem_key = f"pay_balance:{booking_id}:{now_str}"
+            cur.execute(
+                """
+                INSERT INTO booking_payments (
+                    id, booking_id, amount_paise, payment_method,
+                    transaction_reference, recorded_by, payment_source,
+                    idempotency_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(idempotency_key) DO NOTHING
+                """,
+                (
+                    pmt_id,
+                    booking_id,
+                    rem_bal_inr * 100,
+                    "cashfree",
+                    f"BAL-{bk['booking_code']}",
+                    bk["creator_phone"] or "creator",
+                    "cashfree",
+                    idem_key,
+                    now_str,
+                ),
+            )
+        cur.execute(
+            "UPDATE room_slots SET status = 'booked' WHERE booking_id = ?",
+            (booking_id,),
+        )
+
+        inv = cur.execute("SELECT * FROM invoices WHERE booking_id = ?", (booking_id,)).fetchone()
+        pts_awarded = max(50, int(round(est_amount / 50.0)))
+
+        if inv:
+            pts_awarded = max(50, int(round(gross_total / 50.0)))
+            cur.execute(
+                """
+                UPDATE invoices
+                SET payment_status = 'paid',
+                    subtotal = ?,
+                    discount_amount = ?,
+                    gst_percentage = ?,
+                    gst_amount = ?,
+                    total_amount = ?,
+                    advance_paid = ?,
+                    balance_due = 0,
+                    loyalty_points_awarded = ?,
+                    paid_at = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?,
+                    is_bill_of_supply = ?
+                WHERE id = ?
+                """,
+                (
+                    subtotal,
+                    discount,
+                    gst_pct,
+                    gst_amount,
+                    gross_total,
+                    token_paid,
+                    pts_awarded,
+                    now_str,
+                    tds_rate,
+                    tds_amount,
+                    tds_pan,
+                    paid_net_of_tds,
+                    0 if is_gst_reg else 1,
+                    inv["id"],
+                ),
+            )
+            inv_number = inv["invoice_number"]
+        else:
+            inv_count = cur.execute("SELECT COUNT(*) FROM invoices").fetchone()[0] + 1001
+            while cur.execute(
+                "SELECT 1 FROM invoices WHERE id = ? OR invoice_number = ?",
+                (f"inv-{inv_count}", f"INV-EVO-{inv_count}"),
+            ).fetchone():
+                inv_count += 1
+            invoice_id = f"inv-{inv_count}"
+            inv_number = f"INV-EVO-{inv_count}"
+            is_bos = 0 if is_gst_reg else 1
+            total_amount = taxable + gst_amount
+            pts_awarded = max(50, int(round(total_amount / 50.0)))
+            slot_hours = json.loads(bk["slot_hours_json"])
+            cur.execute(
+                """
+                INSERT INTO invoices (
+                    id, invoice_number, booking_id, studio_id, studio_name, studio_gstin,
+                    client_name, client_phone, project_title, room_name, hours_or_shifts,
+                    subtotal, discount_amount, gst_percentage, gst_amount, total_amount,
+                    advance_paid, balance_due, payment_status, loyalty_points_awarded,
+                    issued_at, paid_at, tds_rate, tds_amount, tds_pan, paid_net_of_tds, is_bill_of_supply
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    invoice_id,
+                    inv_number,
+                    booking_id,
+                    bk["studio_id"],
+                    studio["name"] if studio else "Partner Studio",
+                    studio["gstin"] if studio else "",
+                    bk["creator_name"],
+                    bk["creator_phone"],
+                    bk["creator_project"],
+                    bk["room_name"],
+                    f"{len(slot_hours)} Hrs ({bk['booking_date']})",
+                    subtotal,
+                    discount,
+                    gst_pct,
+                    gst_amount,
+                    total_amount,
+                    token_paid,
+                    0,
+                    "paid",
+                    pts_awarded,
+                    now_str,
+                    now_str,
+                    tds_rate,
+                    tds_amount,
+                    tds_pan,
+                    paid_net_of_tds,
+                    is_bos,
+                ),
+            )
+
+        if payable_now > 0 and studio:
+            pay_seq = cur.execute("SELECT COUNT(*) FROM token_payouts").fetchone()[0] + 201
+            while cur.execute("SELECT 1 FROM token_payouts WHERE id = ?", (f"pay-{pay_seq}",)).fetchone():
+                pay_seq += 1
+            payout_id = f"pay-{pay_seq}"
+            payment_ref = f"UPI-BAL-{631099000 + pay_seq}"
+            transfer_id = f"cf_split_bal_{pay_seq}"
+            vendor_id = f"cf_vendor_{bk['studio_id']}"
+            platform_fee = int(round(payable_now * 0.05))
+            studio_payout = payable_now - platform_fee
+            cur.execute(
+                """
+                INSERT INTO token_payouts (
+                    id, booking_id, booking_code, studio_id, studio_name,
+                    bank_account_label, creator_name, session_total, token_amount,
+                    payment_ref, scheduled_for, status, settled_at, created_at,
+                    route_transfer_id, easy_split_transfer_id, cashfree_vendor_id,
+                    studio_payout_amount, platform_fee_amount
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    payout_id,
+                    booking_id,
+                    f"{bk['booking_code']}-BAL90",
+                    bk["studio_id"],
+                    studio["name"],
+                    studio["bank_account_label"],
+                    bk["creator_name"],
+                    est_amount,
+                    payable_now,
+                    payment_ref,
+                    f"{tomorrow_str} 10:00 AM (Settlement net of TDS)",
+                    "scheduled_t1",
+                    None,
+                    now_str,
+                    transfer_id,
+                    transfer_id,
+                    vendor_id,
+                    studio_payout,
+                    platform_fee,
+                ),
+            )
+
+        self._award_loyalty_points(
+            cur,
+            bk["studio_id"],
+            studio["name"] if studio else "Evostudio Partner",
+            pts_awarded,
+            f"Session Balance Paid (Net of TDS: {tds_amount > 0}): {bk['creator_project']}",
+            inv_number,
+            now_str,
+        )
+
+        updated_bk = dict(cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone())
+        return {
+            "points_just_awarded": pts_awarded,
+            "paid_booking_id": booking_id,
+            "paid_balance_amount": payable_now,
+            "tds_deducted": tds_amount,
+            "unlocked_master_url": updated_bk.get("master_url"),
+            "unlocked_handoff_voucher": updated_bk.get("handoff_voucher"),
+            "updated_booking": updated_bk,
+        }
+
+    def _fulfill_payment_order(self, cur, order_row, payment_id=None):
+        order_id = order_row["order_id"]
+        if order_row["status"] == "paid":
+            return {"already_paid": True, "order_id": order_id}, 200
+
+        purpose = order_row["purpose"]
+        order_payload = json.loads(order_row["payload_json"] or "{}")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        if purpose == "token":
+            err, status_code, prepared = self._prepare_cart_checkout(cur, order_payload)
+            if err:
+                return err, status_code
+            result = self._execute_cart_checkout(cur, prepared)
+            fulfilled_booking_id = result.get("created_booking_id")
+        elif purpose == "balance":
+            err, status_code, prepared = self._prepare_balance_payment(cur, order_payload)
+            if err:
+                return err, status_code
+            result = self._execute_balance_payment(cur, prepared)
+            fulfilled_booking_id = order_row["booking_id"] or result.get("paid_booking_id")
+        else:
+            return {"ok": False, "error": f"Unknown payment order purpose: {purpose}"}, 400
+
+        cur.execute(
+            """
+            UPDATE payment_orders
+            SET status = 'paid',
+                paid_at = ?,
+                booking_id = COALESCE(booking_id, ?)
+            WHERE order_id = ?
+            """,
+            (now_str, fulfilled_booking_id, order_id),
+        )
+
+        if payment_id:
+            existing_evt = cur.execute("SELECT 1 FROM payment_events WHERE payment_id = ?", (payment_id,)).fetchone()
+            if not existing_evt:
+                cur.execute(
+                    """
+                    INSERT INTO payment_events (payment_id, event_type, booking_id, amount, payload, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        payment_id,
+                        "PAYMENT_SUCCESS_WEBHOOK",
+                        fulfilled_booking_id,
+                        order_row["amount_inr"],
+                        json.dumps({"order_id": order_id, "purpose": purpose}),
+                        now_str,
+                    ),
+                )
+
+        return result, 200
+
+    def handle_payments_create_order(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        purpose = (p.get("purpose") or "").strip().lower()
+        if purpose not in ("token", "balance"):
+            self._send_json({"ok": False, "error": "Invalid purpose. Must be 'token' or 'balance'."}, 400)
+            return
+
+        cfg = get_cashfree_config()
+        has_creds = bool(cfg["app_id"] and cfg["secret_key"])
+        if not has_creds and not cfg["allow_mock"]:
+            self._send_json({"ok": False, "error": "Cashfree API credentials not configured on server."}, 503)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+
+        if purpose == "token":
+            err, status_code, prepared = self._prepare_cart_checkout(cur, p)
+            if err:
+                conn.close()
+                self._send_json({"ok": False, **err}, status_code)
+                return
+            amount_inr = int(prepared["total_token_paid"])
+            booking_id = None
+        else:
+            err, status_code, prepared = self._prepare_balance_payment(cur, p)
+            if err:
+                conn.close()
+                self._send_json({"ok": False, **err}, status_code)
+                return
+            amount_inr = int(prepared["payable_now"])
+            booking_id = prepared["booking_id"]
+
+        if amount_inr <= 0:
+            conn.close()
+            self._send_json({"ok": False, "error": "Payable amount must be greater than zero."}, 400)
+            return
+
+        order_id = f"EVO_ORD_{int(time.time())}_{secrets.token_hex(4)}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        user_phone = normalize_phone(user.get("phone") or p.get("creator_phone") or "") or "9840122334"
+
+        cur.execute(
+            """
+            INSERT INTO payment_orders (
+                order_id, purpose, user_phone, booking_id, payload_json,
+                amount_inr, cf_order_id, payment_session_id, status, created_at, paid_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+            """,
+            (
+                order_id,
+                purpose,
+                user_phone,
+                booking_id,
+                json.dumps(p),
+                amount_inr,
+                None,
+                None,
+                now_str,
+            ),
+        )
+        conn.commit()
+
+        if has_creds:
+            try:
+                cf_body = {
+                    "order_id": order_id,
+                    "order_amount": float(amount_inr),
+                    "order_currency": "INR",
+                    "customer_details": {
+                        "customer_id": str(user.get("id") or f"cust_{user_phone}"),
+                        "customer_name": (user.get("name") or p.get("creator_name") or "Evostudio Creator")[:100],
+                        "customer_phone": user_phone,
+                    },
+                    "order_tags": {
+                        "purpose": purpose,
+                        **({"booking_id": str(booking_id)} if booking_id else {}),
+                    },
+                }
+                cf_resp = cashfree_api_request("POST", "/orders", cf_body)
+                cf_order_id = str(cf_resp.get("cf_order_id") or "")
+                payment_session_id = str(cf_resp.get("payment_session_id") or "")
+                if not payment_session_id:
+                    raise RuntimeError("Cashfree did not return a payment_session_id")
+            except Exception as e:
+                cur.execute("UPDATE payment_orders SET status = 'failed' WHERE order_id = ?", (order_id,))
+                conn.commit()
+                conn.close()
+                self._send_json({"ok": False, "error": str(e)}, 502)
+                return
+        else:
+            cf_order_id = f"cf_mock_{secrets.token_hex(6)}"
+            payment_session_id = f"session_mock_{secrets.token_hex(12)}"
+
+        cur.execute(
+            """
+            UPDATE payment_orders
+            SET cf_order_id = ?, payment_session_id = ?
+            WHERE order_id = ?
+            """,
+            (cf_order_id, payment_session_id, order_id),
+        )
+        conn.commit()
+        conn.close()
+
+        self._send_json(
+            {
+                "ok": True,
+                "order_id": order_id,
+                "cf_order_id": cf_order_id,
+                "payment_session_id": payment_session_id,
+                "cf_env": cfg["cf_env"],
+                "amount_inr": amount_inr,
+            },
+            200,
+        )
+
+    def handle_payments_verify_order(self, p):
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        order_id = (p.get("order_id") or p.get("orderId") or "").strip()
+        if not order_id:
+            self._send_json({"ok": False, "error": "order_id is required."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        order_row = cur.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
+        if not order_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Payment order not found."}, 404)
+            return
+
+        order_payload = json.loads(order_row["payload_json"] or "{}")
+        selected_date = p.get("selected_date") or order_payload.get("selected_date")
+
+        if order_row["status"] == "paid":
+            conn.close()
+            state = build_state_payload(selected_date, current_user=user)
+            state["ok"] = True
+            state["already_paid"] = True
+            state["order_id"] = order_id
+            if order_row["booking_id"]:
+                bk = None
+                c2 = get_db()
+                bk_row = c2.cursor().execute("SELECT * FROM bookings WHERE id = ?", (order_row["booking_id"],)).fetchone()
+                c2.close()
+                if bk_row:
+                    bk = dict(bk_row)
+                    state["paid_booking_id"] = bk["id"]
+                    state["unlocked_master_url"] = bk.get("master_url")
+                    state["unlocked_handoff_voucher"] = bk.get("handoff_voucher")
+                    state["updated_booking"] = bk
+            self._send_json(state, 200)
+            return
+
+        cfg = get_cashfree_config()
+        has_creds = bool(cfg["app_id"] and cfg["secret_key"])
+        cf_payment_id = f"cf_pay_{order_id}"
+
+        if has_creds:
+            try:
+                cf_resp = cashfree_api_request("GET", f"/orders/{urllib.parse.quote(order_id)}")
+            except Exception as e:
+                conn.close()
+                self._send_json({"ok": False, "error": str(e)}, 502)
+                return
+
+            order_status = (cf_resp.get("order_status") or "").upper()
+            if order_status != "PAID":
+                conn.close()
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": f"Payment not completed yet (status: {order_status or 'UNKNOWN'}).",
+                        "order_status": order_status,
+                    },
+                    402,
+                )
+                return
+            if cf_resp.get("cf_order_id"):
+                cf_payment_id = f"cf_pay_{cf_resp['cf_order_id']}"
+        elif not cfg["allow_mock"]:
+            conn.close()
+            self._send_json({"ok": False, "error": "Cashfree API credentials not configured on server."}, 503)
+            return
+
+        result, status_code = self._fulfill_payment_order(cur, order_row, payment_id=cf_payment_id)
+        if status_code != 200:
+            conn.close()
+            self._send_json({"ok": False, **result}, status_code)
+            return
+
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(selected_date, current_user=user)
+        state.update(result)
+        state["ok"] = True
+        state["order_id"] = order_id
+        self._send_json(state, 200)
+
     def handle_payments_webhook(self, payload=None):
         secret = os.environ.get("CASHFREE_WEBHOOK_SECRET") or CASHFREE_WEBHOOK_SECRET
         if not secret:
@@ -2648,6 +4086,34 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json({"ok": True, "duplicate": True, "message": "Payment event already processed"}, 200)
             return
+
+        order_id = str(order_entity.get("order_id") or "").strip()
+        if order_id:
+            order_row = cur.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
+            if order_row:
+                if order_row["status"] == "paid":
+                    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    cur.execute(
+                        """
+                        INSERT INTO payment_events (payment_id, event_type, booking_id, amount, payload, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (payment_id, event, order_row["booking_id"], order_row["amount_inr"], json.dumps(payload), now_str),
+                    )
+                    conn.commit()
+                    conn.close()
+                    self._send_json({"ok": True, "duplicate": True, "message": "Order already fulfilled"}, 200)
+                    return
+
+                result, status_code = self._fulfill_payment_order(cur, order_row, payment_id=payment_id)
+                if status_code != 200:
+                    conn.close()
+                    self._send_json({"ok": False, **result}, status_code)
+                    return
+                conn.commit()
+                conn.close()
+                self._send_json({"ok": True, "status": "processed", "payment_id": payment_id, "order_id": order_id}, 200)
+                return
 
         notes = order_entity.get("order_tags") or payment_entity.get("payment_meta") or {}
         booking_id = notes.get("booking_id")
@@ -2798,6 +4264,613 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             ],
         }
         self.handle_cart_checkout(cart_payload)
+
+    def handle_create_direct_booking(self, p):
+        """
+        Studio-side Direct Booking (Free & Pro tiers, 0% commission).
+        Atomically creates booking, reserves room & engineer slots, and records optional advance in booking_payments.
+        """
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required to create direct booking."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cannot create direct bookings for another studio."}, 403)
+                return
+
+        creator_name = (p.get("creator_name") or "").strip()
+        creator_phone = (p.get("creator_phone") or "").strip()
+        project_title = (p.get("project_title") or p.get("creator_project") or "Direct Studio Session").strip()
+        room_id = (p.get("room_id") or "").strip()
+        engineer_id = (p.get("engineer_id") or "").strip() or None
+        slot_date = (p.get("slot_date") or "").strip()
+        rate_mode = (p.get("rate_mode") or "hourly").strip().lower()
+        is_credit_booking = 1 if p.get("is_credit_booking") else 0
+        payment_due_date = (p.get("payment_due_date") or "").strip()
+        booking_notes = (p.get("booking_notes") or "").strip()
+        idempotency_key = (p.get("idempotency_key") or "").strip() or None
+        selected_date = p.get("selected_date") or slot_date
+
+        if not creator_name or not creator_phone or not room_id or not slot_date:
+            self._send_json({"ok": False, "error": "creator_name, creator_phone, room_id, and slot_date are required."}, 400)
+            return
+
+        if rate_mode not in ("hourly", "package", "complimentary"):
+            self._send_json({"ok": False, "error": "Invalid rate_mode. Must be hourly, package, or complimentary."}, 400)
+            return
+
+        shift_id = p.get("shift_id") or None
+        shift_label = (p.get("shift_label") or p.get("shift_name") or "").strip() or None
+        session_mode = (p.get("session_mode") or p.get("booking_mode") or ("shift" if (shift_id or shift_label) else "hourly")).strip()
+        slot_hours = sorted([int(h) for h in (p.get("slot_hours") or [])])
+
+        if shift_id and not slot_hours:
+            for sp in SHIFT_PRESETS:
+                if sp["id"] == shift_id:
+                    slot_hours = sorted(sp["hours"])
+                    if not shift_label:
+                        shift_label = sp["name"]
+                    session_mode = "shift"
+                    break
+
+        if not slot_hours:
+            self._send_json({"ok": False, "error": "At least one slot hour or shift is required."}, 400)
+            return
+
+        is_overnight = (
+            (shift_id == "overnight")
+            or (shift_label and "overnight" in shift_label.lower())
+            or (21 in slot_hours and 0 in slot_hours)
+        )
+        next_date_str = (datetime.strptime(slot_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        advance_payment_method = (
+            p.get("advance_payment_method")
+            or ("complimentary" if rate_mode == "complimentary" else ("credit" if is_credit_booking else "cash"))
+        ).strip().lower()
+        if advance_payment_method not in ("cash", "upi", "bank_transfer", "cashfree", "credit", "complimentary"):
+            self._send_json({"ok": False, "error": "Invalid advance_payment_method."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        try:
+            studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+            room = cur.execute("SELECT * FROM studio_rooms WHERE id = ? AND studio_id = ?", (room_id, studio_id)).fetchone()
+            if not studio or not room:
+                conn.close()
+                self._send_json({"ok": False, "error": "Studio or room not found."}, 404)
+                return
+
+            is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
+
+            if rate_mode == "complimentary":
+                neg_paise = 0
+                advance_paise = 0
+                advance_payment_method = "complimentary"
+            else:
+                if p.get("negotiated_amount_paise") is not None:
+                    neg_paise = int(p["negotiated_amount_paise"])
+                elif p.get("negotiated_amount") is not None and str(p.get("negotiated_amount")).strip() != "":
+                    neg_paise = int(round(float(p["negotiated_amount"]) * 100))
+                else:
+                    if session_mode == "shift":
+                        if is_overnight:
+                            base_inr = room["overnight_rate"] or room["full_day_rate"]
+                        elif shift_id == "fullday" or (shift_label and "full day" in shift_label.lower()):
+                            base_inr = room["full_day_rate"]
+                        else:
+                            base_inr = room["half_day_rate"]
+                    else:
+                        base_inr = len(slot_hours) * int(room["hourly_rate"])
+                    neg_paise = int(base_inr) * 100
+
+                if neg_paise < 0:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Negotiated amount cannot be negative."}, 400)
+                    return
+
+                advance_paise = int(round(float(p.get("advance_amount") or 0) * 100))
+                if advance_paise < 0:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Advance amount cannot be negative."}, 400)
+                    return
+
+            gst_paise = int(round(neg_paise * 18 / 100)) if (is_gst_reg and rate_mode != "complimentary") else 0
+            gross_paise = neg_paise + gst_paise
+            if advance_paise > gross_paise:
+                conn.close()
+                self._send_json({"ok": False, "error": "Advance amount cannot exceed total booking amount."}, 400)
+                return
+
+            if idempotency_key:
+                dup = cur.execute("SELECT id FROM booking_payments WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
+                if dup:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Duplicate submission (idempotency_key already processed)."}, 409)
+                    return
+
+            # Room slot conflict check
+            if is_overnight:
+                taken_d1 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (21, 22, 23)",
+                    (room_id, slot_date),
+                ).fetchall()
+                taken_d2 = cur.execute(
+                    "SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN (0, 1, 2, 3, 4)",
+                    (room_id, next_date_str),
+                ).fetchall()
+                if taken_d1 or taken_d2:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "One or more room slots are already booked or blocked."}, 409)
+                    return
+            else:
+                placeholders = ",".join(["?"] * len(slot_hours))
+                taken = cur.execute(
+                    f"SELECT slot_hour FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour IN ({placeholders})",
+                    [room_id, slot_date] + slot_hours,
+                ).fetchall()
+                if taken:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "One or more room slots are already booked or blocked."}, 409)
+                    return
+
+            # Engineer conflict check
+            if engineer_id:
+                req_pairs = (
+                    [(slot_date, h) for h in [21, 22, 23]] + [(next_date_str, h) for h in [0, 1, 2, 3, 4]]
+                    if is_overnight
+                    else [(slot_date, h) for h in slot_hours]
+                )
+                eng_bks = cur.execute(
+                    "SELECT id, booking_date, slot_hours_json, shift_name FROM bookings WHERE engineer_id = ? AND status NOT IN ('cancelled', 'no_show') AND COALESCE(session_status, 'scheduled') != 'cancelled'",
+                    (engineer_id,),
+                ).fetchall()
+                for eb in eng_bks:
+                    eb_date = eb["booking_date"]
+                    eb_hours = json.loads(eb["slot_hours_json"])
+                    eb_next_date = (datetime.strptime(eb_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                    is_eb_overnight = (eb["shift_name"] and "overnight" in eb["shift_name"].lower()) or (21 in eb_hours and 0 in eb_hours)
+                    for h in eb_hours:
+                        eb_pair = (eb_next_date, h) if (is_eb_overnight and h < 12) else (eb_date, h)
+                        if eb_pair in req_pairs:
+                            conn.close()
+                            self._send_json({"ok": False, "error": "Selected engineer is already booked for overlapping hours."}, 409)
+                            return
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+            ts_part = int(datetime.now().timestamp() * 1000) % 1000000
+            bk_id = f"bk-dir-{ts_part}-{random.randint(100, 999)}"
+            bk_code = f"DIR-{random.randint(1000, 9999)}"
+            pin = f"{random.randint(1000, 9999)}"
+            pay_status = derive_payment_status(
+                gross_paise,
+                advance_paise,
+                payment_due_date,
+                rate_mode,
+                has_advance_only=(advance_paise > 0),
+            )
+            est_inr = neg_paise // 100
+            adv_inr = advance_paise // 100
+            booking_type = "complimentary" if rate_mode == "complimentary" else ("package" if rate_mode == "package" else "hourly")
+
+            cur.execute(
+                """
+                INSERT INTO bookings (
+                    id, booking_code, order_group_id, studio_id, room_id, room_name,
+                    creator_name, creator_phone, creator_project, booking_date,
+                    slot_hours_json, booking_type, status,
+                    subtotal_amount, discount_amount, estimated_amount, token_amount,
+                    token_payment_status, payout_status, advance_paid, notes, created_at,
+                    check_in_pin, checked_in, delivery_mode, engineer_id, booking_mode, shift_name,
+                    booking_source, session_status, payment_status, delivery_status,
+                    advance_payment_method, is_credit_booking, payment_due_date,
+                    created_by_user_id, rate_mode, negotiated_amount_paise, booking_notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bk_id,
+                    bk_code,
+                    None,
+                    studio_id,
+                    room_id,
+                    room["name"],
+                    creator_name,
+                    creator_phone,
+                    project_title,
+                    slot_date,
+                    json.dumps(slot_hours),
+                    booking_type,
+                    "confirmed",
+                    est_inr,
+                    0,
+                    est_inr,
+                    adv_inr,
+                    "paid_direct" if advance_paise > 0 else "direct_unpaid",
+                    "settled_to_studio",
+                    adv_inr,
+                    "",
+                    now_str,
+                    pin,
+                    0,
+                    "cloud_link",
+                    engineer_id,
+                    session_mode,
+                    shift_label,
+                    "direct",
+                    "scheduled",
+                    pay_status,
+                    "pending",
+                    advance_payment_method,
+                    is_credit_booking,
+                    payment_due_date,
+                    user["id"],
+                    rate_mode,
+                    neg_paise,
+                    booking_notes,
+                ),
+            )
+
+            # Reserve room slots atomically
+            if is_overnight:
+                for h in [21, 22, 23]:
+                    cur.execute(
+                        "INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by) VALUES (?, ?, ?, ?, 'booked', ?, ?, 'studio')",
+                        (studio_id, room_id, slot_date, h, bk_id, f"Direct: {project_title}"),
+                    )
+                for h in [0, 1, 2, 3, 4]:
+                    cur.execute(
+                        "INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by) VALUES (?, ?, ?, ?, 'booked', ?, ?, 'studio')",
+                        (studio_id, room_id, next_date_str, h, bk_id, f"Direct: {project_title}"),
+                    )
+            else:
+                for h in slot_hours:
+                    cur.execute(
+                        "INSERT INTO room_slots (studio_id, room_id, slot_date, slot_hour, status, booking_id, blocked_reason, updated_by) VALUES (?, ?, ?, ?, 'booked', ?, ?, 'studio')",
+                        (studio_id, room_id, slot_date, h, bk_id, f"Direct: {project_title}"),
+                    )
+
+            if advance_paise > 0:
+                pmt_id = f"bp-dir-{ts_part}-{random.randint(100, 999)}"
+                cur.execute(
+                    """
+                    INSERT INTO booking_payments (
+                        id, booking_id, amount_paise, payment_method,
+                        transaction_reference, recorded_by, payment_source,
+                        idempotency_key, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        pmt_id,
+                        bk_id,
+                        advance_paise,
+                        advance_payment_method,
+                        (p.get("transaction_reference") or f"DIR-ADV-{bk_code}").strip(),
+                        user["id"],
+                        "direct_advance",
+                        idempotency_key or f"direct_adv:{bk_id}",
+                        now_str,
+                    ),
+                )
+
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            conn.close()
+            self._send_json({"ok": False, "error": f"Failed to create direct booking: {e}"}, 500)
+            return
+
+        conn.close()
+        state = build_state_payload(selected_date, current_user=user)
+        state["ok"] = True
+        state["created_booking_id"] = bk_id
+        state["created_booking_code"] = bk_code
+        self._send_json(state, 200)
+
+    def handle_update_booking_tracking(self, p):
+        """
+        Independent 3-axis tracking (Session / Payment / Delivery) + offline ledger payments with strict RBAC & tenant isolation.
+        """
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        booking_id = (p.get("booking_id") or "").strip()
+        if not booking_id:
+            self._send_json({"ok": False, "error": "Missing booking_id."}, 400)
+            return
+
+        selected_date = p.get("selected_date")
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
+        owner_authorized = bool(p.get("owner_authorized"))
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk_row = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking not found."}, 404)
+            return
+
+        bk = dict(bk_row)
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(bk.get("studio_id"))
+            if not u_sid or u_sid != b_sid:
+                conn.close()
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        studio = cur.execute("SELECT gst_registered FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        is_gst_reg = bool(studio["gst_registered"]) if (studio and "gst_registered" in studio.keys()) else True
+
+        pmt_rows = [
+            dict(r)
+            for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ? ORDER BY created_at ASC, id ASC", (booking_id,)).fetchall()
+        ]
+        fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+
+        new_session_status = bk.get("session_status") or "scheduled"
+        new_delivery_status = bk.get("delivery_status") or "pending"
+        new_legacy_status = bk.get("status") or "confirmed"
+        new_checked_in = int(bk.get("checked_in") or 0)
+        new_neg_paise = bk.get("negotiated_amount_paise")
+        new_est_amount = int(bk.get("estimated_amount") or 0)
+        new_booking_notes = bk.get("booking_notes") or ""
+        new_due_date = bk.get("payment_due_date") or ""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        # 1. Negotiated amount change (Owner only)
+        if "negotiated_amount_paise" in p or "negotiated_amount" in p:
+            if not is_owner and not owner_authorized:
+                conn.close()
+                self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can modify negotiated price."}, 403)
+                return
+            if p.get("negotiated_amount_paise") is not None:
+                upd_neg = int(p["negotiated_amount_paise"])
+            else:
+                upd_neg = int(round(float(p["negotiated_amount"]) * 100))
+            if upd_neg < 0:
+                conn.close()
+                self._send_json({"ok": False, "error": "Negotiated amount cannot be negative."}, 400)
+                return
+            new_neg_paise = upd_neg
+            new_est_amount = upd_neg // 100
+            bk["negotiated_amount_paise"] = new_neg_paise
+            bk["estimated_amount"] = new_est_amount
+            fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+
+        # 2. Notes & due date
+        if "booking_notes" in p and p["booking_notes"] is not None:
+            new_booking_notes = str(p["booking_notes"]).strip()
+        if "payment_due_date" in p and p["payment_due_date"] is not None:
+            new_due_date = str(p["payment_due_date"]).strip()
+            bk["payment_due_date"] = new_due_date
+
+        # 3. Check-in (with PIN or Owner bypass for direct bookings)
+        if p.get("action") == "check_in" or p.get("session_status") == "checked_in":
+            if p.get("bypass_pin"):
+                if (bk.get("booking_source") or "marketplace") != "direct":
+                    conn.close()
+                    self._send_json({"ok": False, "error": "PIN bypass is only permitted for Direct bookings."}, 400)
+                    return
+                if not is_owner and not owner_authorized:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can bypass check-in PIN."}, 403)
+                    return
+                if owner_authorized and not is_owner:
+                    new_booking_notes = f"{new_booking_notes}\n[Audit: PIN bypass owner-authorized by {user['id']} at {now_str}]".strip()
+            elif p.get("pin") is not None:
+                entered_pin = str(p.get("pin") or "").strip()
+                if entered_pin != str(bk.get("check_in_pin") or "").strip():
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Invalid Check-In PIN."}, 400)
+                    return
+            new_checked_in = 1
+            new_session_status = "checked_in"
+            if new_legacy_status == "requested":
+                new_legacy_status = "checked_in"
+
+        # 4. Session status transitions
+        if "session_status" in p and p["session_status"]:
+            req_sess = str(p["session_status"]).strip().lower()
+            if req_sess not in ("scheduled", "checked_in", "in_progress", "completed", "cancelled"):
+                conn.close()
+                self._send_json({"ok": False, "error": "Invalid session_status."}, 400)
+                return
+            new_session_status = req_sess
+            if req_sess == "cancelled":
+                new_legacy_status = "cancelled"
+                cur.execute("DELETE FROM room_slots WHERE booking_id = ?", (booking_id,))
+
+        # 5. Delivery status transitions
+        if "delivery_status" in p and p["delivery_status"]:
+            req_deliv = str(p["delivery_status"]).strip().lower()
+            if req_deliv not in ("pending", "ready", "protected", "released", "withheld"):
+                conn.close()
+                self._send_json({"ok": False, "error": "Invalid delivery_status."}, 400)
+                return
+            if req_deliv == "released" and fin["payment_status"] != "paid" and (bk.get("is_credit_booking") or bk.get("booking_source") == "direct"):
+                if not is_owner and not owner_authorized:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can release unpaid credit deliveries."}, 403)
+                    return
+            new_delivery_status = req_deliv
+
+        # 6. Payment reversal (Owner only)
+        if p.get("reverse_payment_id"):
+            if not is_owner and not owner_authorized:
+                conn.close()
+                self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can reverse payments."}, 403)
+                return
+            idem_key = (p.get("idempotency_key") or "").strip()
+            if not idem_key:
+                conn.close()
+                self._send_json({"ok": False, "error": "idempotency_key is required for payment reversal."}, 400)
+                return
+            dup = cur.execute("SELECT id FROM booking_payments WHERE idempotency_key = ?", (idem_key,)).fetchone()
+            if dup:
+                conn.close()
+                self._send_json({"ok": False, "error": "Duplicate payment reversal (idempotency_key already processed)."}, 409)
+                return
+            orig = cur.execute(
+                "SELECT * FROM booking_payments WHERE id = ? AND booking_id = ?",
+                (p["reverse_payment_id"], booking_id),
+            ).fetchone()
+            if not orig:
+                conn.close()
+                self._send_json({"ok": False, "error": "Original payment record not found."}, 404)
+                return
+            rev_id = f"bp-rev-{int(datetime.now().timestamp() * 1000) % 1000000}-{random.randint(100, 999)}"
+            cur.execute(
+                """
+                INSERT INTO booking_payments (
+                    id, booking_id, amount_paise, payment_method,
+                    transaction_reference, recorded_by, payment_source,
+                    idempotency_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rev_id,
+                    booking_id,
+                    -abs(int(orig["amount_paise"])),
+                    orig["payment_method"],
+                    f"REV-{orig['id']}",
+                    user["id"],
+                    "offline_record",
+                    idem_key,
+                    now_str,
+                ),
+            )
+
+        # 7. Record offline payment (Owner & Engineer)
+        has_payment_input = (
+            p.get("payment_amount") is not None
+            or p.get("payment_amount_paise") is not None
+            or p.get("amount") is not None
+        )
+        if has_payment_input:
+            idem_key = (p.get("idempotency_key") or "").strip()
+            if not idem_key:
+                conn.close()
+                self._send_json({"ok": False, "error": "idempotency_key is required when recording a payment."}, 400)
+                return
+            dup = cur.execute("SELECT id FROM booking_payments WHERE idempotency_key = ?", (idem_key,)).fetchone()
+            if dup:
+                conn.close()
+                self._send_json({"ok": False, "error": "Duplicate payment submission (idempotency_key already processed)."}, 409)
+                return
+
+            if p.get("payment_amount_paise") is not None:
+                new_paise = int(p["payment_amount_paise"])
+            else:
+                raw_amt = p.get("payment_amount") if p.get("payment_amount") is not None else p.get("amount")
+                new_paise = int(round(float(raw_amt) * 100))
+
+            if new_paise <= 0:
+                conn.close()
+                self._send_json({"ok": False, "error": "Payment amount must be greater than zero."}, 400)
+                return
+
+            pmt_rows_curr = [
+                dict(r)
+                for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ?", (booking_id,)).fetchall()
+            ]
+            curr_fin = compute_booking_financials(bk, is_gst_reg, pmt_rows_curr)
+            if curr_fin["paid_paise"] + new_paise > curr_fin["gross_paise"]:
+                conn.close()
+                self._send_json(
+                    {
+                        "ok": False,
+                        "error": f"Overpayment rejected: remaining balance is ₹{curr_fin['remaining_paise'] / 100:.2f}.",
+                    },
+                    400,
+                )
+                return
+
+            pmt_method = (p.get("payment_method") or "cash").strip().lower()
+            if pmt_method not in ("cash", "upi", "bank_transfer", "cashfree", "credit", "complimentary"):
+                conn.close()
+                self._send_json({"ok": False, "error": "Invalid payment_method."}, 400)
+                return
+
+            pmt_id = f"bp-off-{int(datetime.now().timestamp() * 1000) % 1000000}-{random.randint(100, 999)}"
+            cur.execute(
+                """
+                INSERT INTO booking_payments (
+                    id, booking_id, amount_paise, payment_method,
+                    transaction_reference, recorded_by, payment_source,
+                    idempotency_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pmt_id,
+                    booking_id,
+                    new_paise,
+                    pmt_method,
+                    (p.get("transaction_reference") or "").strip(),
+                    user["id"],
+                    "offline_record",
+                    idem_key,
+                    now_str,
+                ),
+            )
+
+        # Recompute authoritative payment_status from ledger
+        final_pmt_rows = [
+            dict(r)
+            for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ?", (booking_id,)).fetchall()
+        ]
+        final_fin = compute_booking_financials(bk, is_gst_reg, final_pmt_rows)
+        new_advance_paid = final_fin["paid_paise"] // 100
+
+        cur.execute(
+            """
+            UPDATE bookings
+            SET status = ?,
+                checked_in = ?,
+                session_status = ?,
+                payment_status = ?,
+                delivery_status = ?,
+                negotiated_amount_paise = ?,
+                estimated_amount = ?,
+                advance_paid = ?,
+                payment_due_date = ?,
+                booking_notes = ?
+            WHERE id = ?
+            """,
+            (
+                new_legacy_status,
+                new_checked_in,
+                new_session_status,
+                final_fin["payment_status"],
+                new_delivery_status,
+                new_neg_paise,
+                new_est_amount,
+                new_advance_paid,
+                new_due_date,
+                new_booking_notes,
+                booking_id,
+            ),
+        )
+        conn.commit()
+        conn.close()
+
+        state = build_state_payload(selected_date or bk["booking_date"], current_user=user)
+        state["ok"] = True
+        state["updated_booking_id"] = booking_id
+        self._send_json(state, 200)
 
     def handle_cart_checkout(self, p):
         """
@@ -3068,7 +5141,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
             cur.execute(
                 """
-                INSERT INTO bookings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO bookings (
+                    id, booking_code, order_group_id, studio_id, room_id, room_name,
+                    creator_name, creator_phone, creator_project, booking_date,
+                    slot_hours_json, booking_type, status, loyalty_perk_id,
+                    loyalty_perk_label, loyalty_points_redeemed, subtotal_amount,
+                    discount_amount, estimated_amount, token_amount, token_payment_status,
+                    payout_status, payout_date, advance_paid, notes, created_at,
+                    check_in_pin, checked_in, delivery_mode, delivery_file_label,
+                    preview_url, master_url, handoff_voucher, overtime_notes,
+                    final_bill_approved, evotrap_locked, evotrap_file_count,
+                    evotrap_recovery_json, tds_rate, tds_amount, tds_pan,
+                    paid_net_of_tds, engineer_id, booking_mode, shift_name
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     booking_id,
@@ -3116,6 +5201,36 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     engineer_id,
                     booking_mode,
                     shift_name,
+                ),
+            )
+            if token_amount > 0:
+                cur.execute(
+                    """
+                    INSERT INTO booking_payments (
+                        id, booking_id, amount_paise, payment_method,
+                        transaction_reference, recorded_by, payment_source,
+                        idempotency_key, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(idempotency_key) DO NOTHING
+                    """,
+                    (
+                        f"bp-tok-{booking_id}",
+                        booking_id,
+                        int(token_amount) * 100,
+                        "cashfree",
+                        f"TOK-{booking_code}",
+                        creator_phone,
+                        "cashfree",
+                        f"checkout_token:{booking_id}",
+                        now_str,
+                    ),
+                )
+            cur.execute(
+                "UPDATE bookings SET payment_status = ?, negotiated_amount_paise = ? WHERE id = ?",
+                (
+                    "advance_received" if token_amount > 0 else "unpaid",
+                    int(estimated_amount) * 100,
+                    booking_id,
                 ),
             )
 
@@ -3318,6 +5433,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
         elif new_status in ("cancelled", "no_show"):
             cur.execute("DELETE FROM room_slots WHERE booking_id = ?", (booking_id,))
+            cur.execute("UPDATE bookings SET session_status = 'cancelled' WHERE id = ?", (booking_id,))
             if new_status == "no_show":
                 cur.execute(
                     "UPDATE bookings SET payout_status = 'forfeited_to_studio' WHERE id = ?",
@@ -3372,14 +5488,17 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         new_status = "checked_in" if bk["status"] == "requested" else bk["status"]
+        curr_sess = bk["session_status"] if "session_status" in bk.keys() and bk["session_status"] else "scheduled"
+        new_sess_status = "checked_in" if curr_sess in ("scheduled", "") else curr_sess
         cur.execute(
             """
             UPDATE bookings
             SET checked_in = 1,
-                status = ?
+                status = ?,
+                session_status = ?
             WHERE id = ?
             """,
-            (new_status, booking_id),
+            (new_status, new_sess_status, booking_id),
         )
         if new_status == "checked_in":
             cur.execute(
@@ -3459,6 +5578,13 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         remaining_balance = max(0, gross_total - token_paid)
 
         next_status = "completed" if bk["status"] == "completed" else "delivery_ready"
+        curr_deliv = bk["delivery_status"] if "delivery_status" in bk.keys() and bk["delivery_status"] else "pending"
+        if curr_deliv == "released":
+            next_deliv_status = "released"
+        elif bk["evotrap_locked"]:
+            next_deliv_status = "protected"
+        else:
+            next_deliv_status = "ready"
 
         cur.execute(
             """
@@ -3471,8 +5597,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 overtime_notes = ?,
                 subtotal_amount = ?,
                 estimated_amount = ?,
+                negotiated_amount_paise = ?,
                 final_bill_approved = 1,
-                status = ?
+                status = ?,
+                delivery_status = ?
             WHERE id = ?
             """,
             (
@@ -3484,7 +5612,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 overtime_notes,
                 new_subtotal_amount,
                 final_subtotal,
+                final_subtotal * 100,
                 next_status,
+                next_deliv_status,
                 booking_id,
             ),
         )
@@ -3584,6 +5714,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             """
             UPDATE bookings
             SET status = 'completed',
+                session_status = 'completed',
+                payment_status = 'paid',
+                delivery_status = 'released',
                 advance_paid = ?,
                 tds_rate = ?,
                 tds_amount = ?,
@@ -3593,6 +5726,31 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             """,
             (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
         )
+        rem_bal_inr = max(0, gross_total - token_paid)
+        if rem_bal_inr > 0:
+            pmt_id = f"bp-bal-{booking_id}-{int(datetime.now().timestamp() * 1000) % 1000000}"
+            idem_key = f"pay_balance:{booking_id}:{now_str}"
+            cur.execute(
+                """
+                INSERT INTO booking_payments (
+                    id, booking_id, amount_paise, payment_method,
+                    transaction_reference, recorded_by, payment_source,
+                    idempotency_key, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(idempotency_key) DO NOTHING
+                """,
+                (
+                    pmt_id,
+                    booking_id,
+                    rem_bal_inr * 100,
+                    "cashfree",
+                    f"BAL-{bk['booking_code']}",
+                    bk["creator_phone"] or "creator",
+                    "cashfree",
+                    idem_key,
+                    now_str,
+                ),
+            )
         cur.execute(
             "UPDATE room_slots SET status = 'booked' WHERE booking_id = ?",
             (booking_id,),

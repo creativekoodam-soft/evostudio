@@ -175,6 +175,17 @@ CREATE TABLE IF NOT EXISTS bookings (
   booking_mode TEXT NOT NULL DEFAULT 'hourly',
   shift_name TEXT,
   slot_range TSTZRANGE,
+  booking_source TEXT NOT NULL DEFAULT 'marketplace',
+  session_status TEXT NOT NULL DEFAULT 'scheduled',
+  payment_status TEXT NOT NULL DEFAULT 'unpaid',
+  delivery_status TEXT NOT NULL DEFAULT 'pending',
+  advance_payment_method TEXT NOT NULL DEFAULT '',
+  is_credit_booking INTEGER NOT NULL DEFAULT 0,
+  payment_due_date TEXT NOT NULL DEFAULT '',
+  created_by_user_id TEXT NOT NULL DEFAULT '',
+  rate_mode TEXT NOT NULL DEFAULT 'hourly',
+  negotiated_amount_paise INTEGER,
+  booking_notes TEXT NOT NULL DEFAULT '',
 
   CONSTRAINT no_overlapping_room_bookings EXCLUDE USING gist (
     room_id WITH =,
@@ -279,7 +290,22 @@ CREATE TABLE IF NOT EXISTS studio_reviews (
   created_at TEXT NOT NULL
 );
 
--- 11. PAYMENT EVENTS (Idempotent Cashfree Webhook Log)
+-- 11. PAYMENT ORDERS (Cashfree PG Orders & Idempotent Fulfillment)
+CREATE TABLE IF NOT EXISTS payment_orders (
+  order_id TEXT PRIMARY KEY,
+  purpose TEXT NOT NULL,
+  user_phone TEXT,
+  booking_id TEXT,
+  payload_json TEXT,
+  amount_inr INTEGER NOT NULL,
+  cf_order_id TEXT,
+  payment_session_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+
+-- 12. PAYMENT EVENTS (Idempotent Cashfree Webhook Log)
 CREATE TABLE IF NOT EXISTS payment_events (
   payment_id TEXT PRIMARY KEY,
   event_type TEXT NOT NULL,
@@ -316,6 +342,19 @@ CREATE TABLE IF NOT EXISTS deliverables (
   handoff_voucher TEXT,
   is_unlocked INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 14. BOOKING PAYMENTS LEDGER (Authoritative Paise-Level Transaction History)
+CREATE TABLE IF NOT EXISTS booking_payments (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+  amount_paise INTEGER NOT NULL,
+  payment_method TEXT NOT NULL CHECK (payment_method IN ('cash', 'upi', 'bank_transfer', 'cashfree', 'credit', 'complimentary')),
+  transaction_reference TEXT NOT NULL DEFAULT '',
+  recorded_by TEXT NOT NULL DEFAULT '',
+  payment_source TEXT NOT NULL CHECK (payment_source IN ('direct_advance', 'offline_record', 'cashfree', 'legacy_backfill')),
+  idempotency_key TEXT UNIQUE,
+  created_at TEXT NOT NULL
 );
 
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())

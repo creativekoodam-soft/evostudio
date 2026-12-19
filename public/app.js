@@ -3967,6 +3967,41 @@ function openPayBalanceModal(bookingId) {
   window._updatePayBalanceTds();
 }
 
+async function runCashfreeWebCheckout({ purpose, payload, selectedDate }) {
+  const orderRes = await apiCall('/api/payments/create-order', {
+    purpose,
+    ...payload,
+  });
+  if (!orderRes || !orderRes.ok || !orderRes.payment_session_id) {
+    throw new Error(orderRes?.error || 'Could not initialize Cashfree payment order.');
+  }
+  const { order_id, payment_session_id, cf_env } = orderRes;
+
+  if (typeof Cashfree !== 'function') {
+    if (String(payment_session_id).startsWith('session_mock_')) {
+      return await apiCall('/api/payments/verify-order', {
+        order_id,
+        selected_date: selectedDate,
+      });
+    }
+    throw new Error('Cashfree Payment SDK not loaded. Please check your internet connection and reload.');
+  }
+
+  const cashfree = Cashfree({ mode: cf_env === 'production' ? 'production' : 'sandbox' });
+  const result = await cashfree.checkout({
+    paymentSessionId: payment_session_id,
+    redirectTarget: '_modal',
+  });
+  if (result && result.error) {
+    throw new Error(result.error.message || 'Payment was cancelled or failed.');
+  }
+
+  return await apiCall('/api/payments/verify-order', {
+    order_id,
+    selected_date: selectedDate,
+  });
+}
+
 async function submitPayBookingBalance(bookingId) {
   const comment = document.getElementById('payBalanceReviewInput')?.value || '';
   const tdsRate = parseFloat(document.getElementById('payBalanceTdsRate')?.value || '0');
@@ -3978,13 +4013,17 @@ async function submitPayBookingBalance(bookingId) {
   }
 
   try {
-    const data = await apiCall('/api/bookings/pay-balance', {
-      booking_id: bookingId,
-      rating: ACTIVE_STAR_RATING,
-      review_comment: comment,
-      tds_rate: tdsRate,
-      tds_pan: tdsPan,
-      selected_date: APP_STATE.selected_date,
+    const data = await runCashfreeWebCheckout({
+      purpose: 'balance',
+      selectedDate: APP_STATE.selected_date,
+      payload: {
+        booking_id: bookingId,
+        rating: ACTIVE_STAR_RATING,
+        review_comment: comment,
+        tds_rate: tdsRate,
+        tds_pan: tdsPan,
+        selected_date: APP_STATE.selected_date,
+      },
     });
     closeModal('payBalanceModal');
     APP_STATE = data;
@@ -4369,11 +4408,14 @@ function renderStudioOSPage() {
     <div class="card-box" style="margin-bottom:18px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
         <h2 style="font-size:0.96rem; font-weight:700;">${t('studio_os_title', 'Creator Bookings & Studio Arrival Check-In')}</h2>
-        ${
-          isFreeTier
-            ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Required for Confirm / No-Show</span>`
-            : ''
-        }
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-emerald" style="padding:6px 12px; font-size:0.76rem; font-weight:800;" onclick="openDirectBookingModal('${studio.id}')">+ Add Direct Booking</button>
+          ${
+            isFreeTier
+              ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Required for Confirm / No-Show</span>`
+              : ''
+          }
+        </div>
       </div>
       ${
         studioBookings.length === 0
@@ -4389,17 +4431,20 @@ function renderStudioOSPage() {
                   <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
                       <div class="flex-1 min-w-[240px]" style="flex:1 1 240px; min-width:240px;">
-                        <div style="font-weight:700; font-size:0.86rem;">
-                          ${escapeHtml(bk.creator_project)}
-                          <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
+                        <div style="font-weight:700; font-size:0.86rem; display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
+                          <span>${escapeHtml(bk.creator_project)}</span>
+                          <span class="tag" style="background:${bk.booking_source === 'direct' ? '#dbeafe' : '#f1f5f9'}; color:${bk.booking_source === 'direct' ? '#1d4ed8' : '#475569'}; border-color:${bk.booking_source === 'direct' ? '#93c5fd' : '#cbd5e1'}; font-weight:800; text-transform:uppercase;">${bk.booking_source === 'direct' ? 'DIRECT' : 'MARKETPLACE'}</span>
+                          <span class="tag" style="text-transform:uppercase;">S: ${escapeHtml(bk.session_status || bk.status)}</span>
+                          <span class="tag" style="text-transform:uppercase; background:${bk.payment_status === 'paid' ? '#ecfdf5' : bk.payment_status === 'overdue' ? '#fef2f2' : '#fffbeb'}; color:${bk.payment_status === 'paid' ? '#047857' : bk.payment_status === 'overdue' ? '#b91c1c' : '#b45309'}; border-color:${bk.payment_status === 'paid' ? '#a7f3d0' : bk.payment_status === 'overdue' ? '#fca5a5' : '#fde68a'};">P: ${escapeHtml(bk.payment_status || 'unpaid')}</span>
+                          <span class="tag" style="text-transform:uppercase;">D: ${escapeHtml(bk.delivery_status || 'pending')}</span>
                           ${
                             isCheckedIn
-                              ? `<span class="tag" style="margin-left:4px; background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">✓ Checked In</span>`
+                              ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">✓ Checked In</span>`
                               : ''
                           }
                           ${
                             bk.evotrap_locked && bk.status !== 'completed'
-                              ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
+                              ? `<span class="tag" style="background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
                               : ''
                           }
                         </div>
@@ -4417,10 +4462,57 @@ function renderStudioOSPage() {
                             : ''
                         }
                         <div class="mono-num" style="font-size:0.72rem; color:var(--brand); font-weight:600; margin-top:2px;">
-                          Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Token Paid: ₹${tokenPaid.toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
+                          Subtotal: ₹${finalSubtotal.toLocaleString('en-IN')}${gstAmount > 0 ? ` + GST: ₹${gstAmount.toLocaleString('en-IN')}` : ''} = Gross: ₹${grossTotal.toLocaleString('en-IN')} · Paid: ₹${(bk.paid_amount !== undefined ? bk.paid_amount : tokenPaid).toLocaleString('en-IN')} · Balance: ₹${remainingBalance.toLocaleString('en-IN')}
                         </div>
+                        ${
+                          bk.booking_notes
+                            ? `<div style="font-size:0.72rem; color:#475569; margin-top:3px; background:#f8fafc; padding:4px 8px; border-radius:6px; border:1px solid #e2e8f0;">📝 Staff Note: ${escapeHtml(bk.booking_notes)}</div>`
+                            : ''
+                        }
+                        ${
+                          (bk.payments || []).length > 0
+                            ? `<details style="margin-top:4px; font-size:0.72rem;">
+                                <summary style="cursor:pointer; color:#0369a1; font-weight:700;">💳 Payment History (${bk.payments.length})</summary>
+                                <div style="margin-top:4px; padding:6px 8px; background:#f8fafc; border-radius:6px; border:1px solid #e2e8f0;">
+                                  ${bk.payments
+                                    .map(
+                                      (pm) => `<div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px dashed #e2e8f0;">
+                                        <span><strong>₹${(Number(pm.amount_paise || 0) / 100).toLocaleString('en-IN')}</strong> · ${escapeHtml(String(pm.payment_method || '').toUpperCase())} (${escapeHtml(pm.payment_source || '')})</span>
+                                        <span style="color:var(--text-secondary);">${escapeHtml(pm.created_at || '')}</span>
+                                      </div>`
+                                    )
+                                    .join('')}
+                                </div>
+                              </details>`
+                            : ''
+                        }
                       </div>
-                      <div class="flex flex-wrap items-center gap-2" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                      <div class="flex flex-wrap items-center gap-2" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        ${
+                          bk.session_status !== 'cancelled' && bk.payment_status !== 'paid' && remainingBalance > 0
+                            ? `<button class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openRecordPaymentModal('${bk.id}')">💳 Record Payment</button>`
+                            : ''
+                        }
+                        ${
+                          bk.booking_source === 'direct' && bk.session_status === 'scheduled' && CURRENT_USER?.staff_role !== 'engineer'
+                            ? `<button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingTracking('${bk.id}', { action: 'check_in', bypass_pin: true })">✓ Check In</button>`
+                            : ''
+                        }
+                        ${
+                          bk.session_status === 'checked_in'
+                            ? `<button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingTracking('${bk.id}', { session_status: 'in_progress' })">▶ Start Session</button>`
+                            : ''
+                        }
+                        ${
+                          bk.session_status === 'in_progress'
+                            ? `<button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingTracking('${bk.id}', { session_status: 'completed' })">✓ Complete Session</button>`
+                            : ''
+                        }
+                        ${
+                          bk.session_status !== 'cancelled' && bk.session_status !== 'completed'
+                            ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingTracking('${bk.id}', { session_status: 'cancelled' })">Cancel</button>`
+                            : ''
+                        }
                         ${
                           isFreeTier
                             ? `<button class="btn btn-ghost" style="font-size:0.7rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Upgrade ₹999</button>`
@@ -4622,11 +4714,14 @@ function renderStudioOSPage() {
               <div class="card-box" style="margin-bottom:18px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
                   <h2 style="font-size:0.98rem; font-weight:700;">Multi-Date Slot Calendar & 1-Tap Blocker</h2>
-                  ${
-                    isFreeTier
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <button class="btn btn-emerald" style="padding:5px 10px; font-size:0.74rem; font-weight:800;" onclick="openDirectBookingModal('${studio.id}')">+ Add Direct Booking</button>
+                    ${
+                      isFreeTier
                       ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Tool (₹999/mo)</span>`
                       : `<span class="pill-open" style="font-size:0.66rem;">Tap Any Hour to Block/Open</span>`
-                  }
+                    }
+                  </div>
                 </div>
                 <p style="font-size:0.74rem; color:var(--text-secondary); margin-bottom:10px;">
                   Select any date on the calendar below and tap an hour slot to block or open it for walk-in sessions.
@@ -5224,14 +5319,18 @@ function renderCartModal() {
 async function submitCartCheckout() {
   if (SESSION_CART.length === 0) return;
   try {
-    const data = await apiCall('/api/cart/checkout', {
-      creator_name: document.getElementById('cartCreatorName').value || 'Karthik Subbaraj',
-      creator_phone: document.getElementById('cartCreatorPhone').value || '+91 98401 22334',
-      creator_project: document.getElementById('cartCreatorProject').value || 'Multi-Studio Post Schedule',
-      loyalty_perk_id: document.getElementById('cartLoyaltyPerk').value || null,
-      notes: document.getElementById('cartNotes').value || '',
-      selected_date: APP_STATE.selected_date,
-      items: SESSION_CART,
+    const data = await runCashfreeWebCheckout({
+      purpose: 'token',
+      selectedDate: APP_STATE.selected_date,
+      payload: {
+        creator_name: document.getElementById('cartCreatorName').value || 'Karthik Subbaraj',
+        creator_phone: document.getElementById('cartCreatorPhone').value || '+91 98401 22334',
+        creator_project: document.getElementById('cartCreatorProject').value || 'Multi-Studio Post Schedule',
+        loyalty_perk_id: document.getElementById('cartLoyaltyPerk').value || null,
+        notes: document.getElementById('cartNotes').value || '',
+        selected_date: APP_STATE.selected_date,
+        items: SESSION_CART,
+      },
     });
 
     const count = SESSION_CART.length;
@@ -5732,4 +5831,293 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function _ensureDynamicModal(id, title, bodyHtml) {
+  let backdrop = document.getElementById(id);
+  if (!backdrop) {
+    backdrop = document.createElement('div');
+    backdrop.id = id;
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal" style="max-width:560px; width:95%; max-height:90vh; overflow-y:auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3 id="${id}Title" style="font-size:1rem; font-weight:800;"></h3>
+          <button type="button" class="btn btn-ghost" style="padding:4px 8px;" onclick="closeModal('${id}')">✕</button>
+        </div>
+        <div id="${id}Body"></div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+  }
+  const titleEl = document.getElementById(`${id}Title`);
+  const bodyEl = document.getElementById(`${id}Body`);
+  if (titleEl) titleEl.textContent = title;
+  if (bodyEl) bodyEl.innerHTML = bodyHtml;
+  backdrop.classList.add('open');
+}
+
+function openDirectBookingModal(studioId, preselectedDate) {
+  if (!APP_STATE) return;
+  const studio = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
+  if (!studio) return;
+  const rooms = studio.rooms || [];
+  const engineers = (APP_STATE.engineers || []).filter((e) => e.studio_id === studio.id);
+  const dateVal = preselectedDate || APP_STATE.selected_date || new Date().toISOString().slice(0, 10);
+  const defaultRate = rooms[0] ? Number(rooms[0].hourly_rate || 1500) : 1500;
+
+  const hourCheckboxes = Array.from({ length: 12 }, (_, idx) => 9 + idx)
+    .map((hr) => {
+      const disp = `${hr <= 12 ? hr : hr - 12}${hr < 12 ? 'AM' : 'PM'}`;
+      return `<label style="display:inline-flex; align-items:center; gap:4px; font-size:0.74rem; padding:4px 8px; border:1px solid var(--border); border-radius:6px; cursor:pointer; background:#fff;">
+        <input type="checkbox" class="db-hour-cb" value="${hr}" ${hr === 10 ? 'checked' : ''} onchange="_recalcDirectBookingRate('${studio.id}')"/>
+        <span>${disp}</span>
+      </label>`;
+    })
+    .join('');
+
+  const bodyHtml = `
+    <div style="display:grid; gap:10px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Client Name *</label>
+          <input id="dbCreatorName" class="field" placeholder="e.g. Mani Ratnam" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Client Mobile *</label>
+          <input id="dbCreatorPhone" class="field" placeholder="e.g. 9840012345" />
+        </div>
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Project Title *</label>
+        <input id="dbProjectTitle" class="field" placeholder="e.g. Thug Life Trailer Mix" />
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Room *</label>
+          <select id="dbRoomId" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
+            ${rooms.map((r) => `<option value="${r.id}" data-rate="${r.hourly_rate}">${escapeHtml(r.name)} (₹${Number(r.hourly_rate).toLocaleString('en-IN')}/hr)</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Engineer (Optional)</label>
+          <select id="dbEngineerId" class="select-field">
+            <option value="">No Engineer Assigned</option>
+            ${engineers.map((e) => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Session Date *</label>
+          <input id="dbSlotDate" type="date" class="field" value="${dateVal}" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Rate Mode</label>
+          <select id="dbRateMode" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
+            <option value="hourly">Hourly</option>
+            <option value="package">Package / Flat</option>
+            <option value="complimentary">Complimentary (₹0)</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700; display:block; margin-bottom:4px;">Select Slot Hours *</label>
+        <div style="display:flex; flex-wrap:wrap; gap:6px;">${hourCheckboxes}</div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Negotiated Subtotal (₹)</label>
+          <input id="dbNegotiatedAmount" type="number" min="0" class="field" value="${defaultRate}" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Advance Received (₹, 0+)</label>
+          <input id="dbAdvanceAmount" type="number" min="0" class="field" value="0" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Payment Method</label>
+          <select id="dbPaymentMethod" class="select-field">
+            <option value="cash">Cash</option>
+            <option value="upi">UPI</option>
+            <option value="bank_transfer">Bank Transfer</option>
+            <option value="credit">Credit / Pay Later</option>
+            <option value="complimentary">Complimentary</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Payment Due Date (Optional)</label>
+          <input id="dbDueDate" type="date" class="field" />
+        </div>
+      </div>
+      <label style="display:flex; align-items:center; gap:6px; font-size:0.76rem; font-weight:700; cursor:pointer;">
+        <input id="dbIsCredit" type="checkbox" />
+        <span>Credit Booking (Deliver now, collect payment later)</span>
+      </label>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Internal Staff Notes (Hidden from Creator)</label>
+        <textarea id="dbNotes" class="field" rows="2" placeholder="Internal call-sheet or payment remarks..."></textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('directBookingModal')">Cancel</button>
+        <button type="button" class="btn btn-emerald" onclick="submitDirectBooking('${studio.id}')">Save Direct Booking →</button>
+      </div>
+    </div>
+  `;
+  _ensureDynamicModal('directBookingModal', '⚡ Add Direct Booking (0% Commission)', bodyHtml);
+}
+
+function _recalcDirectBookingRate(studioId) {
+  const rateMode = document.getElementById('dbRateMode')?.value || 'hourly';
+  const amtEl = document.getElementById('dbNegotiatedAmount');
+  const advEl = document.getElementById('dbAdvanceAmount');
+  if (!amtEl) return;
+  if (rateMode === 'complimentary') {
+    amtEl.value = 0;
+    if (advEl) advEl.value = 0;
+    return;
+  }
+  if (rateMode === 'hourly') {
+    const roomSel = document.getElementById('dbRoomId');
+    const opt = roomSel?.options[roomSel.selectedIndex];
+    const hrRate = Number(opt?.getAttribute('data-rate') || 1500);
+    const hrs = document.querySelectorAll('.db-hour-cb:checked').length || 1;
+    amtEl.value = hrRate * hrs;
+  }
+}
+
+async function submitDirectBooking(studioId) {
+  const creator_name = (document.getElementById('dbCreatorName')?.value || '').trim();
+  const creator_phone = (document.getElementById('dbCreatorPhone')?.value || '').trim();
+  const project_title = (document.getElementById('dbProjectTitle')?.value || '').trim() || 'Direct Studio Session';
+  const room_id = document.getElementById('dbRoomId')?.value || '';
+  const engineer_id = document.getElementById('dbEngineerId')?.value || '';
+  const slot_date = document.getElementById('dbSlotDate')?.value || '';
+  const rate_mode = document.getElementById('dbRateMode')?.value || 'hourly';
+  const negotiated_amount = Number(document.getElementById('dbNegotiatedAmount')?.value || 0);
+  const advance_amount = Number(document.getElementById('dbAdvanceAmount')?.value || 0);
+  const advance_payment_method = document.getElementById('dbPaymentMethod')?.value || 'cash';
+  const payment_due_date = document.getElementById('dbDueDate')?.value || '';
+  const is_credit_booking = Boolean(document.getElementById('dbIsCredit')?.checked);
+  const booking_notes = (document.getElementById('dbNotes')?.value || '').trim();
+  const slot_hours = Array.from(document.querySelectorAll('.db-hour-cb:checked')).map((el) => Number(el.value));
+
+  if (!creator_name || !creator_phone || !room_id || !slot_date || slot_hours.length === 0) {
+    showToast('Please fill client name, mobile, room, date, and at least one slot hour.');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/bookings/create-direct', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studio_id: studioId,
+        creator_name,
+        creator_phone,
+        project_title,
+        room_id,
+        engineer_id: engineer_id || null,
+        slot_date,
+        slot_hours,
+        rate_mode,
+        negotiated_amount,
+        advance_amount,
+        advance_payment_method,
+        is_credit_booking,
+        payment_due_date,
+        booking_notes,
+        selected_date: APP_STATE?.selected_date || slot_date,
+        idempotency_key: `ui-dir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to create direct booking.');
+      return;
+    }
+    APP_STATE = data;
+    closeModal('directBookingModal');
+    renderAll();
+    showToast(`Direct booking #${data.created_booking_code || ''} added!`);
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
+function openRecordPaymentModal(bookingId) {
+  const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
+  if (!bk) return;
+  const rem = Number(bk.remaining_balance || 0);
+  const bodyHtml = `
+    <div style="display:grid; gap:10px;">
+      <div style="font-size:0.8rem; color:var(--text-secondary);">
+        Booking <strong>#${escapeHtml(bk.booking_code)}</strong> · ${escapeHtml(bk.creator_project)}<br/>
+        Remaining Balance: <strong style="color:var(--brand);">₹${rem.toLocaleString('en-IN')}</strong>
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Amount Received (₹) *</label>
+        <input id="rpAmount" type="number" min="1" max="${rem}" class="field" value="${rem}" />
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Payment Method</label>
+        <select id="rpMethod" class="select-field">
+          <option value="upi">UPI</option>
+          <option value="cash">Cash</option>
+          <option value="bank_transfer">Bank Transfer</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Transaction / UTR Reference (Optional)</label>
+        <input id="rpRef" class="field" placeholder="e.g. UPI-43219876" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('recordPaymentModal')">Cancel</button>
+        <button type="button" class="btn btn-emerald" onclick="submitRecordPayment('${bk.id}')">Record Payment →</button>
+      </div>
+    </div>
+  `;
+  _ensureDynamicModal('recordPaymentModal', '💳 Record Offline Payment', bodyHtml);
+}
+
+async function submitRecordPayment(bookingId) {
+  const payment_amount = Number(document.getElementById('rpAmount')?.value || 0);
+  const payment_method = document.getElementById('rpMethod')?.value || 'upi';
+  const transaction_reference = (document.getElementById('rpRef')?.value || '').trim();
+  if (payment_amount <= 0) {
+    showToast('Enter a valid positive payment amount.');
+    return;
+  }
+  await updateBookingTracking(bookingId, {
+    payment_amount,
+    payment_method,
+    transaction_reference,
+    idempotency_key: `ui-pay-${bookingId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  });
+  closeModal('recordPaymentModal');
+}
+
+async function updateBookingTracking(bookingId, patch) {
+  try {
+    const res = await fetch('/api/bookings/update-tracking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        booking_id: bookingId,
+        selected_date: APP_STATE?.selected_date,
+        ...patch,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to update booking tracking.');
+      return;
+    }
+    APP_STATE = data;
+    renderAll();
+    showToast('Booking tracking updated!');
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
 }
