@@ -2846,6 +2846,13 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         status = 200 if db_ok else 503
         self._send_json({"ok": db_ok, "db": DB_BACKEND, "env": EVOSTUDIO_ENV}, status)
 
+    def end_headers(self):
+        parsed = urllib.parse.urlparse(getattr(self, "path", "") or "")
+        path_lower = parsed.path.lower()
+        if path_lower in ("", "/") or path_lower.endswith((".html", ".js", ".css")):
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+        super().end_headers()
+
     def do_GET(self):
         try:
             parsed = urllib.parse.urlparse(self.path)
