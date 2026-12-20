@@ -163,6 +163,43 @@ def verify_session_token(token: str) -> Optional[Dict]:
         return None
 
 
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://evostudio.onrender.com").rstrip("/")
+
+
+def generate_pay_link_token(booking_id: str, studio_id: str) -> str:
+    """Create a URL-safe HMAC-SHA256 signed token scoped to a single booking & studio."""
+    payload = {
+        "purpose": "pay_link",
+        "bid": str(booking_id),
+        "sid": str(studio_id),
+    }
+    payload_json = json.dumps(payload, separators=(",", ":"))
+    payload_b64 = base64.urlsafe_b64encode(payload_json.encode("utf-8")).decode("utf-8").rstrip("=")
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+
+def verify_pay_link_token(token: str) -> Optional[Dict]:
+    """Verify HMAC-SHA256 signature of a public payment link token."""
+    if not token or "." not in token:
+        return None
+    try:
+        payload_b64, sig = token.split(".", 1)
+        expected_sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        pad = len(payload_b64) % 4
+        if pad:
+            payload_b64 += "=" * (4 - pad)
+        payload_json = base64.urlsafe_b64decode(payload_b64.encode("utf-8")).decode("utf-8")
+        payload = json.loads(payload_json)
+        if payload.get("purpose") != "pay_link" or not payload.get("bid") or not payload.get("sid"):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
 def resolve_studio_id(st_id: Optional[str]) -> Optional[str]:
     if not st_id:
         return None
@@ -2913,6 +2950,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/studio/pending-payments":
                 self.handle_studio_pending_payments(parsed)
                 return
+            if parsed.path == "/api/public/pay-info":
+                self.handle_public_pay_info(parsed)
+                return
             return super().do_GET()
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
@@ -2954,6 +2994,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_update_booking_tracking(payload)
             elif parsed.path == "/api/bookings/record-reminder":
                 self.handle_record_payment_reminder(payload)
+            elif parsed.path == "/api/public/create-pay-order":
+                self.handle_public_create_pay_order(payload)
             elif parsed.path == "/api/cart/checkout":
                 self.handle_cart_checkout(payload)
             elif parsed.path == "/api/bookings/status":
@@ -3540,31 +3582,55 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         if not bk:
             return {"error": "Booking not found"}, 404, None
 
-        if bk["status"] in ("requested", "checked_in", "confirmed"):
-            return {
-                "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
-            }, 400, None
-        if bk["status"] != "delivery_ready":
-            return {"error": f"Booking cannot be paid in current status '{bk['status']}'."}, 400, None
+        is_public_pay = bool(p.get("public_pay_link"))
+        if not is_public_pay:
+            if bk["status"] in ("requested", "checked_in", "confirmed"):
+                return {
+                    "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
+                }, 400, None
+            if bk["status"] != "delivery_ready":
+                return {"error": f"Booking cannot be paid in current status '{bk['status']}'."}, 400, None
+        else:
+            if bk["status"] in ("cancelled", "no_show") or (bk["session_status"] if "session_status" in bk.keys() else "") == "cancelled":
+                return {"error": "Cancelled booking cannot be paid."}, 400, None
 
         studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
         is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
 
-        discount = int(bk["discount_amount"] or 0)
-        final_subtotal = max(0, int(bk["estimated_amount"] or 0))
-        subtotal = final_subtotal + discount
-        taxable = final_subtotal
+        pmt_rows = [
+            dict(r)
+            for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ?", (booking_id,)).fetchall()
+        ]
+        if is_public_pay:
+            fin = compute_booking_financials(dict(bk), is_gst_reg, pmt_rows)
+            final_subtotal = fin["subtotal_paise"] // 100
+            discount = int(bk["discount_amount"] or 0)
+            subtotal = final_subtotal + discount
+            taxable = final_subtotal
+            tds_amount = 0
+            paid_net_of_tds = 0
+            gst_pct = 18.0 if (is_gst_reg and (bk["rate_mode"] if "rate_mode" in bk.keys() else "hourly") != "complimentary") else 0.0
+            gst_amount = fin["gst_paise"] // 100
+            gross_total = fin["gross_paise"] // 100
+            token_paid = fin["paid_paise"] // 100
+            remaining_balance = fin["remaining_paise"] // 100
+            payable_now = remaining_balance
+        else:
+            discount = int(bk["discount_amount"] or 0)
+            final_subtotal = max(0, int(bk["estimated_amount"] or 0))
+            subtotal = final_subtotal + discount
+            taxable = final_subtotal
 
-        # CBDT Circular No. 23/2017: TDS is strictly computed on the taxable subtotal (excluding GST)
-        tds_amount = int(round(taxable * tds_rate)) if tds_rate > 0 else 0
-        paid_net_of_tds = 1 if tds_amount > 0 else 0
+            # CBDT Circular No. 23/2017: TDS is strictly computed on the taxable subtotal (excluding GST)
+            tds_amount = int(round(taxable * tds_rate)) if tds_rate > 0 else 0
+            paid_net_of_tds = 1 if tds_amount > 0 else 0
 
-        gst_pct = 18.0 if is_gst_reg else 0.0
-        gst_amount = int(round(taxable * 0.18)) if is_gst_reg else 0
-        gross_total = taxable + gst_amount
-        token_paid = int(bk["token_amount"] or 0)
-        remaining_balance = max(0, gross_total - token_paid)
-        payable_now = max(0, remaining_balance - tds_amount)
+            gst_pct = 18.0 if is_gst_reg else 0.0
+            gst_amount = int(round(taxable * 0.18)) if is_gst_reg else 0
+            gross_total = taxable + gst_amount
+            token_paid = int(bk["token_amount"] or 0)
+            remaining_balance = max(0, gross_total - token_paid)
+            payable_now = max(0, remaining_balance - tds_amount)
 
         return None, 200, {
             "booking_id": booking_id,
@@ -3583,6 +3649,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             "gst_amount": gst_amount,
             "gross_total": gross_total,
             "token_paid": token_paid,
+            "remaining_balance": remaining_balance,
             "payable_now": payable_now,
             "selected_date": p.get("selected_date") or bk["booking_date"],
         }
@@ -3609,23 +3676,39 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-        cur.execute(
-            """
-            UPDATE bookings
-            SET status = 'completed',
-                session_status = 'completed',
-                payment_status = 'paid',
-                delivery_status = 'released',
-                advance_paid = ?,
-                tds_rate = ?,
-                tds_amount = ?,
-                tds_pan = ?,
-                paid_net_of_tds = ?
-            WHERE id = ?
-            """,
-            (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
-        )
-        rem_bal_inr = max(0, gross_total - token_paid)
+        is_direct_bk = (bk["booking_source"] if "booking_source" in bk.keys() else "marketplace") == "direct"
+        if is_direct_bk:
+            cur.execute(
+                """
+                UPDATE bookings
+                SET payment_status = 'paid',
+                    advance_paid = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?
+                WHERE id = ?
+                """,
+                (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE bookings
+                SET status = 'completed',
+                    session_status = 'completed',
+                    payment_status = 'paid',
+                    delivery_status = 'released',
+                    advance_paid = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?
+                WHERE id = ?
+                """,
+                (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+            )
+        rem_bal_inr = int(prepared.get("remaining_balance", max(0, gross_total - token_paid)))
         if rem_bal_inr > 0:
             pmt_id = f"bp-bal-{booking_id}-{int(datetime.now().timestamp() * 1000) % 1000000}"
             idem_key = f"pay_balance:{booking_id}:{now_str}"
@@ -3994,7 +4077,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
     def handle_payments_verify_order(self, p):
         user = self.get_current_user()
-        if not user:
+        pay_token = (p.get("token") or "").strip()
+        token_claims = verify_pay_link_token(pay_token) if pay_token else None
+        if not user and not token_claims:
             self._send_json({"ok": False, "error": "Authentication required."}, 401)
             return
 
@@ -4011,11 +4096,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": False, "error": "Payment order not found."}, 404)
             return
 
+        if not user and token_claims and order_row["booking_id"] != token_claims["bid"]:
+            conn.close()
+            self._send_json({"ok": False, "error": "Invalid payment token for this order."}, 403)
+            return
+
         order_payload = json.loads(order_row["payload_json"] or "{}")
         selected_date = p.get("selected_date") or order_payload.get("selected_date")
 
         if order_row["status"] == "paid":
             conn.close()
+            if not user:
+                self._send_json({"ok": True, "already_paid": True, "order_id": order_id, "payment_status": "paid"}, 200)
+                return
             state = build_state_payload(selected_date, current_user=user)
             state["ok"] = True
             state["already_paid"] = True
@@ -4073,6 +4166,18 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn.commit()
         conn.close()
+
+        if not user:
+            self._send_json(
+                {
+                    "ok": True,
+                    "order_id": order_id,
+                    "booking_id": order_row["booking_id"],
+                    "payment_status": "paid",
+                },
+                200,
+            )
+            return
 
         state = build_state_payload(selected_date, current_user=user)
         state.update(result)
@@ -5036,6 +5141,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     "days_overdue": days_overdue,
                     "is_credit_booking": bool(bk.get("is_credit_booking", 0)),
                     "last_reminded_at": last_rem_map.get(bk["id"]),
+                    "pay_link": f"{PUBLIC_BASE_URL}/pay.html?token={generate_pay_link_token(bk['id'], req_studio_id)}",
                     "payments": pmt_rows,
                 }
             )
@@ -5116,6 +5222,173 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 "id": rem_id,
                 "booking_id": booking_id,
                 "last_reminded_at": now_str,
+            },
+            200,
+        )
+
+    def handle_public_pay_info(self, parsed):
+        """Public signed-token endpoint returning minimal client-safe payment info."""
+        qs = urllib.parse.parse_qs(parsed.query)
+        token = (qs.get("token", [""])[0] or "").strip()
+        claims = verify_pay_link_token(token)
+        if not claims:
+            self._send_json({"ok": False, "error": "Invalid or tampered payment link token."}, 403)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk_row = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? AND studio_id = ?",
+            (claims["bid"], claims["sid"]),
+        ).fetchone()
+        if not bk_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking not found."}, 404)
+            return
+
+        bk = dict(bk_row)
+        studio_row = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        studio = dict(studio_row) if studio_row else {}
+        is_gst_reg = bool(studio.get("gst_registered", 1))
+        pmt_rows = [
+            dict(r)
+            for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ?", (bk["id"],)).fetchall()
+        ]
+        fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+        conn.close()
+
+        self._send_json(
+            {
+                "ok": True,
+                "studio_name": studio.get("name") or "Studio",
+                "project_title": bk.get("creator_project") or "",
+                "booking_code": bk.get("booking_code") or "",
+                "room_name": bk.get("room_name") or "",
+                "slot_date": bk.get("booking_date") or "",
+                "payment_due_date": bk.get("payment_due_date") or "",
+                "gross_total_paise": fin["gross_paise"],
+                "paid_paise": fin["paid_paise"],
+                "balance_due_paise": fin["remaining_paise"],
+                "payment_status": fin["payment_status"],
+                "gst_registered": is_gst_reg,
+                "studio_upi_id": studio.get("upi_id") or "",
+            },
+            200,
+        )
+
+    def handle_public_create_pay_order(self, p):
+        """Public signed-token endpoint to create a Cashfree balance payment order."""
+        token = (p.get("token") or "").strip()
+        claims = verify_pay_link_token(token)
+        if not claims:
+            self._send_json({"ok": False, "error": "Invalid or tampered payment link token."}, 403)
+            return
+
+        cfg = get_cashfree_config()
+        has_creds = bool(cfg["app_id"] and cfg["secret_key"])
+        if not has_creds and not cfg["allow_mock"]:
+            self._send_json({"ok": False, "error": "Online payment activating soon — please pay via UPI/Bank Transfer."}, 503)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk_row = cur.execute(
+            "SELECT * FROM bookings WHERE id = ? AND studio_id = ?",
+            (claims["bid"], claims["sid"]),
+        ).fetchone()
+        if not bk_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking not found."}, 404)
+            return
+
+        bk = dict(bk_row)
+        err, status_code, prepared = self._prepare_balance_payment(
+            cur,
+            {"booking_id": bk["id"], "public_pay_link": True},
+        )
+        if err:
+            conn.close()
+            self._send_json({"ok": False, **err}, status_code)
+            return
+
+        amount_inr = int(prepared["payable_now"])
+        if amount_inr <= 0:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking is already paid in full."}, 400)
+            return
+
+        order_id = f"EVO_PUB_{int(time.time())}_{secrets.token_hex(4)}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        cust_phone = normalize_phone(bk.get("creator_phone") or "") or "9840122334"
+        order_payload = {
+            "booking_id": bk["id"],
+            "public_pay_link": True,
+            "selected_date": bk.get("booking_date"),
+        }
+
+        cur.execute(
+            """
+            INSERT INTO payment_orders (
+                order_id, purpose, user_phone, booking_id, payload_json,
+                amount_inr, cf_order_id, payment_session_id, status, created_at, paid_at
+            ) VALUES (?, 'balance', ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
+            """,
+            (
+                order_id,
+                cust_phone,
+                bk["id"],
+                json.dumps(order_payload),
+                amount_inr,
+                None,
+                None,
+                now_str,
+            ),
+        )
+        conn.commit()
+
+        if has_creds:
+            try:
+                cf_body = {
+                    "order_id": order_id,
+                    "order_amount": float(amount_inr),
+                    "order_currency": "INR",
+                    "customer_details": {
+                        "customer_id": f"cust_{cust_phone}",
+                        "customer_name": (bk.get("creator_name") or "Evostudio Client")[:100],
+                        "customer_phone": cust_phone,
+                    },
+                    "order_tags": {
+                        "purpose": "balance",
+                        "booking_id": str(bk["id"]),
+                    },
+                }
+                cf_resp = cashfree_api_request("POST", "/orders", cf_body)
+                cf_order_id = str(cf_resp.get("cf_order_id") or "")
+                payment_session_id = str(cf_resp.get("payment_session_id") or "")
+                if not payment_session_id:
+                    raise RuntimeError("Cashfree did not return payment_session_id")
+            except Exception as e:
+                conn.close()
+                self._send_json({"ok": False, "error": str(e)}, 502)
+                return
+        else:
+            cf_order_id = f"mock_cf_{order_id}"
+            payment_session_id = f"session_mock_{order_id}"
+
+        cur.execute(
+            "UPDATE payment_orders SET cf_order_id = ?, payment_session_id = ? WHERE order_id = ?",
+            (cf_order_id, payment_session_id, order_id),
+        )
+        conn.commit()
+        conn.close()
+
+        self._send_json(
+            {
+                "ok": True,
+                "order_id": order_id,
+                "payment_session_id": payment_session_id,
+                "cf_env": cfg["cf_env"],
+                "amount_inr": amount_inr,
             },
             200,
         )
@@ -5954,27 +6227,44 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         remaining_balance = max(0, gross_total - token_paid)
         payable_now = max(0, remaining_balance - tds_amount)
         est_amount = final_subtotal
+        prepared = {"remaining_balance": remaining_balance}
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         tomorrow_str = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-        cur.execute(
-            """
-            UPDATE bookings
-            SET status = 'completed',
-                session_status = 'completed',
-                payment_status = 'paid',
-                delivery_status = 'released',
-                advance_paid = ?,
-                tds_rate = ?,
-                tds_amount = ?,
-                tds_pan = ?,
-                paid_net_of_tds = ?
-            WHERE id = ?
-            """,
-            (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
-        )
-        rem_bal_inr = max(0, gross_total - token_paid)
+        is_direct_bk = (bk["booking_source"] if "booking_source" in bk.keys() else "marketplace") == "direct"
+        if is_direct_bk:
+            cur.execute(
+                """
+                UPDATE bookings
+                SET payment_status = 'paid',
+                    advance_paid = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?
+                WHERE id = ?
+                """,
+                (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE bookings
+                SET status = 'completed',
+                    session_status = 'completed',
+                    payment_status = 'paid',
+                    delivery_status = 'released',
+                    advance_paid = ?,
+                    tds_rate = ?,
+                    tds_amount = ?,
+                    tds_pan = ?,
+                    paid_net_of_tds = ?
+                WHERE id = ?
+                """,
+                (gross_total, tds_rate, tds_amount, tds_pan, paid_net_of_tds, booking_id),
+            )
+        rem_bal_inr = int(prepared.get("remaining_balance", max(0, gross_total - token_paid)))
         if rem_bal_inr > 0:
             pmt_id = f"bp-bal-{booking_id}-{int(datetime.now().timestamp() * 1000) % 1000000}"
             idem_key = f"pay_balance:{booking_id}:{now_str}"

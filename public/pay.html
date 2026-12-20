@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evostudio — Secure Payment</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet" />
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+  <style>
+    :root {
+      --bg-top: #fbf8f3;
+      --bg-bottom: #f3ece2;
+      --ink: #1e1812;
+      --ink-muted: #6e6257;
+      --accent: #d95a2b;
+      --accent-deep: #b34219;
+      --emerald: #047857;
+      --emerald-bg: #ecfdf5;
+      --border: rgba(30, 24, 18, 0.1);
+      --glass: rgba(255, 255, 255, 0.82);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--ink);
+      min-height: 100vh;
+      background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 14px;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px;
+      box-shadow: 0 20px 50px rgba(30, 24, 18, 0.08);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .brand-title {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-deep);
+    }
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(30, 24, 18, 0.06);
+    }
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 800;
+      line-height: 1.25;
+      margin-bottom: 4px;
+    }
+    .sub {
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+      margin-bottom: 16px;
+    }
+    .summary-box {
+      background: rgba(255, 255, 255, 0.7);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.84rem;
+      padding: 5px 0;
+    }
+    .row.total {
+      border-top: 1px dashed var(--border);
+      margin-top: 6px;
+      padding-top: 10px;
+      font-size: 1.05rem;
+      font-weight: 800;
+    }
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 0.95rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:active { transform: scale(0.99); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-deep) 100%);
+      color: #fff;
+    }
+    .btn-ghost {
+      background: rgba(30, 24, 18, 0.06);
+      color: var(--ink);
+      margin-top: 8px;
+      padding: 10px 12px;
+      font-size: 0.82rem;
+    }
+    .paid-banner {
+      background: var(--emerald-bg);
+      border: 1px solid #a7f3d0;
+      color: var(--emerald);
+      border-radius: 14px;
+      padding: 16px;
+      text-align: center;
+      font-weight: 800;
+      font-size: 1rem;
+    }
+    .notice {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-top: 12px;
+    }
+    .err {
+      background: #fef2f2;
+      border: 1px solid #fca5a5;
+      color: #b91c1c;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <span class="brand-title">EVOSTUDIO SECURE PAY</span>
+      <span id="bkCodeBadge" class="badge mono">...</span>
+    </div>
+    <div id="content">
+      <p class="sub">Loading payment details...</p>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get('token') || '').trim();
+    const contentEl = document.getElementById('content');
+    const badgeEl = document.getElementById('bkCodeBadge');
+
+    const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+    const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+    async function loadPayInfo() {
+      if (!token) {
+        contentEl.innerHTML = '<div class="err">Missing payment link token. Please request a fresh link from the studio.</div>';
+        return;
+      }
+      try {
+        const res = await fetch(`/api/public/pay-info?token=${encodeURIComponent(token)}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          contentEl.innerHTML = `<div class="err">${esc(data.error || 'Invalid or expired payment link.')}</div>`;
+          return;
+        }
+        badgeEl.textContent = `#${data.booking_code}`;
+        const balPaise = Number(data.balance_due_paise || 0);
+        const isPaid = balPaise <= 0 || data.payment_status === 'paid';
+
+        contentEl.innerHTML = `
+          <h1>${esc(data.studio_name)}</h1>
+          <div class="sub">
+            ${esc(data.project_title)} · ${esc(data.room_name)} · ${esc(data.slot_date)}
+            ${data.payment_due_date ? `<br/>Due Date: <strong>${esc(data.payment_due_date)}</strong>` : ''}
+          </div>
+          <div class="summary-box">
+            <div class="row"><span>Gross Total</span><span class="mono">${fmtPaise(data.gross_total_paise)}</span></div>
+            <div class="row"><span>Paid So Far</span><span class="mono">${fmtPaise(data.paid_paise)}</span></div>
+            <div class="row total"><span>Balance Due</span><span class="mono" style="color:${isPaid ? 'var(--emerald)' : 'var(--accent-deep)'};">${fmtPaise(balPaise)}</span></div>
+          </div>
+          ${
+            isPaid
+              ? '<div class="paid-banner">✓ Paid in Full</div>'
+              : `<button id="payNowBtn" class="btn btn-primary" onclick="startPublicCheckout()">Pay ${fmtPaise(balPaise)} Now</button>
+                 <div id="fallbackBox"></div>`
+          }
+        `;
+        window._payInfo = data;
+      } catch (err) {
+        contentEl.innerHTML = `<div class="err">Network error loading payment details: ${esc(err.message)}</div>`;
+      }
+    }
+
+    async function startPublicCheckout() {
+      const btn = document.getElementById('payNowBtn');
+      const fallbackBox = document.getElementById('fallbackBox');
+      if (btn) { btn.disabled = true; btn.textContent = 'Starting Checkout...'; }
+      try {
+        const res = await fetch('/api/public/create-pay-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const order = await res.json();
+        if (res.status === 503) {
+          const upi = window._payInfo?.studio_upi_id || '';
+          fallbackBox.innerHTML = `
+            <div class="notice">
+              Online payment activating soon — please pay via UPI/Bank Transfer.
+              ${upi ? `<div style="margin-top:8px;">UPI ID: <strong class="mono">${esc(upi)}</strong>
+                <button type="button" class="btn btn-ghost" onclick="navigator.clipboard?.writeText('${esc(upi)}')">Copy UPI ID</button></div>` : ''}
+            </div>
+          `;
+          if (btn) { btn.disabled = false; btn.textContent = `Pay ${fmtPaise(window._payInfo?.balance_due_paise)} Now`; }
+          return;
+        }
+        if (!res.ok || !order.ok) {
+          fallbackBox.innerHTML = `<div class="err" style="margin-top:10px;">${esc(order.error || 'Unable to start payment.')}</div>`;
+          if (btn) { btn.disabled = false; btn.textContent = `Pay ${fmtPaise(window._payInfo?.balance_due_paise)} Now`; }
+          return;
+        }
+
+        if (order.payment_session_id && !order.payment_session_id.startsWith('session_mock_') && typeof Cashfree === 'function') {
+          const cf = Cashfree({ mode: order.cf_env === 'production' ? 'production' : 'sandbox' });
+          await cf.checkout({ paymentSessionId: order.payment_session_id, redirectTarget: '_modal' });
+        }
+
+        const vRes = await fetch('/api/payments/verify-order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order_id: order.order_id, token }),
+        });
+        const vData = await vRes.json();
+        if (vRes.ok && vData.ok) {
+          await loadPayInfo();
+        } else {
+          fallbackBox.innerHTML = `<div class="err" style="margin-top:10px;">${esc(vData.error || 'Payment verification pending.')}</div>`;
+          if (btn) { btn.disabled = false; btn.textContent = `Pay ${fmtPaise(window._payInfo?.balance_due_paise)} Now`; }
+        }
+      } catch (err) {
+        fallbackBox.innerHTML = `<div class="err" style="margin-top:10px;">${esc(err.message)}</div>`;
+        if (btn) { btn.disabled = false; btn.textContent = `Pay ${fmtPaise(window._payInfo?.balance_due_paise)} Now`; }
+      }
+    }
+
+    loadPayInfo();
+  </script>
+</body>
+</html>

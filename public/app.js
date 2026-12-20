@@ -6387,10 +6387,12 @@ async function sendWhatsAppPaymentReminder(bookingId) {
   const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
   const balInr = Math.round(Number(item.balance_due_paise || 0) / 100).toLocaleString('en-IN');
   const duePart = item.payment_due_date ? `\nDue Date: ${item.payment_due_date}` : '';
+  const payLinkPartEn = item.pay_link ? `\n\nPay securely here: ${item.pay_link}` : '';
+  const payLinkPartTa = item.pay_link ? `\n\nபாதுகாப்பாக பணம் செலுத்த: ${item.pay_link}` : '';
   const isTa = typeof APP_LANG !== 'undefined' && APP_LANG === 'ta';
   const msg = isTa
-    ? `வணக்கம் ${item.creator_name},\n\n${studio.name} சார்பாக நினைவூட்டல்:\nதிட்டம்: ${item.project_title}\nபதிவு எண்: #${item.booking_code}\nநிலுவைத் தொகை: ₹${balInr}${duePart}\n\nதயவுசெய்து நிலுவைத் தொகையை விரைவில் செலுத்தவும். நன்றி!`
-    : `Hi ${item.creator_name},\n\nGentle payment reminder from ${studio.name}:\nProject: ${item.project_title}\nBooking: #${item.booking_code}\nBalance Due: ₹${balInr}${duePart}\n\nPlease settle the balance at your convenience. Thank you!`;
+    ? `வணக்கம் ${item.creator_name},\n\n${studio.name} சார்பாக நினைவூட்டல்:\nதிட்டம்: ${item.project_title}\nபதிவு எண்: #${item.booking_code}\nநிலுவைத் தொகை: ₹${balInr}${duePart}${payLinkPartTa}\n\nதயவுசெய்து நிலுவைத் தொகையை விரைவில் செலுத்தவும். நன்றி!`
+    : `Hi ${item.creator_name},\n\nGentle payment reminder from ${studio.name}:\nProject: ${item.project_title}\nBooking: #${item.booking_code}\nBalance Due: ₹${balInr}${duePart}${payLinkPartEn}\n\nPlease settle the balance at your convenience. Thank you!`;
 
   window.open(`https://wa.me/91${phone10}?text=${encodeURIComponent(msg)}`, '_blank');
 

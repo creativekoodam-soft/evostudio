@@ -68,6 +68,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_update_booking_tracking(payload)
     elif endpoint == "/api/bookings/record-reminder":
         h.handle_record_payment_reminder(payload)
+    elif endpoint == "/api/public/create-pay-order":
+        h.handle_public_create_pay_order(payload)
     elif endpoint == "/api/cart/checkout":
         h.handle_cart_checkout(payload)
     elif endpoint == "/api/bookings/status":
@@ -1639,6 +1641,78 @@ def run_tests():
     )
     led3 = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
     assert pp_bk_id not in {it["booking_id"] for it in led3["items"]}
+
+    # =========================================================================
+    # SIGNED PUBLIC PAYMENT LINK & CASHFREE PUBLIC CHECKOUT VERIFICATION
+    # =========================================================================
+    # Create an unpaid direct booking on stu-4 to test public pay link
+    pub_date = (datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d")
+    pub_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Public Pay Client",
+            "creator_phone": "9840055599",
+            "project_title": "Public Pay Link Test",
+            "room_id": "rm-401",
+            "slot_date": pub_date,
+            "slot_hours": [10],
+            "rate_mode": "package",
+            "negotiated_amount": 8000,
+            "advance_amount": 2000,
+            "advance_payment_method": "cash",
+            "booking_notes": "SECRET_INTERNAL_NOTE_MUST_NOT_LEAK",
+            "idempotency_key": "test-pub-adv-1",
+            "selected_date": pub_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    pub_bk_id = pub_res["created_booking_id"]
+    led_pub = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    pub_item = next(it for it in led_pub["items"] if it["booking_id"] == pub_bk_id)
+    assert "pay.html?token=" in pub_item["pay_link"]
+    pub_token = pub_item["pay_link"].split("token=", 1)[1]
+
+    def api_get_public_pay_info(tok, expect_status=200):
+        h = MockHandler(headers={})
+        h.handle_public_pay_info(urllib.parse.urlparse(f"/api/public/pay-info?token={tok}"))
+        assert h.response_status == expect_status, f"Public pay-info returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    # 1. Valid signed token returns exact balance_due_paise & omits booking_notes / internal fields
+    info = api_get_public_pay_info(pub_token, expect_status=200)
+    assert info["gross_total_paise"] == 800000
+    assert info["paid_paise"] == 200000
+    assert info["balance_due_paise"] == 600000
+    assert "booking_notes" not in info
+    assert "created_by_user_id" not in info
+    assert "master_url" not in info
+
+    # 2. Tampered token is rejected (403)
+    api_get_public_pay_info(pub_token[:-3] + "xyz", expect_status=403)
+    api_post("/api/public/create-pay-order", {"token": "tampered.token"}, expect_status=403)
+
+    # 3. Mocked public Cashfree create-pay-order -> verify-order inserts into booking_payments & marks paid
+    os.environ["EVOSTUDIO_ALLOW_MOCK_PAY"] = "1"
+    os.environ["CASHFREE_APP_ID"] = ""
+    os.environ["CASHFREE_SECRET_KEY"] = ""
+    pub_order = api_post("/api/public/create-pay-order", {"token": pub_token}, expect_status=200)
+    assert pub_order["ok"] is True
+    assert pub_order["amount_inr"] == 6000
+    pub_verify = api_post(
+        "/api/payments/verify-order",
+        {"order_id": pub_order["order_id"], "token": pub_token},
+        expect_status=200,
+    )
+    assert pub_verify["ok"] is True
+    assert pub_verify["payment_status"] == "paid"
+
+    info_after = api_get_public_pay_info(pub_token, expect_status=200)
+    assert info_after["balance_due_paise"] == 0
+    assert info_after["payment_status"] == "paid"
+    led_after_pub = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    assert pub_bk_id not in {it["booking_id"] for it in led_after_pub["items"]}
 
     for k, v in saved_env.items():
         if v is None:
