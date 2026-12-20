@@ -66,6 +66,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_create_direct_booking(payload)
     elif endpoint == "/api/bookings/update-tracking":
         h.handle_update_booking_tracking(payload)
+    elif endpoint == "/api/bookings/record-reminder":
+        h.handle_record_payment_reminder(payload)
     elif endpoint == "/api/cart/checkout":
         h.handle_cart_checkout(payload)
     elif endpoint == "/api/bookings/status":
@@ -1535,6 +1537,108 @@ def run_tests():
     assert pmt_count_before == pmt_count_after, "Running migrate_db twice must not duplicate booking_payments!"
     assert pmt_sum_before == pmt_sum_after, "Running migrate_db twice must not double-count advances!"
     assert bk102_after == "released", "Running migrate_db twice must not reset tracking fields!"
+
+    # =========================================================================
+    # PENDING PAYMENTS LEDGER & 1-CLICK WHATSAPP REMINDERS VERIFICATION
+    # =========================================================================
+    import urllib.parse
+
+    def api_get_pending(studio_id=None, expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        q = f"?studio_id={studio_id}" if studio_id else ""
+        h.handle_studio_pending_payments(urllib.parse.urlparse(f"/api/studio/pending-payments{q}"))
+        assert h.response_status == expect_status, f"Pending payments returned {h.response_status}, expected {expect_status}: {h.response_data}"
+        return h.response_data
+
+    # 3. Cross-studio 403 & Creator 403 rejection
+    api_get_pending(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_get_pending(studio_id="stu-4", expect_status=403, token=creator1_token)
+
+    # 1. Exact integer-paise KPI math on stu-4 (excludes cancelled dir_bk_id & complimentary comp_bk)
+    # Create one fresh partially paid booking on stu-4 (gross 10000 INR, advance 2500 INR -> 7500 INR due)
+    ledger_date = (datetime.now() + timedelta(days=8)).strftime("%Y-%m-%d")
+    due_soon_date = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
+    pp_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Ledger Client",
+            "creator_phone": "9840055551",
+            "project_title": "Ledger Math Test",
+            "room_id": "rm-401",
+            "slot_date": ledger_date,
+            "slot_hours": [10],
+            "rate_mode": "package",
+            "negotiated_amount": 10000,
+            "advance_amount": 2500,
+            "advance_payment_method": "upi",
+            "payment_due_date": due_soon_date,
+            "idempotency_key": "test-ledger-adv-1",
+            "selected_date": ledger_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    pp_bk_id = pp_res["created_booking_id"]
+
+    led1 = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    s1 = led1["summary"]
+    item_ids_1 = {it["booking_id"] for it in led1["items"]}
+    # Cancelled (dir_bk_id) & Complimentary (comp_bk) must NOT be in pending items
+    assert dir_bk_id not in item_ids_1
+    assert comp_bk["id"] not in item_ids_1
+    # cred_bk (3000 INR overdue) + pp_bk_id (7500 INR due soon) -> 10500 INR = 1050000 paise (+ any seeded unpaid stu-4)
+    assert s1["overdue_paise"] >= 300000
+    assert s1["due_soon_paise"] >= 750000
+    assert s1["total_outstanding_paise"] >= 1050000
+    assert led1["items"][0]["days_overdue"] > 0, "Overdue bookings must sort first!"
+
+    # 2. Partial payment immediately reduces total_outstanding_paise and increases collected_this_month_paise
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": pp_bk_id,
+            "payment_amount": 2500,
+            "payment_method": "cash",
+            "idempotency_key": "test-ledger-pmt-2",
+            "selected_date": ledger_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    led2 = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    s2 = led2["summary"]
+    assert s2["total_outstanding_paise"] == s1["total_outstanding_paise"] - 250000
+    assert s2["collected_this_month_paise"] == s1["collected_this_month_paise"] + 250000
+
+    # 4. Reminder logging returns last_reminded_at & appears in ledger item
+    rem_res = api_post(
+        "/api/bookings/record-reminder",
+        {"booking_id": pp_bk_id, "channel": "whatsapp"},
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    assert rem_res.get("last_reminded_at")
+    led_after_rem = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    rem_item = next(it for it in led_after_rem["items"] if it["booking_id"] == pp_bk_id)
+    assert rem_item["last_reminded_at"] == rem_res["last_reminded_at"]
+
+    # Settle remaining 5000 INR -> booking removed from pending list
+    api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": pp_bk_id,
+            "payment_amount": 5000,
+            "payment_method": "upi",
+            "idempotency_key": "test-ledger-pmt-3",
+            "selected_date": ledger_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    led3 = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
+    assert pp_bk_id not in {it["booking_id"] for it in led3["items"]}
 
     for k, v in saved_env.items():
         if v is None:

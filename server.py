@@ -997,6 +997,18 @@ def migrate_db(cur):
         );
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS payment_reminders (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            channel TEXT NOT NULL DEFAULT 'whatsapp',
+            sent_by TEXT NOT NULL DEFAULT '',
+            sent_at TEXT NOT NULL
+        );
+        """
+    )
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1055,6 +1067,18 @@ def init_db():
                 payment_source TEXT NOT NULL,
                 idempotency_key TEXT UNIQUE,
                 created_at TEXT NOT NULL
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS payment_reminders (
+                id TEXT PRIMARY KEY,
+                booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                studio_id TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'whatsapp',
+                sent_by TEXT NOT NULL DEFAULT '',
+                sent_at TEXT NOT NULL
             );
             """
         )
@@ -1370,6 +1394,15 @@ def init_db():
             payment_source TEXT NOT NULL,
             idempotency_key TEXT UNIQUE,
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS payment_reminders (
+            id TEXT PRIMARY KEY,
+            booking_id TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            channel TEXT NOT NULL DEFAULT 'whatsapp',
+            sent_by TEXT NOT NULL DEFAULT '',
+            sent_at TEXT NOT NULL
         );
         """
     )
@@ -2877,6 +2910,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/evotrap/pick-folder":
                 self.handle_evotrap_pick_folder()
                 return
+            if parsed.path == "/api/studio/pending-payments":
+                self.handle_studio_pending_payments(parsed)
+                return
             return super().do_GET()
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
@@ -2916,6 +2952,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_create_direct_booking(payload)
             elif parsed.path == "/api/bookings/update-tracking":
                 self.handle_update_booking_tracking(payload)
+            elif parsed.path == "/api/bookings/record-reminder":
+                self.handle_record_payment_reminder(payload)
             elif parsed.path == "/api/cart/checkout":
                 self.handle_cart_checkout(payload)
             elif parsed.path == "/api/bookings/status":
@@ -4878,6 +4916,209 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         state["ok"] = True
         state["updated_booking_id"] = booking_id
         self._send_json(state, 200)
+
+    def handle_studio_pending_payments(self, parsed):
+        """Server-computed Pending Payments Ledger in integer paise with strict tenant isolation."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio ledger access denied."}, 403)
+                return
+
+        if not req_studio_id:
+            self._send_json({"ok": False, "error": "Missing studio_id."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        today_dt = datetime.strptime(today_str, "%Y-%m-%d")
+        seven_days_str = (today_dt + timedelta(days=7)).strftime("%Y-%m-%d")
+        month_prefix = today_str[:7]
+
+        bks = [
+            dict(r)
+            for r in cur.execute("SELECT * FROM bookings WHERE studio_id = ?", (req_studio_id,)).fetchall()
+        ]
+        pmts_by_bk = {}
+        collected_this_month_paise = 0
+        for pr in cur.execute(
+            """
+            SELECT bp.*
+            FROM booking_payments bp
+            JOIN bookings b ON b.id = bp.booking_id
+            WHERE b.studio_id = ?
+            ORDER BY bp.created_at ASC, bp.id ASC
+            """,
+            (req_studio_id,),
+        ).fetchall():
+            pd = dict(pr)
+            pmts_by_bk.setdefault(pd["booking_id"], []).append(pd)
+            if str(pd.get("created_at") or "")[:7] == month_prefix:
+                collected_this_month_paise += int(pd.get("amount_paise") or 0)
+
+        last_rem_map = {}
+        for rr in cur.execute(
+            "SELECT booking_id, sent_at FROM payment_reminders WHERE studio_id = ? ORDER BY sent_at ASC",
+            (req_studio_id,),
+        ).fetchall():
+            last_rem_map[rr["booking_id"]] = rr["sent_at"]
+
+        total_outstanding_paise = 0
+        overdue_paise = 0
+        due_soon_paise = 0
+        overdue_count = 0
+        unpaid_booking_count = 0
+        items = []
+
+        for bk in bks:
+            legacy_st = (bk.get("status") or "").lower()
+            sess_st = (bk.get("session_status") or "scheduled").lower()
+            rate_mode = (bk.get("rate_mode") or "hourly").lower()
+            if legacy_st in ("cancelled", "no_show") or sess_st == "cancelled" or rate_mode == "complimentary":
+                continue
+
+            pmt_rows = pmts_by_bk.get(bk["id"], [])
+            fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+            bal_paise = fin["remaining_paise"]
+            if bal_paise <= 0:
+                continue
+
+            total_outstanding_paise += bal_paise
+            unpaid_booking_count += 1
+
+            due_date = (bk.get("payment_due_date") or "").strip()
+            days_overdue = 0
+            if due_date:
+                try:
+                    due_dt = datetime.strptime(due_date[:10], "%Y-%m-%d")
+                    if due_date[:10] < today_str:
+                        days_overdue = (today_dt - due_dt).days
+                        overdue_paise += bal_paise
+                        overdue_count += 1
+                    elif due_date[:10] <= seven_days_str:
+                        due_soon_paise += bal_paise
+                except ValueError:
+                    pass
+
+            items.append(
+                {
+                    "booking_id": bk["id"],
+                    "booking_code": bk.get("booking_code") or "",
+                    "creator_name": bk.get("creator_name") or "",
+                    "creator_phone": bk.get("creator_phone") or "",
+                    "project_title": bk.get("creator_project") or "",
+                    "booking_source": bk.get("booking_source") or "marketplace",
+                    "room_name": bk.get("room_name") or "",
+                    "slot_date": bk.get("booking_date") or "",
+                    "payment_due_date": due_date,
+                    "gross_total_paise": fin["gross_paise"],
+                    "paid_paise": fin["paid_paise"],
+                    "balance_due_paise": bal_paise,
+                    "payment_status": fin["payment_status"],
+                    "days_overdue": days_overdue,
+                    "is_credit_booking": bool(bk.get("is_credit_booking", 0)),
+                    "last_reminded_at": last_rem_map.get(bk["id"]),
+                    "payments": pmt_rows,
+                }
+            )
+
+        items.sort(
+            key=lambda x: (
+                0 if x["days_overdue"] > 0 else 1,
+                -x["days_overdue"],
+                x["payment_due_date"] or "9999-99-99",
+                x["slot_date"] or "9999-99-99",
+            )
+        )
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "studio_id": req_studio_id,
+                "studio_name": studio["name"],
+                "summary": {
+                    "total_outstanding_paise": total_outstanding_paise,
+                    "overdue_paise": overdue_paise,
+                    "due_soon_paise": due_soon_paise,
+                    "collected_this_month_paise": collected_this_month_paise,
+                    "overdue_count": overdue_count,
+                    "unpaid_booking_count": unpaid_booking_count,
+                },
+                "items": items,
+            },
+            200,
+        )
+
+    def handle_record_payment_reminder(self, p):
+        """Log a WhatsApp/SMS payment reminder sent by studio staff."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        booking_id = (p.get("booking_id") or "").strip()
+        channel = (p.get("channel") or "whatsapp").strip().lower()
+        if not booking_id:
+            self._send_json({"ok": False, "error": "Missing booking_id."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk = cur.execute("SELECT id, studio_id FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking not found."}, 404)
+            return
+
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            b_sid = resolve_studio_id(bk["studio_id"])
+            if not u_sid or u_sid != b_sid:
+                conn.close()
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        rem_id = f"rem-{int(datetime.now().timestamp() * 1000) % 1000000}-{random.randint(100, 999)}"
+        cur.execute(
+            """
+            INSERT INTO payment_reminders (id, booking_id, studio_id, channel, sent_by, sent_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (rem_id, booking_id, bk["studio_id"], channel, user["id"], now_str),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "id": rem_id,
+                "booking_id": booking_id,
+                "last_reminded_at": now_str,
+            },
+            200,
+        )
 
     def handle_cart_checkout(self, p):
         """

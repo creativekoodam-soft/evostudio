@@ -17,7 +17,9 @@ let STUDIO_SIGNUP_MODE = false; // false = existing studio login by phone, true 
 let GENERATED_OTP = '482910';
 let SESSION_ROLE = null; // 'creator' | 'studio' | 'admin'
 let CURRENT_PAGE = 'explore';
-let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'invoices'
+let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'invoices'
+let PENDING_LEDGER_DATA = null;
+let PENDING_LEDGER_FILTER = 'all';
 let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
 let ACTIVE_STUDIO_ID = 'stu-1';
 let SHOWCASE_STUDIO_SLUG = null;
@@ -1813,6 +1815,9 @@ function navigateTo(page, slug = null) {
 
 function switchStudioSubtab(subtab) {
   STUDIO_SUBTAB = subtab;
+  if (subtab === 'pending') {
+    fetchPendingPaymentsLedger(false);
+  }
   navigateTo('studio-os');
 }
 
@@ -1893,6 +1898,9 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'bookings' ? 'active' : ''}" onclick="switchStudioSubtab('bookings')">
         ${t('nav_partner_bookings')}
       </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
+        Pending Payments
+      </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1913,6 +1921,10 @@ function renderHeaderNav() {
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'bookings' ? 'active' : ''}" onclick="switchStudioSubtab('bookings')">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           <span>${t('nav_partner_bookings')}</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          <span>Pending</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -4706,6 +4718,8 @@ function renderStudioOSPage() {
     ${
       STUDIO_SUBTAB === 'bookings'
         ? bookingsSectionHtml
+        : STUDIO_SUBTAB === 'pending'
+        ? renderPendingPaymentsSection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
         : `
@@ -6211,9 +6225,188 @@ async function updateBookingTracking(bookingId, patch) {
       return;
     }
     APP_STATE = data;
+    if (STUDIO_SUBTAB === 'pending') {
+      await fetchPendingPaymentsLedger(false);
+    }
     renderAll();
     showToast('Booking tracking updated!');
   } catch (err) {
     showToast(`Network error: ${err.message}`);
+  }
+}
+
+async function fetchPendingPaymentsLedger(shouldRender = true) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  try {
+    const res = await fetch(`/api/studio/pending-payments?studio_id=${encodeURIComponent(studio.id)}`);
+    if (!res.ok) return;
+    PENDING_LEDGER_DATA = await res.json();
+    if (shouldRender && CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending') {
+      renderStudioOSPage();
+    }
+  } catch (err) {
+    console.warn('Failed to fetch pending payments ledger:', err);
+  }
+}
+
+function setPendingLedgerFilter(filterKey) {
+  PENDING_LEDGER_FILTER = filterKey;
+  renderStudioOSPage();
+}
+
+function renderPendingPaymentsSection(studio) {
+  if (!PENDING_LEDGER_DATA || PENDING_LEDGER_DATA.studio_id !== studio.id) {
+    setTimeout(() => fetchPendingPaymentsLedger(true), 0);
+  }
+  const summary = PENDING_LEDGER_DATA?.summary || {
+    total_outstanding_paise: 0,
+    overdue_paise: 0,
+    due_soon_paise: 0,
+    collected_this_month_paise: 0,
+    overdue_count: 0,
+    unpaid_booking_count: 0,
+  };
+  const allItems = PENDING_LEDGER_DATA?.items || [];
+  const filtered = allItems.filter((it) => {
+    if (PENDING_LEDGER_FILTER === 'overdue') return it.days_overdue > 0 || it.payment_status === 'overdue';
+    if (PENDING_LEDGER_FILTER === 'partially_paid') return it.payment_status === 'partially_paid' || it.payment_status === 'advance_received';
+    if (PENDING_LEDGER_FILTER === 'credit') return Boolean(it.is_credit_booking);
+    return true;
+  });
+
+  const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const filters = [
+    { key: 'all', label: `All Pending (${allItems.length})` },
+    { key: 'overdue', label: `Overdue (${allItems.filter((i) => i.days_overdue > 0 || i.payment_status === 'overdue').length})` },
+    { key: 'partially_paid', label: 'Partially Paid' },
+    { key: 'credit', label: 'Credit Bookings' },
+  ];
+
+  return `
+    <div style="margin-bottom:18px;">
+      <div class="grid-4" style="margin-bottom:14px;">
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Total Outstanding</div>
+          <div class="mono-num" style="font-size:1.3rem; font-weight:800; color:var(--brand); margin-top:2px;">${fmtPaise(summary.total_outstanding_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Overdue (${summary.overdue_count || 0})</div>
+          <div class="mono-num" style="font-size:1.3rem; font-weight:800; color:#b91c1c; margin-top:2px;">${fmtPaise(summary.overdue_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Due Within 7 Days</div>
+          <div class="mono-num" style="font-size:1.3rem; font-weight:800; color:var(--gold); margin-top:2px;">${fmtPaise(summary.due_soon_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Collected This Month</div>
+          <div class="mono-num" style="font-size:1.3rem; font-weight:800; color:#047857; margin-top:2px;">${fmtPaise(summary.collected_this_month_paise)}</div>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <h2 style="font-size:0.96rem; font-weight:700;">Pending Payments Ledger</h2>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${filters
+              .map(
+                (f) => `<button type="button" class="btn ${PENDING_LEDGER_FILTER === f.key ? 'btn-emerald' : 'btn-ghost'}" style="padding:5px 10px; font-size:0.72rem;" onclick="setPendingLedgerFilter('${f.key}')">${f.label}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        ${
+          filtered.length === 0
+            ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No pending payments matching this filter.</p>`
+            : filtered
+                .map((it) => {
+                  const isOverdue = it.days_overdue > 0 || it.payment_status === 'overdue';
+                  return `
+                    <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
+                      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                        <div style="flex:1 1 240px;">
+                          <div style="font-weight:700; font-size:0.86rem; display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+                            <span>${escapeHtml(it.creator_name)} · ${escapeHtml(it.project_title)}</span>
+                            <span class="tag mono-num">#${escapeHtml(it.booking_code)}</span>
+                            <span class="tag" style="background:${it.booking_source === 'direct' ? '#dbeafe' : '#f1f5f9'}; color:${it.booking_source === 'direct' ? '#1d4ed8' : '#475569'}; font-weight:800; text-transform:uppercase;">${it.booking_source === 'direct' ? 'DIRECT' : 'MARKETPLACE'}</span>
+                            ${
+                              isOverdue
+                                ? `<span class="tag" style="background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800;">${it.days_overdue > 0 ? `${it.days_overdue} days overdue` : 'OVERDUE'}</span>`
+                                : it.payment_due_date
+                                ? `<span class="tag">Due: ${escapeHtml(it.payment_due_date)}</span>`
+                                : ''
+                            }
+                          </div>
+                          <div class="mono-num" style="font-size:0.74rem; color:var(--brand); font-weight:700; margin-top:4px;">
+                            Gross: ${fmtPaise(it.gross_total_paise)} · Paid: ${fmtPaise(it.paid_paise)} · Balance Due: ${fmtPaise(it.balance_due_paise)}
+                          </div>
+                          ${
+                            it.last_reminded_at
+                              ? `<div style="font-size:0.7rem; color:var(--text-secondary); margin-top:2px;">📲 Last reminded: ${escapeHtml(it.last_reminded_at)}</div>`
+                              : ''
+                          }
+                          ${
+                            (it.payments || []).length > 0
+                              ? `<details style="margin-top:4px; font-size:0.72rem;">
+                                  <summary style="cursor:pointer; color:#0369a1; font-weight:700;">💳 Payment History (${it.payments.length})</summary>
+                                  <div style="margin-top:4px; padding:6px 8px; background:#f8fafc; border-radius:6px; border:1px solid #e2e8f0;">
+                                    ${it.payments
+                                      .map(
+                                        (pm) => `<div style="display:flex; justify-content:space-between; padding:2px 0; border-bottom:1px dashed #e2e8f0;">
+                                          <span><strong>₹${(Number(pm.amount_paise || 0) / 100).toLocaleString('en-IN')}</strong> · ${escapeHtml(String(pm.payment_method || '').toUpperCase())}</span>
+                                          <span style="color:var(--text-secondary);">${escapeHtml(pm.created_at || '')}</span>
+                                        </div>`
+                                      )
+                                      .join('')}
+                                  </div>
+                                </details>`
+                              : ''
+                          }
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                          <button type="button" class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openRecordPaymentModal('${it.booking_id}')">💳 Record Payment</button>
+                          <button type="button" class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="sendWhatsAppPaymentReminder('${it.booking_id}')">📲 WhatsApp Reminder</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+}
+
+async function sendWhatsAppPaymentReminder(bookingId) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  const item = (PENDING_LEDGER_DATA?.items || []).find((i) => i.booking_id === bookingId);
+  if (!item || !studio) return;
+
+  const digits = String(item.creator_phone || '').replace(/\D/g, '');
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const balInr = Math.round(Number(item.balance_due_paise || 0) / 100).toLocaleString('en-IN');
+  const duePart = item.payment_due_date ? `\nDue Date: ${item.payment_due_date}` : '';
+  const isTa = typeof APP_LANG !== 'undefined' && APP_LANG === 'ta';
+  const msg = isTa
+    ? `வணக்கம் ${item.creator_name},\n\n${studio.name} சார்பாக நினைவூட்டல்:\nதிட்டம்: ${item.project_title}\nபதிவு எண்: #${item.booking_code}\nநிலுவைத் தொகை: ₹${balInr}${duePart}\n\nதயவுசெய்து நிலுவைத் தொகையை விரைவில் செலுத்தவும். நன்றி!`
+    : `Hi ${item.creator_name},\n\nGentle payment reminder from ${studio.name}:\nProject: ${item.project_title}\nBooking: #${item.booking_code}\nBalance Due: ₹${balInr}${duePart}\n\nPlease settle the balance at your convenience. Thank you!`;
+
+  window.open(`https://wa.me/91${phone10}?text=${encodeURIComponent(msg)}`, '_blank');
+
+  try {
+    const res = await fetch('/api/bookings/record-reminder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ booking_id: bookingId, channel: 'whatsapp' }),
+    });
+    const data = await res.json();
+    if (res.ok && data.last_reminded_at) {
+      item.last_reminded_at = data.last_reminded_at;
+      renderStudioOSPage();
+      showToast('WhatsApp reminder logged!');
+    }
+  } catch (err) {
+    console.warn('Reminder log failed:', err);
   }
 }

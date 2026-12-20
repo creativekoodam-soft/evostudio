@@ -357,6 +357,16 @@ CREATE TABLE IF NOT EXISTS booking_payments (
   created_at TEXT NOT NULL
 );
 
+-- 15. PAYMENT REMINDERS LOG
+CREATE TABLE IF NOT EXISTS payment_reminders (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+  studio_id TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'whatsapp',
+  sent_by TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL
+);
+
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())
 DO $$ BEGIN
   IF EXISTS (
