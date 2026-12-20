@@ -5863,6 +5863,7 @@ function openDirectBookingModal(studioId, preselectedDate) {
   if (!studio) return;
   const rooms = studio.rooms || [];
   const engineers = (APP_STATE.engineers || []).filter((e) => e.studio_id === studio.id);
+  const shiftPresets = APP_STATE.shift_presets || [];
   const dateVal = preselectedDate || APP_STATE.selected_date || new Date().toISOString().slice(0, 10);
   const defaultRate = rooms[0] ? Number(rooms[0].hourly_rate || 1500) : 1500;
 
@@ -5870,7 +5871,7 @@ function openDirectBookingModal(studioId, preselectedDate) {
     .map((hr) => {
       const disp = `${hr <= 12 ? hr : hr - 12}${hr < 12 ? 'AM' : 'PM'}`;
       return `<label style="display:inline-flex; align-items:center; gap:4px; font-size:0.74rem; padding:4px 8px; border:1px solid var(--border); border-radius:6px; cursor:pointer; background:#fff;">
-        <input type="checkbox" class="db-hour-cb" value="${hr}" ${hr === 10 ? 'checked' : ''} onchange="_recalcDirectBookingRate('${studio.id}')"/>
+        <input type="checkbox" class="db-hour-cb" value="${hr}" ${hr === 10 ? 'checked' : ''} onchange="_onDirectHoursChanged('${studio.id}')"/>
         <span>${disp}</span>
       </label>`;
     })
@@ -5878,29 +5879,30 @@ function openDirectBookingModal(studioId, preselectedDate) {
 
   const bodyHtml = `
     <div style="display:grid; gap:10px;">
+      <div id="dbInlineError" style="display:none; padding:8px 10px; border-radius:8px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; font-size:0.76rem; font-weight:700;"></div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Client Name *</label>
+          <label style="font-size:0.74rem; font-weight:700;">1. Client Name *</label>
           <input id="dbCreatorName" class="field" placeholder="e.g. Mani Ratnam" />
         </div>
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Client Mobile *</label>
-          <input id="dbCreatorPhone" class="field" placeholder="e.g. 9840012345" />
+          <label style="font-size:0.74rem; font-weight:700;">2. Mobile Number * (10-digit)</label>
+          <input id="dbCreatorPhone" type="tel" maxlength="14" class="field" placeholder="e.g. 9840012345" />
         </div>
       </div>
       <div>
-        <label style="font-size:0.74rem; font-weight:700;">Project Title *</label>
+        <label style="font-size:0.74rem; font-weight:700;">3. Project / Film Title *</label>
         <input id="dbProjectTitle" class="field" placeholder="e.g. Thug Life Trailer Mix" />
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Room *</label>
+          <label style="font-size:0.74rem; font-weight:700;">4. Room *</label>
           <select id="dbRoomId" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
-            ${rooms.map((r) => `<option value="${r.id}" data-rate="${r.hourly_rate}">${escapeHtml(r.name)} (₹${Number(r.hourly_rate).toLocaleString('en-IN')}/hr)</option>`).join('')}
+            ${rooms.map((r) => `<option value="${r.id}" data-rate="${r.hourly_rate}" data-half="${r.half_day_rate}" data-full="${r.full_day_rate}" data-overnight="${r.overnight_rate || r.full_day_rate}">${escapeHtml(r.name)} (₹${Number(r.hourly_rate).toLocaleString('en-IN')}/hr)</option>`).join('')}
           </select>
         </div>
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Engineer (Optional)</label>
+          <label style="font-size:0.74rem; font-weight:700;">5. Engineer (Optional)</label>
           <select id="dbEngineerId" class="select-field">
             <option value="">No Engineer Assigned</option>
             ${engineers.map((e) => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('')}
@@ -5909,91 +5911,177 @@ function openDirectBookingModal(studioId, preselectedDate) {
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Session Date *</label>
+          <label style="font-size:0.74rem; font-weight:700;">6. Session Date *</label>
           <input id="dbSlotDate" type="date" class="field" value="${dateVal}" />
         </div>
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Rate Mode</label>
-          <select id="dbRateMode" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
-            <option value="hourly">Hourly</option>
-            <option value="package">Package / Flat</option>
-            <option value="complimentary">Complimentary (₹0)</option>
+          <label style="font-size:0.74rem; font-weight:700;">7a. Shift Preset (Optional)</label>
+          <select id="dbShiftId" class="select-field" onchange="_onDirectShiftChanged('${studio.id}')">
+            <option value="">Custom Hourly Slots</option>
+            ${shiftPresets.map((sp) => `<option value="${sp.id}" data-hours="${(sp.hours || []).join(',')}" data-label="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</option>`).join('')}
           </select>
         </div>
       </div>
       <div>
-        <label style="font-size:0.74rem; font-weight:700; display:block; margin-bottom:4px;">Select Slot Hours *</label>
+        <label style="font-size:0.74rem; font-weight:700; display:block; margin-bottom:4px;">7b. Slot Hours *</label>
         <div style="display:flex; flex-wrap:wrap; gap:6px;">${hourCheckboxes}</div>
       </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; align-items:end;">
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Negotiated Subtotal (₹)</label>
-          <input id="dbNegotiatedAmount" type="number" min="0" class="field" value="${defaultRate}" />
-        </div>
-        <div>
-          <label style="font-size:0.74rem; font-weight:700;">Advance Received (₹, 0+)</label>
-          <input id="dbAdvanceAmount" type="number" min="0" class="field" value="0" />
-        </div>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div>
-          <label style="font-size:0.74rem; font-weight:700;">Payment Method</label>
-          <select id="dbPaymentMethod" class="select-field">
-            <option value="cash">Cash</option>
-            <option value="upi">UPI</option>
-            <option value="bank_transfer">Bank Transfer</option>
-            <option value="credit">Credit / Pay Later</option>
+          <label style="font-size:0.74rem; font-weight:700;">8. Rate Mode</label>
+          <select id="dbRateMode" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
+            <option value="hourly">Hourly</option>
+            <option value="package">Package</option>
             <option value="complimentary">Complimentary</option>
           </select>
         </div>
+        <div id="dbLiveTotalBox" style="padding:8px 10px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); font-size:0.8rem; font-weight:800; color:var(--brand);">
+          Total Preview: ₹${defaultRate.toLocaleString('en-IN')}
+        </div>
+      </div>
+      <div id="dbNegotiatedBox" style="display:none;">
+        <label style="font-size:0.74rem; font-weight:700;">Negotiated Package Amount (₹) *</label>
+        <input id="dbNegotiatedAmount" type="number" min="0" class="field" value="${defaultRate}" oninput="_recalcDirectBookingRate('${studio.id}')" />
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
-          <label style="font-size:0.74rem; font-weight:700;">Payment Due Date (Optional)</label>
+          <label style="font-size:0.74rem; font-weight:700;">9a. Advance Received (₹)</label>
+          <input id="dbAdvanceAmount" type="number" min="0" class="field" value="0" oninput="_recalcDirectBookingRate('${studio.id}')" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">9b. Payment Method</label>
+          <select id="dbPaymentMethod" class="select-field" onchange="_onDirectPayMethodChanged()">
+            <option value="cash">Cash</option>
+            <option value="upi">UPI</option>
+            <option value="bank_transfer">Bank Transfer</option>
+            <option value="credit">Credit</option>
+            <option value="complimentary">Complimentary</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; align-items:center;">
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.76rem; font-weight:700; cursor:pointer;">
+          <input id="dbIsCredit" type="checkbox" onchange="_recalcDirectBookingRate('${studio.id}')" />
+          <span>10. Credit Booking</span>
+        </label>
+        <div id="dbDueDateBox">
+          <label style="font-size:0.74rem; font-weight:700;">Payment Due Date</label>
           <input id="dbDueDate" type="date" class="field" />
         </div>
       </div>
-      <label style="display:flex; align-items:center; gap:6px; font-size:0.76rem; font-weight:700; cursor:pointer;">
-        <input id="dbIsCredit" type="checkbox" />
-        <span>Credit Booking (Deliver now, collect payment later)</span>
-      </label>
       <div>
-        <label style="font-size:0.74rem; font-weight:700;">Internal Staff Notes (Hidden from Creator)</label>
-        <textarea id="dbNotes" class="field" rows="2" placeholder="Internal call-sheet or payment remarks..."></textarea>
+        <label style="font-size:0.74rem; font-weight:700;">11. Internal Studio Notes <span style="color:var(--text-secondary); font-weight:500;">(Internal only — hidden from client)</span></label>
+        <textarea id="dbNotes" class="field" rows="2" placeholder="Internal only — hidden from client..."></textarea>
       </div>
       <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
         <button type="button" class="btn btn-ghost" onclick="closeModal('directBookingModal')">Cancel</button>
-        <button type="button" class="btn btn-emerald" onclick="submitDirectBooking('${studio.id}')">Save Direct Booking →</button>
+        <button type="button" id="dbSubmitBtn" class="btn btn-emerald" onclick="submitDirectBooking('${studio.id}')">Save Direct Booking →</button>
       </div>
     </div>
   `;
   _ensureDynamicModal('directBookingModal', '⚡ Add Direct Booking (0% Commission)', bodyHtml);
+  _recalcDirectBookingRate(studio.id);
+}
+
+function _onDirectShiftChanged(studioId) {
+  const shiftSel = document.getElementById('dbShiftId');
+  const opt = shiftSel?.options[shiftSel.selectedIndex];
+  const hrsStr = opt?.getAttribute('data-hours') || '';
+  if (hrsStr) {
+    const shiftHrs = hrsStr.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+    document.querySelectorAll('.db-hour-cb').forEach((cb) => {
+      cb.checked = shiftHrs.includes(Number(cb.value));
+    });
+  }
+  _recalcDirectBookingRate(studioId);
+}
+
+function _onDirectHoursChanged(studioId) {
+  const shiftSel = document.getElementById('dbShiftId');
+  if (shiftSel) shiftSel.value = '';
+  _recalcDirectBookingRate(studioId);
+}
+
+function _onDirectPayMethodChanged() {
+  const pm = document.getElementById('dbPaymentMethod')?.value || 'cash';
+  const creditCb = document.getElementById('dbIsCredit');
+  if (pm === 'credit' && creditCb) {
+    creditCb.checked = true;
+  }
 }
 
 function _recalcDirectBookingRate(studioId) {
   const rateMode = document.getElementById('dbRateMode')?.value || 'hourly';
+  const negBox = document.getElementById('dbNegotiatedBox');
   const amtEl = document.getElementById('dbNegotiatedAmount');
   const advEl = document.getElementById('dbAdvanceAmount');
-  if (!amtEl) return;
+  const pmEl = document.getElementById('dbPaymentMethod');
+  const liveBox = document.getElementById('dbLiveTotalBox');
+  const dueBox = document.getElementById('dbDueDateBox');
+  const isCredit = Boolean(document.getElementById('dbIsCredit')?.checked);
+
+  if (negBox) negBox.style.display = rateMode === 'package' ? 'block' : 'none';
+
+  let total = 0;
   if (rateMode === 'complimentary') {
-    amtEl.value = 0;
+    total = 0;
+    if (amtEl) amtEl.value = 0;
     if (advEl) advEl.value = 0;
-    return;
-  }
-  if (rateMode === 'hourly') {
+    if (pmEl) pmEl.value = 'complimentary';
+  } else if (rateMode === 'package') {
+    total = Math.max(0, Number(amtEl?.value || 0));
+  } else {
     const roomSel = document.getElementById('dbRoomId');
     const opt = roomSel?.options[roomSel.selectedIndex];
-    const hrRate = Number(opt?.getAttribute('data-rate') || 1500);
-    const hrs = document.querySelectorAll('.db-hour-cb:checked').length || 1;
-    amtEl.value = hrRate * hrs;
+    const shiftId = document.getElementById('dbShiftId')?.value || '';
+    if (shiftId) {
+      if (shiftId === 'overnight') total = Number(opt?.getAttribute('data-overnight') || 0);
+      else if (shiftId === 'fullday') total = Number(opt?.getAttribute('data-full') || 0);
+      else total = Number(opt?.getAttribute('data-half') || 0);
+    } else {
+      const hrRate = Number(opt?.getAttribute('data-rate') || 1500);
+      const hrs = document.querySelectorAll('.db-hour-cb:checked').length || 0;
+      total = hrRate * hrs;
+    }
+    if (amtEl) amtEl.value = total;
+  }
+
+  if (liveBox) {
+    liveBox.textContent =
+      rateMode === 'complimentary'
+        ? 'Total Preview: ₹0 (Complimentary)'
+        : `Total Preview: ₹${total.toLocaleString('en-IN')}`;
+  }
+  const adv = Math.max(0, Number(advEl?.value || 0));
+  if (dueBox) {
+    const showDue = rateMode !== 'complimentary' && (isCredit || adv < total);
+    dueBox.style.opacity = showDue ? '1' : '0.45';
   }
 }
 
 async function submitDirectBooking(studioId) {
+  const errEl = document.getElementById('dbInlineError');
+  const showErr = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.style.display = 'block';
+    } else {
+      showToast(msg);
+    }
+  };
+  if (errEl) errEl.style.display = 'none';
+
   const creator_name = (document.getElementById('dbCreatorName')?.value || '').trim();
-  const creator_phone = (document.getElementById('dbCreatorPhone')?.value || '').trim();
-  const project_title = (document.getElementById('dbProjectTitle')?.value || '').trim() || 'Direct Studio Session';
+  const rawPhone = (document.getElementById('dbCreatorPhone')?.value || '').replace(/\D/g, '');
+  const creator_phone = rawPhone.length > 10 && rawPhone.startsWith('91') ? rawPhone.slice(-10) : rawPhone;
+  const project_title = (document.getElementById('dbProjectTitle')?.value || '').trim();
   const room_id = document.getElementById('dbRoomId')?.value || '';
   const engineer_id = document.getElementById('dbEngineerId')?.value || '';
   const slot_date = document.getElementById('dbSlotDate')?.value || '';
+  const shiftSel = document.getElementById('dbShiftId');
+  const shift_id = shiftSel?.value || null;
+  const shift_label = shift_id ? (shiftSel.options[shiftSel.selectedIndex]?.getAttribute('data-label') || null) : null;
+  const session_mode = shift_id ? 'shift' : 'hourly';
   const rate_mode = document.getElementById('dbRateMode')?.value || 'hourly';
   const negotiated_amount = Number(document.getElementById('dbNegotiatedAmount')?.value || 0);
   const advance_amount = Number(document.getElementById('dbAdvanceAmount')?.value || 0);
@@ -6001,12 +6089,18 @@ async function submitDirectBooking(studioId) {
   const payment_due_date = document.getElementById('dbDueDate')?.value || '';
   const is_credit_booking = Boolean(document.getElementById('dbIsCredit')?.checked);
   const booking_notes = (document.getElementById('dbNotes')?.value || '').trim();
-  const slot_hours = Array.from(document.querySelectorAll('.db-hour-cb:checked')).map((el) => Number(el.value));
-
-  if (!creator_name || !creator_phone || !room_id || !slot_date || slot_hours.length === 0) {
-    showToast('Please fill client name, mobile, room, date, and at least one slot hour.');
-    return;
+  let slot_hours = Array.from(document.querySelectorAll('.db-hour-cb:checked')).map((el) => Number(el.value));
+  if (shift_id && slot_hours.length === 0) {
+    const hrsStr = shiftSel.options[shiftSel.selectedIndex]?.getAttribute('data-hours') || '';
+    if (hrsStr) slot_hours = hrsStr.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
   }
+
+  if (!creator_name) return showErr('Client Name is required.');
+  if (!/^[6-9]\d{9}$/.test(creator_phone)) return showErr('Enter a valid 10-digit Indian mobile number.');
+  if (!project_title) return showErr('Project / Film Title is required.');
+  if (!room_id) return showErr('Room selection is required.');
+  if (!slot_date) return showErr('Session Date is required.');
+  if (slot_hours.length === 0 && !shift_id) return showErr('Select at least one Slot Hour or Shift.');
 
   try {
     const res = await fetch('/api/bookings/create-direct', {
@@ -6021,6 +6115,9 @@ async function submitDirectBooking(studioId) {
         engineer_id: engineer_id || null,
         slot_date,
         slot_hours,
+        session_mode,
+        shift_id,
+        shift_label,
         rate_mode,
         negotiated_amount,
         advance_amount,
@@ -6034,15 +6131,14 @@ async function submitDirectBooking(studioId) {
     });
     const data = await res.json();
     if (!res.ok) {
-      showToast(data.error || 'Failed to create direct booking.');
-      return;
+      return showErr(data.error || 'Failed to create direct booking.');
     }
     APP_STATE = data;
     closeModal('directBookingModal');
     renderAll();
     showToast(`Direct booking #${data.created_booking_code || ''} added!`);
   } catch (err) {
-    showToast(`Network error: ${err.message}`);
+    showErr(`Network error: ${err.message}`);
   }
 }
 
