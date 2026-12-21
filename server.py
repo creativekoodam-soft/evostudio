@@ -1046,6 +1046,23 @@ def migrate_db(cur):
         );
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS studio_customers (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            phone_10 TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            company_name TEXT NOT NULL DEFAULT '',
+            gstin TEXT NOT NULL DEFAULT '',
+            credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+            default_payment_terms_days INTEGER NOT NULL DEFAULT 0,
+            internal_notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            UNIQUE (studio_id, phone_10)
+        );
+        """
+    )
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1116,6 +1133,23 @@ def init_db():
                 channel TEXT NOT NULL DEFAULT 'whatsapp',
                 sent_by TEXT NOT NULL DEFAULT '',
                 sent_at TEXT NOT NULL
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS studio_customers (
+                id TEXT PRIMARY KEY,
+                studio_id TEXT NOT NULL,
+                phone_10 TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                company_name TEXT NOT NULL DEFAULT '',
+                gstin TEXT NOT NULL DEFAULT '',
+                credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+                default_payment_terms_days INTEGER NOT NULL DEFAULT 0,
+                internal_notes TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                UNIQUE (studio_id, phone_10)
             );
             """
         )
@@ -1440,6 +1474,20 @@ def init_db():
             channel TEXT NOT NULL DEFAULT 'whatsapp',
             sent_by TEXT NOT NULL DEFAULT '',
             sent_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS studio_customers (
+            id TEXT PRIMARY KEY,
+            studio_id TEXT NOT NULL,
+            phone_10 TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            company_name TEXT NOT NULL DEFAULT '',
+            gstin TEXT NOT NULL DEFAULT '',
+            credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+            default_payment_terms_days INTEGER NOT NULL DEFAULT 0,
+            internal_notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            UNIQUE (studio_id, phone_10)
         );
         """
     )
@@ -2950,6 +2998,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/studio/pending-payments":
                 self.handle_studio_pending_payments(parsed)
                 return
+            if parsed.path == "/api/studio/customers":
+                self.handle_studio_customers(parsed)
+                return
+            if parsed.path == "/api/studio/customer-detail":
+                self.handle_studio_customer_detail(parsed)
+                return
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
                 return
@@ -2994,6 +3048,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_update_booking_tracking(payload)
             elif parsed.path == "/api/bookings/record-reminder":
                 self.handle_record_payment_reminder(payload)
+            elif parsed.path == "/api/studio/customers/update":
+                self.handle_studio_customers_update(payload)
             elif parsed.path == "/api/public/create-pay-order":
                 self.handle_public_create_pay_order(payload)
             elif parsed.path == "/api/cart/checkout":
@@ -5225,6 +5281,372 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             },
             200,
         )
+
+    def _build_studio_customers_data(self, cur, studio_id):
+        """Aggregate non-cancelled bookings by 10-digit phone and join studio_customers metadata."""
+        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            return None, None
+        is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
+        today_str = datetime.now().strftime("%Y-%m-%d")
+
+        meta_by_phone = {}
+        for mr in cur.execute("SELECT * FROM studio_customers WHERE studio_id = ?", (studio_id,)).fetchall():
+            md = dict(mr)
+            meta_by_phone[md["phone_10"]] = md
+
+        pmts_by_bk = {}
+        for pr in cur.execute(
+            """
+            SELECT bp.*
+            FROM booking_payments bp
+            JOIN bookings b ON b.id = bp.booking_id
+            WHERE b.studio_id = ?
+            ORDER BY bp.created_at ASC, bp.id ASC
+            """,
+            (studio_id,),
+        ).fetchall():
+            pd = dict(pr)
+            pmts_by_bk.setdefault(pd["booking_id"], []).append(pd)
+
+        customers = {}
+        bks = [
+            dict(r)
+            for r in cur.execute(
+                "SELECT * FROM bookings WHERE studio_id = ? ORDER BY booking_date DESC, created_at DESC",
+                (studio_id,),
+            ).fetchall()
+        ]
+
+        for bk in bks:
+            legacy_st = (bk.get("status") or "").lower()
+            sess_st = (bk.get("session_status") or "scheduled").lower()
+            if legacy_st in ("cancelled", "no_show") or sess_st == "cancelled":
+                continue
+
+            phone_10 = normalize_phone(bk.get("creator_phone") or "")
+            if not phone_10:
+                continue
+
+            pmt_rows = pmts_by_bk.get(bk["id"], [])
+            fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+            due_date = (bk.get("payment_due_date") or "").strip()
+            is_overdue = bool(fin["remaining_paise"] > 0 and due_date and due_date[:10] < today_str)
+
+            cust = customers.get(phone_10)
+            if not cust:
+                meta = meta_by_phone.get(phone_10, {})
+                cust = {
+                    "phone_10": phone_10,
+                    "display_name": meta.get("display_name") or bk.get("creator_name") or "",
+                    "company_name": meta.get("company_name") or "",
+                    "gstin": meta.get("gstin") or "",
+                    "credit_limit_paise": int(meta.get("credit_limit_paise") or 0),
+                    "default_payment_terms_days": int(meta.get("default_payment_terms_days") or 0),
+                    "internal_notes": meta.get("internal_notes") or "",
+                    "total_bookings": 0,
+                    "direct_bookings": 0,
+                    "marketplace_bookings": 0,
+                    "total_billed_paise": 0,
+                    "total_paid_paise": 0,
+                    "outstanding_paise": 0,
+                    "overdue_paise": 0,
+                    "last_session_date": "",
+                    "over_credit_limit": False,
+                    "projects": [],
+                    "bookings": [],
+                    "payments": [],
+                }
+                customers[phone_10] = cust
+
+            if not cust["display_name"] and bk.get("creator_name"):
+                cust["display_name"] = bk["creator_name"]
+
+            src = (bk.get("booking_source") or "marketplace").lower()
+            cust["total_bookings"] += 1
+            if src == "direct":
+                cust["direct_bookings"] += 1
+            else:
+                cust["marketplace_bookings"] += 1
+
+            cust["total_billed_paise"] += fin["gross_paise"]
+            cust["total_paid_paise"] += fin["paid_paise"]
+            cust["outstanding_paise"] += fin["remaining_paise"]
+            if is_overdue:
+                cust["overdue_paise"] += fin["remaining_paise"]
+
+            bdate = bk.get("booking_date") or ""
+            if bdate and bdate > cust["last_session_date"]:
+                cust["last_session_date"] = bdate
+
+            proj = bk.get("creator_project") or ""
+            if proj and proj not in cust["projects"]:
+                cust["projects"].append(proj)
+
+            cust["bookings"].append(
+                {
+                    "id": bk["id"],
+                    "booking_code": bk.get("booking_code") or "",
+                    "project_title": proj,
+                    "room_name": bk.get("room_name") or "",
+                    "slot_date": bdate,
+                    "booking_source": src,
+                    "session_status": sess_st,
+                    "payment_status": fin["payment_status"],
+                    "gross_total_paise": fin["gross_paise"],
+                    "paid_paise": fin["paid_paise"],
+                    "balance_due_paise": fin["remaining_paise"],
+                    "payment_due_date": due_date,
+                }
+            )
+            for pm in pmt_rows:
+                cust["payments"].append(
+                    {
+                        **pm,
+                        "booking_code": bk.get("booking_code") or "",
+                    }
+                )
+
+        # Include studio_customers rows with 0 active bookings too
+        for phone_10, meta in meta_by_phone.items():
+            if phone_10 not in customers:
+                customers[phone_10] = {
+                    "phone_10": phone_10,
+                    "display_name": meta.get("display_name") or "",
+                    "company_name": meta.get("company_name") or "",
+                    "gstin": meta.get("gstin") or "",
+                    "credit_limit_paise": int(meta.get("credit_limit_paise") or 0),
+                    "default_payment_terms_days": int(meta.get("default_payment_terms_days") or 0),
+                    "internal_notes": meta.get("internal_notes") or "",
+                    "total_bookings": 0,
+                    "direct_bookings": 0,
+                    "marketplace_bookings": 0,
+                    "total_billed_paise": 0,
+                    "total_paid_paise": 0,
+                    "outstanding_paise": 0,
+                    "overdue_paise": 0,
+                    "last_session_date": "",
+                    "over_credit_limit": False,
+                    "projects": [],
+                    "bookings": [],
+                    "payments": [],
+                }
+
+        for cust in customers.values():
+            lim = cust["credit_limit_paise"]
+            cust["over_credit_limit"] = bool(lim > 0 and cust["outstanding_paise"] > lim)
+            cust["payments"].sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+
+        return studio, customers
+
+    def handle_studio_customers(self, parsed):
+        """GET /api/studio/customers — Customer Directory with credit & payment metrics."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        if not req_studio_id:
+            self._send_json({"ok": False, "error": "Missing studio_id."}, 400)
+            return
+
+        q = (qs.get("q", [""])[0] or "").strip().lower()
+        filt = (qs.get("filter", ["all"])[0] or "all").strip().lower()
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio, customers_map = self._build_studio_customers_data(cur, req_studio_id)
+        conn.close()
+        if not studio:
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        items = []
+        for cust in customers_map.values():
+            if q:
+                hay = " ".join(
+                    [
+                        cust["display_name"],
+                        cust["phone_10"],
+                        cust["company_name"],
+                        cust["gstin"],
+                        " ".join(cust["projects"]),
+                    ]
+                ).lower()
+                if q not in hay:
+                    continue
+            if filt == "with_balance" and cust["outstanding_paise"] <= 0:
+                continue
+            if filt == "overdue" and cust["overdue_paise"] <= 0:
+                continue
+            if filt == "repeat" and cust["total_bookings"] < 2:
+                continue
+
+            summary_item = {k: v for k, v in cust.items() if k not in ("bookings", "payments", "projects")}
+            items.append(summary_item)
+
+        items.sort(
+            key=lambda x: (
+                0 if x["overdue_paise"] > 0 else 1,
+                -x["outstanding_paise"],
+                -x["total_billed_paise"],
+            )
+        )
+        self._send_json({"ok": True, "studio_id": req_studio_id, "customers": items}, 200)
+
+    def handle_studio_customer_detail(self, parsed):
+        """GET /api/studio/customer-detail?phone=<phone> — Full profile, bookings & payments timeline."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        phone_10 = normalize_phone(qs.get("phone", [""])[0] or "")
+        if not phone_10:
+            self._send_json({"ok": False, "error": "Missing or invalid phone parameter."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio, customers_map = self._build_studio_customers_data(cur, req_studio_id)
+        conn.close()
+        if not studio:
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        cust = customers_map.get(phone_10)
+        if not cust:
+            self._send_json({"ok": False, "error": "Customer not found for this studio."}, 404)
+            return
+
+        self._send_json({"ok": True, "studio_id": req_studio_id, "customer": cust}, 200)
+
+    def handle_studio_customers_update(self, p):
+        """POST /api/studio/customers/update — Save customer CRM metadata (Owner-only for credit limit/terms)."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        phone_10 = normalize_phone(p.get("phone") or p.get("phone_10") or "")
+        if len(phone_10) < 10:
+            self._send_json({"ok": False, "error": "Valid 10-digit phone number is required."}, 400)
+            return
+
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
+        if ("credit_limit_paise" in p or "default_payment_terms_days" in p) and not is_owner:
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can modify credit limit or payment terms."}, 403)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        existing = cur.execute(
+            "SELECT * FROM studio_customers WHERE studio_id = ? AND phone_10 = ?",
+            (studio_id, phone_10),
+        ).fetchone()
+        ex = dict(existing) if existing else {}
+
+        display_name = str(p.get("display_name") if p.get("display_name") is not None else ex.get("display_name", "")).strip()
+        company_name = str(p.get("company_name") if p.get("company_name") is not None else ex.get("company_name", "")).strip()
+        gstin = str(p.get("gstin") if p.get("gstin") is not None else ex.get("gstin", "")).strip().upper()
+        internal_notes = str(p.get("internal_notes") if p.get("internal_notes") is not None else ex.get("internal_notes", "")).strip()
+        credit_limit_paise = (
+            max(0, int(p["credit_limit_paise"]))
+            if "credit_limit_paise" in p and p["credit_limit_paise"] is not None
+            else int(ex.get("credit_limit_paise") or 0)
+        )
+        default_terms = (
+            max(0, int(p["default_payment_terms_days"]))
+            if "default_payment_terms_days" in p and p["default_payment_terms_days"] is not None
+            else int(ex.get("default_payment_terms_days") or 0)
+        )
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        if existing:
+            cur.execute(
+                """
+                UPDATE studio_customers
+                SET display_name = ?,
+                    company_name = ?,
+                    gstin = ?,
+                    credit_limit_paise = ?,
+                    default_payment_terms_days = ?,
+                    internal_notes = ?,
+                    updated_at = ?
+                WHERE studio_id = ? AND phone_10 = ?
+                """,
+                (
+                    display_name,
+                    company_name,
+                    gstin,
+                    credit_limit_paise,
+                    default_terms,
+                    internal_notes,
+                    now_str,
+                    studio_id,
+                    phone_10,
+                ),
+            )
+            cust_id = ex["id"]
+        else:
+            cust_id = f"cust-{studio_id}-{phone_10}"
+            cur.execute(
+                """
+                INSERT INTO studio_customers (
+                    id, studio_id, phone_10, display_name, company_name, gstin,
+                    credit_limit_paise, default_payment_terms_days, internal_notes, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cust_id,
+                    studio_id,
+                    phone_10,
+                    display_name,
+                    company_name,
+                    gstin,
+                    credit_limit_paise,
+                    default_terms,
+                    internal_notes,
+                    now_str,
+                ),
+            )
+
+        conn.commit()
+        _, customers_map = self._build_studio_customers_data(cur, studio_id)
+        conn.close()
+        self._send_json({"ok": True, "customer": customers_map.get(phone_10)}, 200)
 
     def handle_public_pay_info(self, parsed):
         """Public signed-token endpoint returning minimal client-safe payment info."""

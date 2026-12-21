@@ -68,6 +68,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_update_booking_tracking(payload)
     elif endpoint == "/api/bookings/record-reminder":
         h.handle_record_payment_reminder(payload)
+    elif endpoint == "/api/studio/customers/update":
+        h.handle_studio_customers_update(payload)
     elif endpoint == "/api/public/create-pay-order":
         h.handle_public_create_pay_order(payload)
     elif endpoint == "/api/cart/checkout":
@@ -1713,6 +1715,105 @@ def run_tests():
     assert info_after["payment_status"] == "paid"
     led_after_pub = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
     assert pub_bk_id not in {it["booking_id"] for it in led_after_pub["items"]}
+
+    # =========================================================================
+    # CUSTOMER DIRECTORY + CREDIT HISTORY VERIFICATION
+    # =========================================================================
+    def api_get_customers(studio_id=None, q="", flt="all", expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        qs_parts = [f"filter={flt}"]
+        if studio_id:
+            qs_parts.append(f"studio_id={studio_id}")
+        if q:
+            qs_parts.append(f"q={urllib.parse.quote(q)}")
+        h.handle_studio_customers(urllib.parse.urlparse(f"/api/studio/customers?{'&'.join(qs_parts)}"))
+        assert h.response_status == expect_status, f"Customers returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    def api_get_customer_detail(phone, studio_id=None, expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        q = f"?phone={urllib.parse.quote(phone)}" + (f"&studio_id={studio_id}" if studio_id else "")
+        h.handle_studio_customer_detail(urllib.parse.urlparse(f"/api/studio/customer-detail{q}"))
+        assert h.response_status == expect_status, f"Customer detail returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    # 3. Cross-studio & Creator 403 rejections + Engineer RBAC on credit_limit_paise
+    api_get_customers(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_get_customers(studio_id="stu-4", expect_status=403, token=creator1_token)
+    api_get_customer_detail("9840122334", studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_post(
+        "/api/studio/customers/update",
+        {"studio_id": "stu-1", "phone": "9840122334", "credit_limit_paise": 500000},
+        expect_status=403,
+        token=stu1_eng_token,
+    )
+
+    # 1. Direct + marketplace bookings with different phone formats (+91 / spaces) merge into one customer
+    merge_date = (datetime.now() + timedelta(days=10)).strftime("%Y-%m-%d")
+    api_post(
+        "/api/bookings/create",
+        {
+            "studio_id": "stu-4",
+            "room_id": "rm-401",
+            "slot_date": merge_date,
+            "slot_hours": [10],
+            "creator_name": "Ananya Ramesh",
+            "creator_phone": "+91 98409 77881",
+            "creator_project": "Marketplace Merge Test",
+        },
+        expect_status=200,
+        token=ananya_token,
+    )
+    api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "Ananya Ramesh",
+            "creator_phone": "9840977881",
+            "project_title": "Direct Merge Test",
+            "room_id": "rm-401",
+            "slot_date": merge_date,
+            "slot_hours": [12],
+            "rate_mode": "package",
+            "negotiated_amount": 12000,
+            "advance_amount": 2000,
+            "advance_payment_method": "upi",
+            "idempotency_key": "test-merge-dir-1",
+            "selected_date": merge_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+
+    cust_detail = api_get_customer_detail("9840977881", studio_id="stu-4", expect_status=200, token=stu4_owner_token)["customer"]
+    assert cust_detail["direct_bookings"] >= 1
+    assert cust_detail["marketplace_bookings"] >= 1
+    assert cust_detail["total_bookings"] == cust_detail["direct_bookings"] + cust_detail["marketplace_bookings"]
+    assert cust_detail["outstanding_paise"] >= 1000000
+
+    # 2. over_credit_limit triggers accurately when outstanding_paise > credit_limit_paise
+    upd_cust = api_post(
+        "/api/studio/customers/update",
+        {
+            "studio_id": "stu-4",
+            "phone": "9840977881",
+            "company_name": "Nila Creations",
+            "gstin": "33AAACN1234A1Z5",
+            "credit_limit_paise": 500000,  # 5,000 INR limit < 10,000+ INR outstanding
+            "default_payment_terms_days": 15,
+            "internal_notes": "PRIVATE_CRM_CREDIT_NOTE",
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )["customer"]
+    assert upd_cust["over_credit_limit"] is True
+    assert upd_cust["internal_notes"] == "PRIVATE_CRM_CREDIT_NOTE"
+
+    # 4. internal_notes are never returned in Creator /api/state responses
+    ananya_state_json = json.dumps(api_get_state(date_str=merge_date, token=ananya_token))
+    assert "PRIVATE_CRM_CREDIT_NOTE" not in ananya_state_json
 
     for k, v in saved_env.items():
         if v is None:

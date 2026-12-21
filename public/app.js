@@ -17,9 +17,12 @@ let STUDIO_SIGNUP_MODE = false; // false = existing studio login by phone, true 
 let GENERATED_OTP = '482910';
 let SESSION_ROLE = null; // 'creator' | 'studio' | 'admin'
 let CURRENT_PAGE = 'explore';
-let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'invoices'
+let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'customers' | 'invoices'
 let PENDING_LEDGER_DATA = null;
 let PENDING_LEDGER_FILTER = 'all';
+let CUSTOMERS_DIR_DATA = null;
+let CUSTOMERS_DIR_FILTER = 'all';
+let CUSTOMERS_DIR_QUERY = '';
 let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
 let ACTIVE_STUDIO_ID = 'stu-1';
 let SHOWCASE_STUDIO_SLUG = null;
@@ -1817,6 +1820,8 @@ function switchStudioSubtab(subtab) {
   STUDIO_SUBTAB = subtab;
   if (subtab === 'pending') {
     fetchPendingPaymentsLedger(false);
+  } else if (subtab === 'customers') {
+    fetchStudioCustomers(false);
   }
   navigateTo('studio-os');
 }
@@ -1901,6 +1906,9 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
         Pending Payments
       </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
+        Customers
+      </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1925,6 +1933,10 @@ function renderHeaderNav() {
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
           <span>Pending</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
+          <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+          <span>Customers</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -4720,6 +4732,8 @@ function renderStudioOSPage() {
         ? bookingsSectionHtml
         : STUDIO_SUBTAB === 'pending'
         ? renderPendingPaymentsSection(studio)
+        : STUDIO_SUBTAB === 'customers'
+        ? renderCustomersDirectorySection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
         : `
@@ -5871,7 +5885,7 @@ function _ensureDynamicModal(id, title, bodyHtml) {
   backdrop.classList.add('open');
 }
 
-function openDirectBookingModal(studioId, preselectedDate) {
+function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillPhone) {
   if (!APP_STATE) return;
   const studio = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
   if (!studio) return;
@@ -5897,11 +5911,11 @@ function openDirectBookingModal(studioId, preselectedDate) {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
           <label style="font-size:0.74rem; font-weight:700;">1. Client Name *</label>
-          <input id="dbCreatorName" class="field" placeholder="e.g. Mani Ratnam" />
+          <input id="dbCreatorName" class="field" placeholder="e.g. Mani Ratnam" value="${escapeHtml(prefillName || '')}" />
         </div>
         <div>
           <label style="font-size:0.74rem; font-weight:700;">2. Mobile Number * (10-digit)</label>
-          <input id="dbCreatorPhone" type="tel" maxlength="14" class="field" placeholder="e.g. 9840012345" />
+          <input id="dbCreatorPhone" type="tel" maxlength="14" class="field" placeholder="e.g. 9840012345" value="${escapeHtml(prefillPhone || '')}" />
         </div>
       </div>
       <div>
@@ -6410,5 +6424,234 @@ async function sendWhatsAppPaymentReminder(bookingId) {
     }
   } catch (err) {
     console.warn('Reminder log failed:', err);
+  }
+}
+
+async function fetchStudioCustomers(shouldRender = true) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  try {
+    const q = encodeURIComponent(CUSTOMERS_DIR_QUERY || '');
+    const f = encodeURIComponent(CUSTOMERS_DIR_FILTER || 'all');
+    const res = await fetch(`/api/studio/customers?studio_id=${encodeURIComponent(studio.id)}&q=${q}&filter=${f}`);
+    if (!res.ok) return;
+    CUSTOMERS_DIR_DATA = await res.json();
+    if (shouldRender && CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers') {
+      renderStudioOSPage();
+    }
+  } catch (err) {
+    console.warn('Failed to fetch studio customers:', err);
+  }
+}
+
+function setCustomersFilter(filterKey) {
+  CUSTOMERS_DIR_FILTER = filterKey;
+  fetchStudioCustomers(true);
+}
+
+function onCustomersSearchInput(val) {
+  CUSTOMERS_DIR_QUERY = val || '';
+  clearTimeout(window._custSearchTimer);
+  window._custSearchTimer = setTimeout(() => fetchStudioCustomers(true), 220);
+}
+
+function renderCustomersDirectorySection(studio) {
+  if (!CUSTOMERS_DIR_DATA || CUSTOMERS_DIR_DATA.studio_id !== studio.id) {
+    setTimeout(() => fetchStudioCustomers(true), 0);
+  }
+  const customers = CUSTOMERS_DIR_DATA?.customers || [];
+  const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const filters = [
+    { key: 'all', label: 'All' },
+    { key: 'with_balance', label: 'With Balance' },
+    { key: 'overdue', label: 'Overdue' },
+    { key: 'repeat', label: 'Repeat (2+)' },
+  ];
+
+  return `
+    <div class="card-box" style="margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <h2 style="font-size:0.96rem; font-weight:700;">Customer Directory &amp; Credit History (${customers.length})</h2>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          ${filters
+            .map(
+              (f) => `<button type="button" class="btn ${CUSTOMERS_DIR_FILTER === f.key ? 'btn-emerald' : 'btn-ghost'}" style="padding:5px 10px; font-size:0.72rem;" onclick="setCustomersFilter('${f.key}')">${f.label}</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <input
+          type="text"
+          class="field"
+          placeholder="Search client name, mobile, company, GSTIN, or project..."
+          value="${escapeHtml(CUSTOMERS_DIR_QUERY)}"
+          oninput="onCustomersSearchInput(this.value)"
+        />
+      </div>
+      ${
+        customers.length === 0
+          ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No customers found for this filter.</p>`
+          : customers
+              .map((c) => {
+                return `
+                  <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                      <div style="flex:1 1 260px;">
+                        <div style="font-weight:700; font-size:0.88rem; display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+                          <span>${escapeHtml(c.display_name || c.phone_10)}</span>
+                          <span class="tag mono-num">+91 ${escapeHtml(c.phone_10)}</span>
+                          <span class="tag">${c.total_bookings} Booking${c.total_bookings === 1 ? '' : 's'}</span>
+                          ${
+                            c.overdue_paise > 0
+                              ? `<span class="tag" style="background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800;">OVERDUE</span>`
+                              : ''
+                          }
+                          ${
+                            c.over_credit_limit
+                              ? `<span class="tag" style="background:#fffbeb; color:#b45309; border-color:#fde68a; font-weight:800;">OVER CREDIT LIMIT</span>`
+                              : ''
+                          }
+                        </div>
+                        ${
+                          c.company_name || c.gstin
+                            ? `<div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+                                ${c.company_name ? escapeHtml(c.company_name) : ''}${c.company_name && c.gstin ? ' · ' : ''}${c.gstin ? `GSTIN: <span class="mono-num">${escapeHtml(c.gstin)}</span>` : ''}
+                              </div>`
+                            : ''
+                        }
+                        <div class="mono-num" style="font-size:0.74rem; color:var(--brand); font-weight:700; margin-top:4px;">
+                          Total Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}
+                        </div>
+                      </div>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="openCustomerDetailModal('${studio.id}', '${escapeHtml(c.phone_10)}')">View History</button>
+                        <button type="button" class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="openDirectBookingModal('${studio.id}', null, '${escapeHtml(c.display_name || '')}', '${escapeHtml(c.phone_10)}')">+ Direct Booking</button>
+                        <a href="https://wa.me/91${escapeHtml(c.phone_10)}" target="_blank" class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;">WhatsApp</a>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `;
+}
+
+async function openCustomerDetailModal(studioId, phone10) {
+  try {
+    const res = await fetch(`/api/studio/customer-detail?studio_id=${encodeURIComponent(studioId)}&phone=${encodeURIComponent(phone10)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      showToast(data.error || 'Failed to load customer history.');
+      return;
+    }
+    const c = data.customer;
+    const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+    const isOwner = CURRENT_USER?.staff_role !== 'engineer';
+
+    const bodyHtml = `
+      <div style="display:grid; gap:12px;">
+        <div class="summary-box" style="padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px;">
+          <div style="font-weight:800; font-size:0.95rem;">${escapeHtml(c.display_name || c.phone_10)} · +91 ${escapeHtml(c.phone_10)}</div>
+          <div class="mono-num" style="font-size:0.76rem; color:var(--brand); font-weight:700; margin-top:4px;">
+            Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <div>
+            <label style="font-size:0.74rem; font-weight:700;">Company / Banner</label>
+            <input id="cdCompany" class="field" value="${escapeHtml(c.company_name || '')}" placeholder="e.g. Madras Frame Works" />
+          </div>
+          <div>
+            <label style="font-size:0.74rem; font-weight:700;">GSTIN</label>
+            <input id="cdGstin" class="field" value="${escapeHtml(c.gstin || '')}" placeholder="33AAAAA0000A1Z5" />
+          </div>
+        </div>
+        ${
+          isOwner
+            ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div>
+                  <label style="font-size:0.74rem; font-weight:700;">Credit Limit (₹)</label>
+                  <input id="cdCreditLimit" type="number" min="0" class="field" value="${Math.round(Number(c.credit_limit_paise || 0) / 100)}" />
+                </div>
+                <div>
+                  <label style="font-size:0.74rem; font-weight:700;">Payment Terms (Days)</label>
+                  <input id="cdTermsDays" type="number" min="0" class="field" value="${Number(c.default_payment_terms_days || 0)}" />
+                </div>
+              </div>`
+            : ''
+        }
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Internal Studio Notes (Hidden from Client)</label>
+          <textarea id="cdNotes" class="field" rows="2">${escapeHtml(c.internal_notes || '')}</textarea>
+        </div>
+        <div style="display:flex; justify-content:flex-end;">
+          <button type="button" class="btn btn-emerald" style="padding:7px 14px; font-size:0.76rem;" onclick="saveCustomerProfile('${studioId}', '${escapeHtml(c.phone_10)}', '${escapeHtml(c.display_name || '')}')">Save Profile &amp; Credit Terms</button>
+        </div>
+        <div>
+          <div style="font-size:0.78rem; font-weight:800; margin-bottom:6px;">Bookings (${(c.bookings || []).length})</div>
+          ${(c.bookings || [])
+            .map(
+              (b) => `<div style="font-size:0.74rem; padding:6px 8px; border:1px solid var(--border); border-radius:8px; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px;">
+                <span><strong>#${escapeHtml(b.booking_code)}</strong> · ${escapeHtml(b.project_title)} (${escapeHtml(b.slot_date)})</span>
+                <span class="mono-num">Due ${fmtPaise(b.balance_due_paise)}</span>
+              </div>`
+            )
+            .join('')}
+        </div>
+        <div>
+          <div style="font-size:0.78rem; font-weight:800; margin-bottom:6px;">Payment Timeline (${(c.payments || []).length})</div>
+          ${(c.payments || [])
+            .map(
+              (pm) => `<div style="font-size:0.74rem; padding:5px 8px; background:#f8fafc; border-radius:6px; margin-bottom:4px; display:flex; justify-content:space-between;">
+                <span><strong>${fmtPaise(pm.amount_paise)}</strong> · ${escapeHtml(String(pm.payment_method || '').toUpperCase())} (#${escapeHtml(pm.booking_code || '')})</span>
+                <span style="color:var(--text-secondary);">${escapeHtml(pm.created_at || '')}</span>
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+    _ensureDynamicModal('customerDetailModal', '👤 Customer Profile & Credit History', bodyHtml);
+  } catch (err) {
+    showToast(`Failed to load customer: ${err.message}`);
+  }
+}
+
+async function saveCustomerProfile(studioId, phone10, displayName) {
+  const company_name = (document.getElementById('cdCompany')?.value || '').trim();
+  const gstin = (document.getElementById('cdGstin')?.value || '').trim().toUpperCase();
+  const internal_notes = (document.getElementById('cdNotes')?.value || '').trim();
+  const creditEl = document.getElementById('cdCreditLimit');
+  const termsEl = document.getElementById('cdTermsDays');
+  const body = {
+    studio_id: studioId,
+    phone: phone10,
+    display_name: displayName,
+    company_name,
+    gstin,
+    internal_notes,
+  };
+  if (creditEl) body.credit_limit_paise = Math.max(0, Math.round(Number(creditEl.value || 0) * 100));
+  if (termsEl) body.default_payment_terms_days = Math.max(0, Math.round(Number(termsEl.value || 0)));
+
+  try {
+    const res = await fetch('/api/studio/customers/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to save customer profile.');
+      return;
+    }
+    closeModal('customerDetailModal');
+    await fetchStudioCustomers(true);
+    showToast('Customer profile updated!');
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
   }
 }

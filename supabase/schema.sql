@@ -367,6 +367,21 @@ CREATE TABLE IF NOT EXISTS payment_reminders (
   sent_at TEXT NOT NULL
 );
 
+-- 16. STUDIO CUSTOMERS DIRECTORY (Private CRM & Credit Terms per Studio)
+CREATE TABLE IF NOT EXISTS studio_customers (
+  id TEXT PRIMARY KEY,
+  studio_id TEXT NOT NULL,
+  phone_10 TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  company_name TEXT NOT NULL DEFAULT '',
+  gstin TEXT NOT NULL DEFAULT '',
+  credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+  default_payment_terms_days INTEGER NOT NULL DEFAULT 0,
+  internal_notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE (studio_id, phone_10)
+);
+
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())
 DO $$ BEGIN
   IF EXISTS (
