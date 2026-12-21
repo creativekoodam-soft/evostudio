@@ -382,6 +382,33 @@ CREATE TABLE IF NOT EXISTS studio_customers (
   UNIQUE (studio_id, phone_10)
 );
 
+-- 17. STUDIO QUOTATIONS & ESTIMATES
+CREATE TABLE IF NOT EXISTS studio_quotations (
+  id TEXT PRIMARY KEY,
+  quote_code TEXT NOT NULL,
+  studio_id TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  company_name TEXT NOT NULL DEFAULT '',
+  gstin TEXT NOT NULL DEFAULT '',
+  project_title TEXT NOT NULL,
+  room_id TEXT NOT NULL DEFAULT '',
+  line_items_json TEXT NOT NULL,
+  subtotal_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  gst_percentage INTEGER NOT NULL DEFAULT 0,
+  gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+  total_paise INTEGER NOT NULL,
+  valid_until TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft',
+  converted_booking_id TEXT NOT NULL DEFAULT '',
+  client_notes TEXT NOT NULL DEFAULT '',
+  internal_notes TEXT NOT NULL DEFAULT '',
+  created_by_user_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())
 DO $$ BEGIN
   IF EXISTS (

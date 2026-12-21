@@ -70,6 +70,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_record_payment_reminder(payload)
     elif endpoint == "/api/studio/customers/update":
         h.handle_studio_customers_update(payload)
+    elif endpoint == "/api/studio/quotations/create":
+        h.handle_studio_quotations_create(payload)
+    elif endpoint == "/api/studio/quotations/update-status":
+        h.handle_studio_quotations_update_status(payload)
     elif endpoint == "/api/public/create-pay-order":
         h.handle_public_create_pay_order(payload)
     elif endpoint == "/api/cart/checkout":
@@ -1814,6 +1818,120 @@ def run_tests():
     # 4. internal_notes are never returned in Creator /api/state responses
     ananya_state_json = json.dumps(api_get_state(date_str=merge_date, token=ananya_token))
     assert "PRIVATE_CRM_CREDIT_NOTE" not in ananya_state_json
+
+    # =========================================================================
+    # QUOTATIONS & ESTIMATES + CONVERT TO DIRECT BOOKING VERIFICATION
+    # =========================================================================
+    def api_get_quotations(studio_id=None, status="all", q="", expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        parts = [f"status={status}"]
+        if studio_id:
+            parts.append(f"studio_id={studio_id}")
+        if q:
+            parts.append(f"q={urllib.parse.quote(q)}")
+        h.handle_studio_quotations(urllib.parse.urlparse(f"/api/studio/quotations?{'&'.join(parts)}"))
+        assert h.response_status == expect_status, f"Quotations returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    # 3. Cross-studio & Creator 403 rejection on all quotation endpoints
+    api_get_quotations(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_get_quotations(studio_id="stu-4", expect_status=403, token=creator1_token)
+    api_post(
+        "/api/studio/quotations/create",
+        {
+            "studio_id": "stu-4",
+            "customer_name": "X",
+            "customer_phone": "9840011111",
+            "project_title": "X",
+            "line_items": [{"description": "Mix", "qty": 1, "unit_rate": 1000}],
+        },
+        expect_status=403,
+        token=stu1_owner_token,
+    )
+
+    # 1. Server recomputation: 18% GST on stu-1 vs 0% GST on stu-4
+    qt_gst = api_post(
+        "/api/studio/quotations/create",
+        {
+            "studio_id": "stu-1",
+            "customer_name": "Lokesh",
+            "customer_phone": "9840022221",
+            "project_title": "Atmos Mix Quote",
+            "room_id": "rm-101",
+            "line_items": [
+                {"description": "Atmos Mix", "qty": 2, "unit_rate": 5000},
+                {"description": "Stem Export", "qty": 1, "unit_rate": 2000},
+            ],
+            "discount": 2000,
+        },
+        expect_status=200,
+        token=stu1_owner_token,
+    )["quotation"]
+    # Subtotal = 12,000, Discount = 2,000, Taxable = 10,000, GST 18% = 1,800, Total = 11,800 INR (1,180,000 paise)
+    assert qt_gst["subtotal_paise"] == 1200000
+    assert qt_gst["discount_paise"] == 200000
+    assert qt_gst["gst_percentage"] == 18
+    assert qt_gst["gst_amount_paise"] == 180000
+    assert qt_gst["total_paise"] == 1180000
+
+    qt_nongst = api_post(
+        "/api/studio/quotations/create",
+        {
+            "studio_id": "stu-4",
+            "customer_name": "Indie Client",
+            "customer_phone": "9840022222",
+            "project_title": "Non-GST Quote",
+            "room_id": "rm-401",
+            "line_items": [{"description": "Session", "qty": 3, "unit_rate": 2000}],
+            "discount": 1000,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )["quotation"]
+    assert qt_nongst["gst_percentage"] == 0
+    assert qt_nongst["gst_amount_paise"] == 0
+    assert qt_nongst["total_paise"] == 500000
+    api_post("/api/studio/quotations/update-status", {"quotation_id": qt_nongst["id"], "status": "accepted"}, expect_status=200, token=stu4_owner_token)
+    api_post("/api/studio/quotations/update-status", {"quotation_id": qt_nongst["id"], "status": "sent"}, expect_status=403, token=stu1_owner_token)
+
+    # 2. Convert quote to Direct Booking via create-direct with quotation_id
+    conv_date = (datetime.now() + timedelta(days=11)).strftime("%Y-%m-%d")
+    conv_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": qt_nongst["customer_name"],
+            "creator_phone": qt_nongst["customer_phone"],
+            "project_title": qt_nongst["project_title"],
+            "room_id": "rm-401",
+            "slot_date": conv_date,
+            "slot_hours": [10],
+            "rate_mode": "package",
+            "negotiated_amount": 5000,
+            "quotation_id": qt_nongst["id"],
+            "selected_date": conv_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    conv_bk_id = conv_res["created_booking_id"]
+    qts_after = api_get_quotations(studio_id="stu-4", status="converted", token=stu4_owner_token)["quotations"]
+    conv_qt = next(q for q in qts_after if q["id"] == qt_nongst["id"])
+    assert conv_qt["status"] == "converted"
+    assert conv_qt["converted_booking_id"] == conv_bk_id
+
+    # 4. Migration runs twice cleanly without corrupting studio_quotations
+    conn_q = server.get_db()
+    cur_q = conn_q.cursor()
+    q_cnt_before = cur_q.execute("SELECT COUNT(*) FROM studio_quotations").fetchone()[0]
+    server.migrate_db(cur_q)
+    conn_q.commit()
+    server.migrate_db(cur_q)
+    conn_q.commit()
+    q_cnt_after = cur_q.execute("SELECT COUNT(*) FROM studio_quotations").fetchone()[0]
+    conn_q.close()
+    assert q_cnt_before == q_cnt_after
 
     for k, v in saved_env.items():
         if v is None:

@@ -1063,6 +1063,35 @@ def migrate_db(cur):
         );
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS studio_quotations (
+            id TEXT PRIMARY KEY,
+            quote_code TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            customer_phone TEXT NOT NULL,
+            company_name TEXT NOT NULL DEFAULT '',
+            gstin TEXT NOT NULL DEFAULT '',
+            project_title TEXT NOT NULL,
+            room_id TEXT NOT NULL DEFAULT '',
+            line_items_json TEXT NOT NULL,
+            subtotal_paise INTEGER NOT NULL,
+            discount_paise INTEGER NOT NULL DEFAULT 0,
+            gst_percentage INTEGER NOT NULL DEFAULT 0,
+            gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+            total_paise INTEGER NOT NULL,
+            valid_until TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            converted_booking_id TEXT NOT NULL DEFAULT '',
+            client_notes TEXT NOT NULL DEFAULT '',
+            internal_notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1081,7 +1110,7 @@ def init_db():
                 cur.executescript(
                     "DROP TABLE IF EXISTS deliverables, payouts, token_payouts, payment_events, studio_reviews, studio_tasks, loyalty_ledger, invoices, bookings, room_slots, engineers, studio_rooms, studios, creator_wallet, users, profiles CASCADE;"
                 )
-                conn.commit()
+            conn.commit()
 
         schema_path = os.path.join(BASE_DIR, "supabase", "schema.sql")
         with open(schema_path, "r", encoding="utf-8") as sf:
@@ -1150,6 +1179,35 @@ def init_db():
                 internal_notes TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 UNIQUE (studio_id, phone_10)
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS studio_quotations (
+                id TEXT PRIMARY KEY,
+                quote_code TEXT NOT NULL,
+                studio_id TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                customer_phone TEXT NOT NULL,
+                company_name TEXT NOT NULL DEFAULT '',
+                gstin TEXT NOT NULL DEFAULT '',
+                project_title TEXT NOT NULL,
+                room_id TEXT NOT NULL DEFAULT '',
+                line_items_json TEXT NOT NULL,
+                subtotal_paise INTEGER NOT NULL,
+                discount_paise INTEGER NOT NULL DEFAULT 0,
+                gst_percentage INTEGER NOT NULL DEFAULT 0,
+                gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+                total_paise INTEGER NOT NULL,
+                valid_until TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'draft',
+                converted_booking_id TEXT NOT NULL DEFAULT '',
+                client_notes TEXT NOT NULL DEFAULT '',
+                internal_notes TEXT NOT NULL DEFAULT '',
+                created_by_user_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
             """
         )
@@ -1488,6 +1546,32 @@ def init_db():
             internal_notes TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL,
             UNIQUE (studio_id, phone_10)
+        );
+
+        CREATE TABLE IF NOT EXISTS studio_quotations (
+            id TEXT PRIMARY KEY,
+            quote_code TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            customer_name TEXT NOT NULL,
+            customer_phone TEXT NOT NULL,
+            company_name TEXT NOT NULL DEFAULT '',
+            gstin TEXT NOT NULL DEFAULT '',
+            project_title TEXT NOT NULL,
+            room_id TEXT NOT NULL DEFAULT '',
+            line_items_json TEXT NOT NULL,
+            subtotal_paise INTEGER NOT NULL,
+            discount_paise INTEGER NOT NULL DEFAULT 0,
+            gst_percentage INTEGER NOT NULL DEFAULT 0,
+            gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+            total_paise INTEGER NOT NULL,
+            valid_until TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'draft',
+            converted_booking_id TEXT NOT NULL DEFAULT '',
+            client_notes TEXT NOT NULL DEFAULT '',
+            internal_notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
         """
     )
@@ -3004,6 +3088,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/studio/customer-detail":
                 self.handle_studio_customer_detail(parsed)
                 return
+            if parsed.path == "/api/studio/quotations":
+                self.handle_studio_quotations(parsed)
+                return
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
                 return
@@ -3050,6 +3137,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_record_payment_reminder(payload)
             elif parsed.path == "/api/studio/customers/update":
                 self.handle_studio_customers_update(payload)
+            elif parsed.path == "/api/studio/quotations/create":
+                self.handle_studio_quotations_create(payload)
+            elif parsed.path == "/api/studio/quotations/update-status":
+                self.handle_studio_quotations_update_status(payload)
             elif parsed.path == "/api/public/create-pay-order":
                 self.handle_public_create_pay_order(payload)
             elif parsed.path == "/api/cart/checkout":
@@ -4766,6 +4857,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     ),
                 )
 
+            quotation_id = (p.get("quotation_id") or "").strip()
+            if quotation_id:
+                cur.execute(
+                    """
+                    UPDATE studio_quotations
+                    SET status = 'converted',
+                        converted_booking_id = ?,
+                        updated_at = ?
+                    WHERE id = ? AND studio_id = ?
+                    """,
+                    (bk_id, now_str, quotation_id, studio_id),
+                )
+
             conn.commit()
         except Exception as e:
             conn.rollback()
@@ -5647,6 +5751,253 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         _, customers_map = self._build_studio_customers_data(cur, studio_id)
         conn.close()
         self._send_json({"ok": True, "customer": customers_map.get(phone_10)}, 200)
+
+    def _serialize_quotation_row(self, row, room_name_map=None):
+        qd = dict(row)
+        try:
+            qd["line_items"] = json.loads(qd.pop("line_items_json", "[]"))
+        except Exception:
+            qd["line_items"] = []
+        if room_name_map is not None:
+            qd["room_name"] = room_name_map.get(qd.get("room_id") or "", "")
+        return qd
+
+    def handle_studio_quotations(self, parsed):
+        """GET /api/studio/quotations — List studio quotations with optional ?status= and ?q= filters."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        status_filter = (qs.get("status", [""])[0] or "").strip().lower()
+        q = (qs.get("q", [""])[0] or "").strip().lower()
+
+        conn = get_db()
+        cur = conn.cursor()
+        room_map = {
+            r["id"]: r["name"]
+            for r in cur.execute("SELECT id, name FROM studio_rooms WHERE studio_id = ?", (req_studio_id,)).fetchall()
+        }
+        rows = cur.execute(
+            "SELECT * FROM studio_quotations WHERE studio_id = ? ORDER BY created_at DESC, id DESC",
+            (req_studio_id,),
+        ).fetchall()
+        conn.close()
+
+        quotations = []
+        for r in rows:
+            qd = self._serialize_quotation_row(r, room_map)
+            if status_filter and status_filter != "all" and (qd.get("status") or "").lower() != status_filter:
+                continue
+            if q:
+                hay = " ".join(
+                    [
+                        qd.get("quote_code") or "",
+                        qd.get("customer_name") or "",
+                        qd.get("customer_phone") or "",
+                        qd.get("company_name") or "",
+                        qd.get("project_title") or "",
+                    ]
+                ).lower()
+                if q not in hay:
+                    continue
+            quotations.append(qd)
+
+        self._send_json({"ok": True, "studio_id": req_studio_id, "quotations": quotations}, 200)
+
+    def handle_studio_quotations_create(self, p):
+        """POST /api/studio/quotations/create — Server-computed quotation in integer paise."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        customer_name = (p.get("customer_name") or "").strip()
+        customer_phone = (p.get("customer_phone") or "").strip()
+        project_title = (p.get("project_title") or "").strip()
+        raw_items = p.get("line_items") or []
+        if not customer_name or not customer_phone or not project_title or not raw_items:
+            self._send_json(
+                {"ok": False, "error": "customer_name, customer_phone, project_title, and at least one line item are required."},
+                400,
+            )
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
+
+        computed_items = []
+        subtotal_paise = 0
+        for item in raw_items:
+            desc = str(item.get("description") or "").strip()
+            if not desc:
+                continue
+            qty = max(1, int(item.get("qty") or 1))
+            if item.get("unit_rate_paise") is not None:
+                unit_rate_paise = max(0, int(item["unit_rate_paise"]))
+            else:
+                unit_rate_paise = max(0, int(round(float(item.get("unit_rate") or 0) * 100)))
+            amt_paise = qty * unit_rate_paise
+            subtotal_paise += amt_paise
+            computed_items.append(
+                {
+                    "description": desc,
+                    "qty": qty,
+                    "unit_rate_paise": unit_rate_paise,
+                    "amount_paise": amt_paise,
+                }
+            )
+
+        if not computed_items:
+            conn.close()
+            self._send_json({"ok": False, "error": "At least one valid line item with description is required."}, 400)
+            return
+
+        if p.get("discount_paise") is not None:
+            discount_paise = max(0, int(p["discount_paise"]))
+        else:
+            discount_paise = max(0, int(round(float(p.get("discount") or 0) * 100)))
+        discount_paise = min(subtotal_paise, discount_paise)
+
+        taxable_paise = subtotal_paise - discount_paise
+        gst_pct = 18 if is_gst_reg else 0
+        gst_amount_paise = int(round(taxable_paise * 18 / 100)) if is_gst_reg else 0
+        total_paise = taxable_paise + gst_amount_paise
+
+        year_str = datetime.now().strftime("%Y")
+        existing_cnt = cur.execute(
+            "SELECT COUNT(*) FROM studio_quotations WHERE studio_id = ? AND quote_code LIKE ?",
+            (studio_id, f"QT-{year_str}-%"),
+        ).fetchone()[0]
+        seq = existing_cnt + 1
+        quote_code = f"QT-{year_str}-{seq:03d}"
+        while cur.execute(
+            "SELECT 1 FROM studio_quotations WHERE studio_id = ? AND quote_code = ?",
+            (studio_id, quote_code),
+        ).fetchone():
+            seq += 1
+            quote_code = f"QT-{year_str}-{seq:03d}"
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        qt_id = f"qt-{int(datetime.now().timestamp() * 1000) % 1000000}-{random.randint(100, 999)}"
+        cur.execute(
+            """
+            INSERT INTO studio_quotations (
+                id, quote_code, studio_id, customer_name, customer_phone,
+                company_name, gstin, project_title, room_id, line_items_json,
+                subtotal_paise, discount_paise, gst_percentage, gst_amount_paise,
+                total_paise, valid_until, status, converted_booking_id,
+                client_notes, internal_notes, created_by_user_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', '', ?, ?, ?, ?, ?)
+            """,
+            (
+                qt_id,
+                quote_code,
+                studio_id,
+                customer_name,
+                customer_phone,
+                (p.get("company_name") or "").strip(),
+                (p.get("gstin") or "").strip().upper(),
+                project_title,
+                (p.get("room_id") or "").strip(),
+                json.dumps(computed_items),
+                subtotal_paise,
+                discount_paise,
+                gst_pct,
+                gst_amount_paise,
+                total_paise,
+                (p.get("valid_until") or "").strip(),
+                (p.get("client_notes") or "").strip(),
+                (p.get("internal_notes") or "").strip(),
+                user["id"],
+                now_str,
+                now_str,
+            ),
+        )
+        conn.commit()
+        room_map = {
+            r["id"]: r["name"]
+            for r in cur.execute("SELECT id, name FROM studio_rooms WHERE studio_id = ?", (studio_id,)).fetchall()
+        }
+        row = cur.execute("SELECT * FROM studio_quotations WHERE id = ?", (qt_id,)).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "quotation": self._serialize_quotation_row(row, room_map)}, 200)
+
+    def handle_studio_quotations_update_status(self, p):
+        """POST /api/studio/quotations/update-status — Update quotation status or converted_booking_id."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qt_id = (p.get("quotation_id") or p.get("id") or "").strip()
+        new_status = (p.get("status") or "").strip().lower()
+        if not qt_id or new_status not in ("draft", "sent", "accepted", "converted", "declined"):
+            self._send_json({"ok": False, "error": "Valid quotation_id and status are required."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        qt_row = cur.execute("SELECT * FROM studio_quotations WHERE id = ?", (qt_id,)).fetchone()
+        if not qt_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Quotation not found."}, 404)
+            return
+
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            q_sid = resolve_studio_id(qt_row["studio_id"])
+            if not u_sid or u_sid != q_sid:
+                conn.close()
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        converted_bk_id = (p.get("converted_booking_id") or qt_row["converted_booking_id"] or "").strip()
+        cur.execute(
+            """
+            UPDATE studio_quotations
+            SET status = ?,
+                converted_booking_id = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, converted_bk_id, now_str, qt_id),
+        )
+        conn.commit()
+        updated = cur.execute("SELECT * FROM studio_quotations WHERE id = ?", (qt_id,)).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "quotation": self._serialize_quotation_row(updated)}, 200)
 
     def handle_public_pay_info(self, parsed):
         """Public signed-token endpoint returning minimal client-safe payment info."""

@@ -17,12 +17,16 @@ let STUDIO_SIGNUP_MODE = false; // false = existing studio login by phone, true 
 let GENERATED_OTP = '482910';
 let SESSION_ROLE = null; // 'creator' | 'studio' | 'admin'
 let CURRENT_PAGE = 'explore';
-let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'customers' | 'invoices'
+let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'customers' | 'quotes' | 'invoices'
 let PENDING_LEDGER_DATA = null;
 let PENDING_LEDGER_FILTER = 'all';
 let CUSTOMERS_DIR_DATA = null;
 let CUSTOMERS_DIR_FILTER = 'all';
 let CUSTOMERS_DIR_QUERY = '';
+let QUOTES_DATA = null;
+let QUOTES_STATUS_FILTER = 'all';
+let QUOTES_SEARCH_QUERY = '';
+let ACTIVE_DIRECT_QUOTATION_ID = null;
 let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
 let ACTIVE_STUDIO_ID = 'stu-1';
 let SHOWCASE_STUDIO_SLUG = null;
@@ -1822,6 +1826,8 @@ function switchStudioSubtab(subtab) {
     fetchPendingPaymentsLedger(false);
   } else if (subtab === 'customers') {
     fetchStudioCustomers(false);
+  } else if (subtab === 'quotes') {
+    fetchStudioQuotations(false);
   }
   navigateTo('studio-os');
 }
@@ -1909,6 +1915,9 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
         Customers
       </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes' ? 'active' : ''}" onclick="switchStudioSubtab('quotes')">
+        Quotes
+      </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1937,6 +1946,10 @@ function renderHeaderNav() {
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
           <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
           <span>Customers</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes' ? 'active' : ''}" onclick="switchStudioSubtab('quotes')">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+          <span>Quotes</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -4734,6 +4747,8 @@ function renderStudioOSPage() {
         ? renderPendingPaymentsSection(studio)
         : STUDIO_SUBTAB === 'customers'
         ? renderCustomersDirectorySection(studio)
+        : STUDIO_SUBTAB === 'quotes'
+        ? renderQuotationsSection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
         : `
@@ -5885,15 +5900,20 @@ function _ensureDynamicModal(id, title, bodyHtml) {
   backdrop.classList.add('open');
 }
 
-function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillPhone) {
+function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillPhone, prefillOpts = null) {
   if (!APP_STATE) return;
   const studio = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
   if (!studio) return;
+  ACTIVE_DIRECT_QUOTATION_ID = prefillOpts?.quotationId || null;
   const rooms = studio.rooms || [];
   const engineers = (APP_STATE.engineers || []).filter((e) => e.studio_id === studio.id);
   const shiftPresets = APP_STATE.shift_presets || [];
   const dateVal = preselectedDate || APP_STATE.selected_date || new Date().toISOString().slice(0, 10);
   const defaultRate = rooms[0] ? Number(rooms[0].hourly_rate || 1500) : 1500;
+  const prefillRoomId = prefillOpts?.roomId || '';
+  const prefillProject = prefillOpts?.projectTitle || '';
+  const prefillRateMode = prefillOpts?.rateMode || 'hourly';
+  const prefillNegAmt = prefillOpts?.negotiatedAmount !== undefined ? Number(prefillOpts.negotiatedAmount) : defaultRate;
 
   const hourCheckboxes = Array.from({ length: 12 }, (_, idx) => 9 + idx)
     .map((hr) => {
@@ -5920,13 +5940,13 @@ function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillP
       </div>
       <div>
         <label style="font-size:0.74rem; font-weight:700;">3. Project / Film Title *</label>
-        <input id="dbProjectTitle" class="field" placeholder="e.g. Thug Life Trailer Mix" />
+        <input id="dbProjectTitle" class="field" placeholder="e.g. Thug Life Trailer Mix" value="${escapeHtml(prefillProject)}" />
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
           <label style="font-size:0.74rem; font-weight:700;">4. Room *</label>
           <select id="dbRoomId" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
-            ${rooms.map((r) => `<option value="${r.id}" data-rate="${r.hourly_rate}" data-half="${r.half_day_rate}" data-full="${r.full_day_rate}" data-overnight="${r.overnight_rate || r.full_day_rate}">${escapeHtml(r.name)} (₹${Number(r.hourly_rate).toLocaleString('en-IN')}/hr)</option>`).join('')}
+            ${rooms.map((r) => `<option value="${r.id}" ${prefillRoomId === r.id ? 'selected' : ''} data-rate="${r.hourly_rate}" data-half="${r.half_day_rate}" data-full="${r.full_day_rate}" data-overnight="${r.overnight_rate || r.full_day_rate}">${escapeHtml(r.name)} (₹${Number(r.hourly_rate).toLocaleString('en-IN')}/hr)</option>`).join('')}
           </select>
         </div>
         <div>
@@ -5958,18 +5978,18 @@ function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillP
         <div>
           <label style="font-size:0.74rem; font-weight:700;">8. Rate Mode</label>
           <select id="dbRateMode" class="select-field" onchange="_recalcDirectBookingRate('${studio.id}')">
-            <option value="hourly">Hourly</option>
-            <option value="package">Package</option>
-            <option value="complimentary">Complimentary</option>
+            <option value="hourly" ${prefillRateMode === 'hourly' ? 'selected' : ''}>Hourly</option>
+            <option value="package" ${prefillRateMode === 'package' ? 'selected' : ''}>Package</option>
+            <option value="complimentary" ${prefillRateMode === 'complimentary' ? 'selected' : ''}>Complimentary</option>
           </select>
         </div>
         <div id="dbLiveTotalBox" style="padding:8px 10px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); font-size:0.8rem; font-weight:800; color:var(--brand);">
-          Total Preview: ₹${defaultRate.toLocaleString('en-IN')}
+          Total Preview: ₹${prefillNegAmt.toLocaleString('en-IN')}
         </div>
       </div>
-      <div id="dbNegotiatedBox" style="display:none;">
+      <div id="dbNegotiatedBox" style="display:${prefillRateMode === 'package' ? 'block' : 'none'};">
         <label style="font-size:0.74rem; font-weight:700;">Negotiated Package Amount (₹) *</label>
-        <input id="dbNegotiatedAmount" type="number" min="0" class="field" value="${defaultRate}" oninput="_recalcDirectBookingRate('${studio.id}')" />
+        <input id="dbNegotiatedAmount" type="number" min="0" class="field" value="${prefillNegAmt}" oninput="_recalcDirectBookingRate('${studio.id}')" />
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
         <div>
@@ -6153,6 +6173,7 @@ async function submitDirectBooking(studioId) {
         is_credit_booking,
         payment_due_date,
         booking_notes,
+        quotation_id: ACTIVE_DIRECT_QUOTATION_ID || undefined,
         selected_date: APP_STATE?.selected_date || slot_date,
         idempotency_key: `ui-dir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       }),
@@ -6161,8 +6182,12 @@ async function submitDirectBooking(studioId) {
     if (!res.ok) {
       return showErr(data.error || 'Failed to create direct booking.');
     }
+    ACTIVE_DIRECT_QUOTATION_ID = null;
     APP_STATE = data;
     closeModal('directBookingModal');
+    if (STUDIO_SUBTAB === 'quotes') {
+      await fetchStudioQuotations(false);
+    }
     renderAll();
     showToast(`Direct booking #${data.created_booking_code || ''} added!`);
   } catch (err) {
@@ -6654,4 +6679,356 @@ async function saveCustomerProfile(studioId, phone10, displayName) {
   } catch (err) {
     showToast(`Network error: ${err.message}`);
   }
+}
+
+async function fetchStudioQuotations(shouldRender = true) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  try {
+    const st = encodeURIComponent(QUOTES_STATUS_FILTER || 'all');
+    const q = encodeURIComponent(QUOTES_SEARCH_QUERY || '');
+    const res = await fetch(`/api/studio/quotations?studio_id=${encodeURIComponent(studio.id)}&status=${st}&q=${q}`);
+    if (!res.ok) return;
+    QUOTES_DATA = await res.json();
+    if (shouldRender && CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes') {
+      renderStudioOSPage();
+    }
+  } catch (err) {
+    console.warn('Failed to fetch quotations:', err);
+  }
+}
+
+function setQuotesStatusFilter(statusKey) {
+  QUOTES_STATUS_FILTER = statusKey;
+  fetchStudioQuotations(true);
+}
+
+function onQuotesSearchInput(val) {
+  QUOTES_SEARCH_QUERY = val || '';
+  clearTimeout(window._quoteSearchTimer);
+  window._quoteSearchTimer = setTimeout(() => fetchStudioQuotations(true), 220);
+}
+
+function renderQuotationsSection(studio) {
+  if (!QUOTES_DATA || QUOTES_DATA.studio_id !== studio.id) {
+    setTimeout(() => fetchStudioQuotations(true), 0);
+  }
+  const quotes = QUOTES_DATA?.quotations || [];
+  const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const filters = ['all', 'draft', 'sent', 'accepted', 'converted', 'declined'];
+
+  return `
+    <div class="card-box" style="margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <h2 style="font-size:0.96rem; font-weight:700;">Quotations &amp; Estimates (${quotes.length})</h2>
+        <button type="button" class="btn btn-emerald" style="padding:6px 12px; font-size:0.76rem; font-weight:800;" onclick="openNewQuotationModal('${studio.id}')">+ New Quotation</button>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+        ${filters
+          .map(
+            (f) => `<button type="button" class="btn ${QUOTES_STATUS_FILTER === f ? 'btn-emerald' : 'btn-ghost'}" style="padding:4px 10px; font-size:0.72rem; text-transform:capitalize;" onclick="setQuotesStatusFilter('${f}')">${f}</button>`
+          )
+          .join('')}
+      </div>
+      <div style="margin-bottom:12px;">
+        <input
+          type="text"
+          class="field"
+          placeholder="Search QT-code, client name, mobile, company, or project..."
+          value="${escapeHtml(QUOTES_SEARCH_QUERY)}"
+          oninput="onQuotesSearchInput(this.value)"
+        />
+      </div>
+      ${
+        quotes.length === 0
+          ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No quotations found.</p>`
+          : quotes
+              .map((qt) => {
+                const st = (qt.status || 'draft').toLowerCase();
+                return `
+                  <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+                      <div style="flex:1 1 240px;">
+                        <div style="font-weight:700; font-size:0.86rem; display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+                          <span class="mono-num">${escapeHtml(qt.quote_code)}</span>
+                          <span class="tag" style="text-transform:uppercase;">${escapeHtml(st)}</span>
+                          <span>${escapeHtml(qt.customer_name)} · ${escapeHtml(qt.project_title)}</span>
+                        </div>
+                        <div class="mono-num" style="font-size:0.76rem; color:var(--brand); font-weight:700; margin-top:4px;">
+                          Grand Total: ${fmtPaise(qt.total_paise)}${qt.valid_until ? ` · Valid Until: ${escapeHtml(qt.valid_until)}` : ''}
+                        </div>
+                      </div>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openPrintableQuotation('${qt.id}')">Print / PDF</button>
+                        <button type="button" class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="shareQuotationWhatsApp('${qt.id}')">WhatsApp</button>
+                        ${
+                          st !== 'converted' && st !== 'accepted'
+                            ? `<button type="button" class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="updateQuotationStatus('${qt.id}', 'accepted')">Mark Accepted</button>`
+                            : ''
+                        }
+                        ${
+                          st !== 'converted' && st !== 'declined'
+                            ? `<button type="button" class="btn btn-danger-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="updateQuotationStatus('${qt.id}', 'declined')">Decline</button>`
+                            : ''
+                        }
+                        ${
+                          st !== 'converted'
+                            ? `<button type="button" class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="convertQuotationToDirectBooking('${studio.id}', '${qt.id}')">Convert to Direct Booking</button>`
+                            : `<span class="pill-open" style="font-size:0.68rem;">✓ Converted</span>`
+                        }
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `;
+}
+
+function openNewQuotationModal(studioId) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === studioId) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  const rooms = studio.rooms || [];
+  const defaultValid = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+
+  const bodyHtml = `
+    <div style="display:grid; gap:10px;">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Client Name *</label>
+          <input id="qtCustName" class="field" placeholder="e.g. Lokesh Kanagaraj" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Client Phone *</label>
+          <input id="qtCustPhone" class="field" placeholder="e.g. 9840012345" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Company / Banner</label>
+          <input id="qtCompany" class="field" placeholder="Optional" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">GSTIN</label>
+          <input id="qtGstin" class="field" placeholder="Optional" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Project Title *</label>
+          <input id="qtProject" class="field" placeholder="e.g. Coolie Atmos Final Mix" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Default Room (Optional)</label>
+          <select id="qtRoomId" class="select-field">
+            <option value="">No Specific Room</option>
+            ${rooms.map((r) => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <label style="font-size:0.74rem; font-weight:700;">Line Items *</label>
+          <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem;" onclick="_addQuoteLineItem()">+ Add Item</button>
+        </div>
+        <div id="qtLineItemsBox" style="display:grid; gap:6px;"></div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Discount (₹)</label>
+          <input id="qtDiscount" type="number" min="0" class="field" value="0" oninput="_recalcQuotePreview('${studio.id}')" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">Valid Until</label>
+          <input id="qtValidUntil" type="date" class="field" value="${defaultValid}" />
+        </div>
+      </div>
+      <div id="qtTotalsPreview" class="mono-num" style="padding:8px 10px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); font-size:0.78rem; font-weight:700;"></div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Client Notes / Terms (Visible on PDF &amp; WhatsApp)</label>
+        <textarea id="qtClientNotes" class="field" rows="2" placeholder="50% advance to lock dates..."></textarea>
+      </div>
+      <div>
+        <label style="font-size:0.74rem; font-weight:700;">Internal Notes (Studio Only)</label>
+        <textarea id="qtInternalNotes" class="field" rows="2" placeholder="Internal margin notes..."></textarea>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('newQuotationModal')">Cancel</button>
+        <button type="button" class="btn btn-emerald" onclick="submitNewQuotation('${studio.id}')">Create Quotation →</button>
+      </div>
+    </div>
+  `;
+  _ensureDynamicModal('newQuotationModal', '📄 New Studio Quotation', bodyHtml);
+  window._quoteStudioId = studio.id;
+  _addQuoteLineItem('Studio Mix Package', 1, rooms[0]?.hourly_rate || 3000);
+}
+
+function _addQuoteLineItem(desc = '', qty = 1, rate = 1500) {
+  const box = document.getElementById('qtLineItemsBox');
+  if (!box) return;
+  const row = document.createElement('div');
+  row.className = 'qt-line-row';
+  row.style.cssText = 'display:grid; grid-template-columns:2fr 60px 90px 32px; gap:6px; align-items:center;';
+  row.innerHTML = `
+    <input class="field qt-desc" placeholder="Description" value="${escapeHtml(desc)}" />
+    <input type="number" min="1" class="field qt-qty" value="${qty}" oninput="_recalcQuotePreview(window._quoteStudioId)" />
+    <input type="number" min="0" class="field qt-rate" value="${rate}" oninput="_recalcQuotePreview(window._quoteStudioId)" />
+    <button type="button" class="btn btn-danger-ghost" style="padding:4px;" onclick="this.parentElement.remove(); _recalcQuotePreview(window._quoteStudioId)">✕</button>
+  `;
+  box.appendChild(row);
+  _recalcQuotePreview(window._quoteStudioId);
+}
+
+function _recalcQuotePreview(studioId) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === studioId) || APP_STATE?.studios?.[0];
+  const isGst = studio ? (studio.gst_registered !== 0 && studio.gst_registered !== false) : true;
+  let sub = 0;
+  document.querySelectorAll('.qt-line-row').forEach((r) => {
+    const qty = Math.max(1, Number(r.querySelector('.qt-qty')?.value || 1));
+    const rate = Math.max(0, Number(r.querySelector('.qt-rate')?.value || 0));
+    sub += qty * rate;
+  });
+  const disc = Math.min(sub, Math.max(0, Number(document.getElementById('qtDiscount')?.value || 0)));
+  const tax = sub - disc;
+  const gst = isGst ? Math.round(tax * 0.18) : 0;
+  const tot = tax + gst;
+  const el = document.getElementById('qtTotalsPreview');
+  if (el) {
+    el.textContent = `Subtotal: ₹${sub.toLocaleString('en-IN')} - Discount: ₹${disc.toLocaleString('en-IN')} + GST (${isGst ? '18%' : '0%'}): ₹${gst.toLocaleString('en-IN')} = Grand Total: ₹${tot.toLocaleString('en-IN')}`;
+  }
+}
+
+async function submitNewQuotation(studioId) {
+  const customer_name = (document.getElementById('qtCustName')?.value || '').trim();
+  const customer_phone = (document.getElementById('qtCustPhone')?.value || '').trim();
+  const project_title = (document.getElementById('qtProject')?.value || '').trim();
+  const line_items = [];
+  document.querySelectorAll('.qt-line-row').forEach((r) => {
+    const description = (r.querySelector('.qt-desc')?.value || '').trim();
+    const qty = Math.max(1, Number(r.querySelector('.qt-qty')?.value || 1));
+    const unit_rate = Math.max(0, Number(r.querySelector('.qt-rate')?.value || 0));
+    if (description) line_items.push({ description, qty, unit_rate });
+  });
+  if (!customer_name || !customer_phone || !project_title || line_items.length === 0) {
+    showToast('Client name, phone, project, and at least one line item are required.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/studio/quotations/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studio_id: studioId,
+        customer_name,
+        customer_phone,
+        company_name: (document.getElementById('qtCompany')?.value || '').trim(),
+        gstin: (document.getElementById('qtGstin')?.value || '').trim(),
+        project_title,
+        room_id: document.getElementById('qtRoomId')?.value || '',
+        line_items,
+        discount: Number(document.getElementById('qtDiscount')?.value || 0),
+        valid_until: document.getElementById('qtValidUntil')?.value || '',
+        client_notes: (document.getElementById('qtClientNotes')?.value || '').trim(),
+        internal_notes: (document.getElementById('qtInternalNotes')?.value || '').trim(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to create quotation.');
+      return;
+    }
+    closeModal('newQuotationModal');
+    await fetchStudioQuotations(true);
+    showToast(`Quotation ${data.quotation?.quote_code || ''} created!`);
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
+async function updateQuotationStatus(quotationId, status) {
+  try {
+    const res = await fetch('/api/studio/quotations/update-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ quotation_id: quotationId, status }),
+    });
+    if (res.ok) {
+      await fetchStudioQuotations(true);
+      showToast(`Quotation marked ${status}.`);
+    }
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
+function openPrintableQuotation(quotationId) {
+  const qt = (QUOTES_DATA?.quotations || []).find((q) => q.id === quotationId);
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!qt || !studio) return;
+  const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const win = window.open('', '_blank', 'width=800,height=900');
+  if (!win) return;
+  win.document.write(`
+    <html><head><title>${escapeHtml(qt.quote_code)} - ${escapeHtml(studio.name)}</title>
+    <style>
+      body { font-family: Inter, system-ui, sans-serif; padding: 32px; color: #1e1812; }
+      h1 { margin: 0 0 4px; font-size: 22px; }
+      table { width: 100%; border-collapse: collapse; margin: 18px 0; }
+      th, td { border-bottom: 1px solid #e5e7eb; padding: 8px; text-align: left; font-size: 13px; }
+      .right { text-align: right; font-variant-numeric: tabular-nums; }
+      .tot { font-size: 16px; font-weight: 800; }
+    </style></head><body>
+    <h1>${escapeHtml(studio.name)}</h1>
+    <div>${escapeHtml(studio.address || '')}${studio.gstin ? ` · GSTIN: ${escapeHtml(studio.gstin)}` : ''}</div>
+    <hr style="margin:16px 0;" />
+    <h2>QUOTATION ${escapeHtml(qt.quote_code)}</h2>
+    <div><strong>Client:</strong> ${escapeHtml(qt.customer_name)} (${escapeHtml(qt.customer_phone)})${qt.company_name ? ` · ${escapeHtml(qt.company_name)}` : ''}</div>
+    <div><strong>Project:</strong> ${escapeHtml(qt.project_title)}${qt.valid_until ? ` · <strong>Valid Until:</strong> ${escapeHtml(qt.valid_until)}` : ''}</div>
+    <table>
+      <thead><tr><th>Description</th><th class="right">Qty</th><th class="right">Rate</th><th class="right">Amount</th></tr></thead>
+      <tbody>
+        ${(qt.line_items || []).map((it) => `<tr><td>${escapeHtml(it.description)}</td><td class="right">${it.qty}</td><td class="right">${fmtPaise(it.unit_rate_paise)}</td><td class="right">${fmtPaise(it.amount_paise)}</td></tr>`).join('')}
+      </tbody>
+    </table>
+    <div class="right">Subtotal: ${fmtPaise(qt.subtotal_paise)}</div>
+    ${qt.discount_paise > 0 ? `<div class="right">Discount: -${fmtPaise(qt.discount_paise)}</div>` : ''}
+    <div class="right">GST (${qt.gst_percentage || 0}%): ${fmtPaise(qt.gst_amount_paise)}</div>
+    <div class="right tot" style="margin-top:6px;">Grand Total: ${fmtPaise(qt.total_paise)}</div>
+    ${qt.client_notes ? `<p style="margin-top:20px; font-size:12px;"><strong>Terms / Notes:</strong> ${escapeHtml(qt.client_notes)}</p>` : ''}
+    <script>window.print();</script>
+    </body></html>
+  `);
+  win.document.close();
+}
+
+async function shareQuotationWhatsApp(quotationId) {
+  const qt = (QUOTES_DATA?.quotations || []).find((q) => q.id === quotationId);
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!qt || !studio) return;
+  const digits = String(qt.customer_phone || '').replace(/\D/g, '');
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const tot = `₹${Math.round(Number(qt.total_paise || 0) / 100).toLocaleString('en-IN')}`;
+  const isTa = typeof APP_LANG !== 'undefined' && APP_LANG === 'ta';
+  const msg = isTa
+    ? `வணக்கம் ${qt.customer_name},\n\n${studio.name} சார்பாக மதிப்பீடு (${qt.quote_code}):\nதிட்டம்: ${qt.project_title}\nமொத்த தொகை: ${tot}${qt.valid_until ? `\nசெல்லுபடியாகும் தேதி: ${qt.valid_until}` : ''}${qt.client_notes ? `\n\nகுறிப்பு: ${qt.client_notes}` : ''}`
+    : `Hi ${qt.customer_name},\n\nQuotation ${qt.quote_code} from ${studio.name}:\nProject: ${qt.project_title}\nGrand Total: ${tot}${qt.valid_until ? `\nValid Until: ${qt.valid_until}` : ''}${qt.client_notes ? `\n\nNotes: ${qt.client_notes}` : ''}`;
+  window.open(`https://wa.me/91${phone10}?text=${encodeURIComponent(msg)}`, '_blank');
+  if (qt.status === 'draft') {
+    await updateQuotationStatus(quotationId, 'sent');
+  }
+}
+
+function convertQuotationToDirectBooking(studioId, quotationId) {
+  const qt = (QUOTES_DATA?.quotations || []).find((q) => q.id === quotationId);
+  if (!qt) return;
+  const taxableInr = Math.round(Math.max(0, Number(qt.subtotal_paise || 0) - Number(qt.discount_paise || 0)) / 100);
+  openDirectBookingModal(studioId, null, qt.customer_name, qt.customer_phone, {
+    projectTitle: qt.project_title,
+    roomId: qt.room_id || '',
+    rateMode: 'package',
+    negotiatedAmount: taxableInr,
+    quotationId: qt.id,
+  });
 }
