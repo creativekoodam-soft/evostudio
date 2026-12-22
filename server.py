@@ -625,6 +625,29 @@ def get_db():
     return DbWrapper(conn, is_postgres=False)
 
 
+PRO_MONTHLY_PAISE = 149900
+PRO_ANNUAL_PAISE = 1499000
+
+
+def studio_has_pro(studio_row) -> bool:
+    """Authoritatively check whether a studio currently holds an active Pro entitlement."""
+    if not studio_row:
+        return False
+    sd = dict(studio_row) if not isinstance(studio_row, dict) else studio_row
+    tier = (sd.get("plan_tier") or ("pro" if sd.get("subscription_tier") == "pro_saas" else "free")).strip().lower()
+    if tier != "pro":
+        return False
+    status = (sd.get("plan_status") or "active").strip().lower()
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    if status == "active":
+        exp = (sd.get("plan_expires_at") or "").strip()
+        return not exp or exp >= today_str
+    if status == "trialing":
+        trial_end = (sd.get("trial_ends_at") or "").strip()
+        return bool(trial_end and trial_end >= today_str)
+    return False
+
+
 def derive_payment_status(gross_paise, paid_paise, payment_due_date="", rate_mode="hourly", has_advance_only=False, today_str=None):
     """Authoritatively derive booking payment_status from ledger totals in integer paise."""
     if rate_mode == "complimentary" or gross_paise <= 0:
@@ -853,8 +876,18 @@ def migrate_db(cur):
     existing_stu_cols = {row[1] for row in cur.execute("PRAGMA table_info(studios)").fetchall()}
     if "gst_registered" not in existing_stu_cols:
         cur.execute("ALTER TABLE studios ADD COLUMN gst_registered INTEGER NOT NULL DEFAULT 1;")
-    # Ensure stu-4 Alwarpet Free studio is set to non-GST
+    for col_name, col_type in [
+        ("plan_tier", "TEXT NOT NULL DEFAULT 'free'"),
+        ("plan_status", "TEXT NOT NULL DEFAULT 'active'"),
+        ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
+        ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
+        ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
+    ]:
+        if col_name not in existing_stu_cols:
+            cur.execute(f"ALTER TABLE studios ADD COLUMN {col_name} {col_type};")
+    # Ensure stu-4 Alwarpet Free studio is set to non-GST, and seeded pro_saas studios have plan_tier='pro'
     cur.execute("UPDATE studios SET gst_registered = 0 WHERE id = 'stu-4';")
+    cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas' AND plan_tier = 'free' AND trial_ends_at = '' AND plan_expires_at = '';")
 
     existing_inv_cols = {row[1] for row in cur.execute("PRAGMA table_info(invoices)").fetchall()}
     new_inv_cols = [
@@ -1140,6 +1173,15 @@ def init_db():
         ]
         for col_name, col_type in pg_new_cols:
             cur.execute(f"ALTER TABLE bookings ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
+        for col_name, col_type in [
+            ("plan_tier", "TEXT NOT NULL DEFAULT 'free'"),
+            ("plan_status", "TEXT NOT NULL DEFAULT 'active'"),
+            ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
+            ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
+            ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
+        ]:
+            cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
+        cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas' AND plan_tier = 'free' AND trial_ends_at = '' AND plan_expires_at = '';")
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS booking_payments (
@@ -1274,7 +1316,12 @@ def init_db():
             review_count INTEGER NOT NULL DEFAULT 24,
             open_hour INTEGER NOT NULL DEFAULT 9,
             close_hour INTEGER NOT NULL DEFAULT 21,
-            gst_registered INTEGER NOT NULL DEFAULT 1
+            gst_registered INTEGER NOT NULL DEFAULT 1,
+            plan_tier TEXT NOT NULL DEFAULT 'free',
+            plan_status TEXT NOT NULL DEFAULT 'active',
+            billing_cycle TEXT NOT NULL DEFAULT 'monthly',
+            trial_ends_at TEXT NOT NULL DEFAULT '',
+            plan_expires_at TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS studio_rooms (
@@ -1797,10 +1844,18 @@ def seed_initial_data(cur):
     ]
     cur.executemany(
         """
-        INSERT INTO studios VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO studios (
+            id, name, slug, city, locality, address, tagline, description,
+            cover_photo, gallery_json, services_json, languages_json,
+            equipment_json, portfolio_json, budget_band, whatsapp_number,
+            contact_phone, gstin, bank_account_label, is_claimed, is_verified,
+            loyalty_partner, subscription_tier, rating, review_count,
+            open_hour, close_hour, gst_registered
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         studios,
     )
+    cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas';")
     seed_engineers(cur)
 
     rooms = [
@@ -2536,7 +2591,24 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         sd["free_cap_reached"] = sd["free_daily_limit_reached"] or sd["free_monthly_limit_reached"]
         sd["management_tools_enabled"] = not is_free
         sd["daily_reset_label"] = "12:00 AM Midnight"
-        sd["pro_monthly_price"] = 999
+        sd["pro_monthly_price"] = 1499
+        sd["pro_annual_price"] = 14990
+        is_owning_or_admin = bool(
+            current_user
+            and (
+                current_user.get("role") == "admin"
+                or (current_user.get("role") == "studio" and resolve_studio_id(current_user.get("studio_id")) == sd["id"])
+            )
+        )
+        if is_owning_or_admin:
+            sd["has_pro"] = studio_has_pro(sd)
+        else:
+            sd.pop("plan_tier", None)
+            sd.pop("plan_status", None)
+            sd.pop("billing_cycle", None)
+            sd.pop("trial_ends_at", None)
+            sd.pop("plan_expires_at", None)
+            sd.pop("has_pro", None)
         sd["rooms"] = rooms_by_studio.get(sd["id"], [])
         sd["total_available_slots"] = sum(r["available_slots_count"] for r in sd["rooms"])
         sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
@@ -3110,6 +3182,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/studio/exports/csv":
                 self.handle_studio_exports_csv(parsed)
                 return
+            if parsed.path == "/api/studio/subscription":
+                self.handle_studio_subscription(parsed)
+                return
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
                 return
@@ -3160,6 +3235,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_quotations_create(payload)
             elif parsed.path == "/api/studio/quotations/update-status":
                 self.handle_studio_quotations_update_status(payload)
+            elif parsed.path == "/api/studio/subscription/start-trial":
+                self.handle_studio_subscription_start_trial(payload)
+            elif parsed.path == "/api/admin/studios/set-plan":
+                self.handle_admin_set_plan(payload)
             elif parsed.path == "/api/public/create-pay-order":
                 self.handle_public_create_pay_order(payload)
             elif parsed.path == "/api/cart/checkout":
@@ -4522,16 +4601,6 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
-        st = cur.execute("SELECT subscription_tier FROM studios WHERE id = ?", (studio_id,)).fetchone()
-        if st and st["subscription_tier"] == "free":
-            conn.close()
-            self._send_json(
-                {
-                    "error": "Manual Slot Blocking is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to unlock all Studio OS controls."
-                },
-                403,
-            )
-            return
 
         existing = cur.execute(
             "SELECT * FROM room_slots WHERE room_id = ? AND slot_date = ? AND slot_hour = ?",
@@ -5225,10 +5294,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
-        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
         if not studio:
             conn.close()
             self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        if not studio_has_pro(studio):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "Pending Payments Ledger requires Evostudio Pro."}, 403)
             return
         is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
 
@@ -5383,6 +5456,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 conn.close()
                 self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
                 return
+
+        st_row = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        if not studio_has_pro(st_row):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "WhatsApp Payment Reminders require Evostudio Pro."}, 403)
+            return
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         rem_id = f"rem-{int(datetime.now().timestamp() * 1000) % 1000000}-{random.randint(100, 999)}"
@@ -5695,6 +5774,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
+        st_row = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if ("credit_limit_paise" in p and int(p.get("credit_limit_paise") or 0) > 0) and not studio_has_pro(st_row):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "Credit Limit Controls require Evostudio Pro."}, 403)
+            return
         existing = cur.execute(
             "SELECT * FROM studio_customers WHERE studio_id = ? AND phone_10 = ?",
             (studio_id, phone_10),
@@ -5865,10 +5949,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
-        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
         if not studio:
             conn.close()
             self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        if not studio_has_pro(studio):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "Quotations & Estimates require Evostudio Pro."}, 403)
             return
         is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
 
@@ -6000,6 +6088,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 conn.close()
                 self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
                 return
+
+        st_row = cur.execute("SELECT * FROM studios WHERE id = ?", (qt_row["studio_id"],)).fetchone()
+        if not studio_has_pro(st_row):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "Quotations & Estimates require Evostudio Pro."}, 403)
+            return
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         converted_bk_id = (p.get("converted_booking_id") or qt_row["converted_booking_id"] or "").strip()
@@ -6261,6 +6355,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
+        st_row = cur.execute("SELECT * FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
+        if not st_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        if not studio_has_pro(st_row):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "CA-Ready CSV Exports require Evostudio Pro."}, 403)
+            return
         data = self._compute_studio_report_data(cur, req_studio_id, month)
         conn.close()
         if not data:
@@ -6349,6 +6452,197 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         filename = f"evostudio_{export_type}_{month}.csv"
         self._send_csv(buf.getvalue(), filename, 200)
+
+    def _build_subscription_payload(self, studio_row):
+        sd = dict(studio_row)
+        has_pro = studio_has_pro(sd)
+        plan_tier = (sd.get("plan_tier") or ("pro" if sd.get("subscription_tier") == "pro_saas" else "free")).lower()
+        plan_status = (sd.get("plan_status") or "active").lower()
+        trial_ends_at = (sd.get("trial_ends_at") or "").strip()
+        trial_days_left = 0
+        if plan_status == "trialing" and trial_ends_at:
+            try:
+                t_dt = datetime.strptime(trial_ends_at[:10], "%Y-%m-%d")
+                today_dt = datetime.strptime(datetime.now().strftime("%Y-%m-%d"), "%Y-%m-%d")
+                trial_days_left = max(0, (t_dt - today_dt).days)
+            except ValueError:
+                trial_days_left = 0
+        trial_eligible = (not has_pro) and (not trial_ends_at)
+        return {
+            "studio_id": sd["id"],
+            "studio_name": sd.get("name") or "",
+            "plan_tier": plan_tier,
+            "plan_status": plan_status,
+            "billing_cycle": (sd.get("billing_cycle") or "monthly").lower(),
+            "trial_ends_at": trial_ends_at,
+            "plan_expires_at": (sd.get("plan_expires_at") or "").strip(),
+            "trial_days_left": trial_days_left,
+            "trial_eligible": trial_eligible,
+            "has_pro": has_pro,
+            "pricing": {
+                "monthly_paise": PRO_MONTHLY_PAISE,
+                "annual_paise": PRO_ANNUAL_PAISE,
+                "booking_commission_pct": 0,
+            },
+            "entitlements": {
+                "direct_bookings": True,
+                "calendar_slot_blocker": True,
+                "check_in_pin": True,
+                "counter_pay": True,
+                "customer_history": True,
+                "monthly_reports": True,
+                "pending_payments_ledger": has_pro,
+                "whatsapp_reminders": has_pro,
+                "quotations": has_pro,
+                "ca_csv_exports": has_pro,
+                "evotrap_lock": has_pro,
+                "cloud_link_release": has_pro,
+                "credit_limit_controls": has_pro,
+            },
+        }
+
+    def handle_studio_subscription(self, parsed):
+        """GET /api/studio/subscription — Owner/Engineer plan, trial & entitlements view."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
+        conn.close()
+        if not studio:
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        self._send_json({"ok": True, "subscription": self._build_subscription_payload(studio)}, 200)
+
+    def handle_studio_subscription_start_trial(self, p):
+        """POST /api/studio/subscription/start-trial — Owner-only one-time 30-day Pro trial."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
+        if not is_owner:
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can start a Pro trial."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id") or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        sd = dict(studio)
+        if studio_has_pro(sd):
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio already has an active Pro plan or trial."}, 409)
+            return
+        if (sd.get("trial_ends_at") or "").strip():
+            conn.close()
+            self._send_json({"ok": False, "error": "30-day Pro trial has already been used for this studio."}, 409)
+            return
+
+        trial_end = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
+        cur.execute(
+            """
+            UPDATE studios
+            SET plan_tier = 'pro',
+                plan_status = 'trialing',
+                trial_ends_at = ?,
+                subscription_tier = 'pro_saas'
+            WHERE id = ?
+            """,
+            (trial_end, studio_id),
+        )
+        conn.commit()
+        updated = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "subscription": self._build_subscription_payload(updated)}, 200)
+
+    def handle_admin_set_plan(self, p):
+        """POST /api/admin/studios/set-plan — Founder Admin only manual plan/pilot override."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id"))
+        plan_tier = (p.get("plan_tier") or "free").strip().lower()
+        plan_status = (p.get("plan_status") or "active").strip().lower()
+        billing_cycle = (p.get("billing_cycle") or "monthly").strip().lower()
+        trial_ends_at = (p.get("trial_ends_at") or "").strip()
+        plan_expires_at = (p.get("plan_expires_at") or "").strip()
+
+        if not studio_id or plan_tier not in ("free", "pro") or plan_status not in ("active", "trialing", "past_due", "cancelled"):
+            self._send_json({"ok": False, "error": "Invalid studio_id, plan_tier, or plan_status."}, 400)
+            return
+
+        if plan_tier == "pro" and plan_status == "trialing" and not trial_ends_at:
+            trial_ends_at = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        temp_sd = {
+            **dict(studio),
+            "plan_tier": plan_tier,
+            "plan_status": plan_status,
+            "trial_ends_at": trial_ends_at,
+            "plan_expires_at": plan_expires_at,
+        }
+        sub_tier = "pro_saas" if studio_has_pro(temp_sd) else "free"
+        cur.execute(
+            """
+            UPDATE studios
+            SET plan_tier = ?,
+                plan_status = ?,
+                billing_cycle = ?,
+                trial_ends_at = ?,
+                plan_expires_at = ?,
+                subscription_tier = ?
+            WHERE id = ?
+            """,
+            (plan_tier, plan_status, billing_cycle, trial_ends_at, plan_expires_at, sub_tier, studio_id),
+        )
+        conn.commit()
+        updated = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "subscription": self._build_subscription_payload(updated)}, 200)
 
     def handle_public_pay_info(self, parsed):
         """Public signed-token endpoint returning minimal client-safe payment info."""
@@ -7193,6 +7487,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 return
 
         delivery_mode = p.get("delivery_mode") or bk["delivery_mode"] or "cloud_link"
+        if delivery_mode == "cloud_link":
+            st_check = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+            if not studio_has_pro(st_check):
+                conn.close()
+                self._send_json({"ok": False, "code": "pro_required", "error": "Cloud Link Pay-to-Release requires Evostudio Pro."}, 403)
+                return
         delivery_file_label = p.get("delivery_file_label") or bk["delivery_file_label"] or "Studio Master Package"
         preview_url = p.get("preview_url") or bk["preview_url"] or ""
         master_url = p.get("master_url") or bk["master_url"] or ""
@@ -7893,7 +8193,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             gstin = (p.get("gstin") or "33AABCE1122K1Z5").strip().upper()
             cur.execute(
                 """
-                INSERT INTO studios VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO studios (
+                    id, name, slug, city, locality, address, tagline, description,
+                    cover_photo, gallery_json, services_json, languages_json,
+                    equipment_json, portfolio_json, budget_band, whatsapp_number,
+                    contact_phone, gstin, bank_account_label, is_claimed, is_verified,
+                    loyalty_partner, subscription_tier, rating, review_count,
+                    open_hour, close_hour, gst_registered
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     stu_id,
@@ -8074,7 +8381,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         tier = p["tier"]
         conn = get_db()
         cur = conn.cursor()
-        cur.execute("UPDATE studios SET subscription_tier = ? WHERE id = ?", (tier, studio_id))
+        plan_tier = "pro" if tier == "pro_saas" else "free"
+        cur.execute("UPDATE studios SET subscription_tier = ?, plan_tier = ? WHERE id = ?", (tier, plan_tier, studio_id))
         conn.commit()
         conn.close()
         self._send_json(build_state_payload(p.get("selected_date"), current_user=user))
@@ -8677,6 +8985,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
 
+
         user = self.get_current_user()
         if user and user.get("role") == "studio":
             u_sid = resolve_studio_id(user.get("studio_id"))
@@ -8685,6 +8994,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 conn.close()
                 self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
                 return
+
 
         bk = dict(b)
         st = cur.execute("SELECT name FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
@@ -8746,6 +9056,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
 
+        st_evotrap = cur.execute("SELECT * FROM studios WHERE id = ?", (b["studio_id"],)).fetchone()
+        if not studio_has_pro(st_evotrap):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "EvoTrap AES-256-GCM Lock requires Evostudio Pro."}, 403)
+            return
+
         user = self.get_current_user()
         if user and user.get("role") == "studio":
             u_sid = resolve_studio_id(user.get("studio_id"))
@@ -8754,6 +9070,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 conn.close()
                 self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
                 return
+
 
         manifest_backup = p.get("manifest_backup")
         manifest_json = None
@@ -8854,6 +9171,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": f"Booking '{booking_id}' not found"}, 404)
             return
 
+        st_evotrap = cur.execute("SELECT * FROM studios WHERE id = ?", (b["studio_id"],)).fetchone()
+        if not studio_has_pro(st_evotrap):
+            conn.close()
+            self._send_json({"ok": False, "code": "pro_required", "error": "EvoTrap AES-256-GCM Lock requires Evostudio Pro."}, 403)
+            return
+
         user = self.get_current_user()
         if user and user.get("role") == "studio":
             u_sid = resolve_studio_id(user.get("studio_id"))
@@ -8862,6 +9185,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 conn.close()
                 self._send_json({"error": "Forbidden: Cannot register lock for another studio's booking."}, 403)
                 return
+
 
         bk = dict(b)
         user = self.get_current_user()

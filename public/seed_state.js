@@ -113,7 +113,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "free_cap_reached": false,
       "management_tools_enabled": true,
       "daily_reset_label": "12:00 AM Midnight",
-      "pro_monthly_price": 999,
+      "pro_monthly_price": 1499,
+      "pro_annual_price": 14990,
       "rooms": [
         {
           "id": "rm-101",
@@ -790,7 +791,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "free_cap_reached": false,
       "management_tools_enabled": true,
       "daily_reset_label": "12:00 AM Midnight",
-      "pro_monthly_price": 999,
+      "pro_monthly_price": 1499,
+      "pro_annual_price": 14990,
       "rooms": [
         {
           "id": "rm-201",
@@ -1262,7 +1264,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "free_cap_reached": false,
       "management_tools_enabled": true,
       "daily_reset_label": "12:00 AM Midnight",
-      "pro_monthly_price": 999,
+      "pro_monthly_price": 1499,
+      "pro_annual_price": 14990,
       "rooms": [
         {
           "id": "rm-301",
@@ -1736,7 +1739,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "free_cap_reached": false,
       "management_tools_enabled": false,
       "daily_reset_label": "12:00 AM Midnight",
-      "pro_monthly_price": 999,
+      "pro_monthly_price": 1499,
+      "pro_annual_price": 14990,
       "rooms": [
         {
           "id": "rm-401",
@@ -2179,7 +2183,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Dolby Atmos Mixing & ADR",
       "hourly_or_shift_rate": 500,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     },
     {
       "id": "eng-2",
@@ -2188,7 +2192,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Sound Recordist & Foley",
       "hourly_or_shift_rate": 400,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     },
     {
       "id": "eng-3",
@@ -2197,7 +2201,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Senior Colorist (DaVinci Resolve)",
       "hourly_or_shift_rate": 750,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     },
     {
       "id": "eng-4",
@@ -2206,7 +2210,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Online Editor & Conform",
       "hourly_or_shift_rate": 450,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     },
     {
       "id": "eng-5",
@@ -2215,7 +2219,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Podcast & Vocal Engineer",
       "hourly_or_shift_rate": 300,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     },
     {
       "id": "eng-6",
@@ -2224,7 +2228,7 @@ window.EVOSTUDIO_SEED_STATE = {
       "specialty": "Chief Mastering & Preview Engineer",
       "hourly_or_shift_rate": 800,
       "is_active": 1,
-      "created_at": "2026-12-22 06:02:30"
+      "created_at": "2026-12-22 07:13:06"
     }
   ],
   "shift_presets": [

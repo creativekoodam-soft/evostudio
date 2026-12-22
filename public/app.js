@@ -29,6 +29,7 @@ let QUOTES_SEARCH_QUERY = '';
 let ACTIVE_DIRECT_QUOTATION_ID = null;
 let REPORTS_DATA = null;
 let REPORTS_MONTH = new Date().toISOString().slice(0, 7);
+let STUDIO_SUBSCRIPTION_DATA = null;
 let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
 let ACTIVE_STUDIO_ID = 'stu-1';
 let SHOWCASE_STUDIO_SLUG = null;
@@ -1832,6 +1833,8 @@ function switchStudioSubtab(subtab) {
     fetchStudioQuotations(false);
   } else if (subtab === 'reports') {
     fetchStudioReports(false);
+  } else if (subtab === 'plan') {
+    fetchStudioSubscription(false);
   }
   navigateTo('studio-os');
 }
@@ -1925,6 +1928,9 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
         Reports
       </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'plan' ? 'active' : ''}" onclick="switchStudioSubtab('plan')">
+        Plan &amp; Billing
+      </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1961,6 +1967,10 @@ function renderHeaderNav() {
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
           <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Reports</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'plan' ? 'active' : ''}" onclick="switchStudioSubtab('plan')">
+          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>Plan</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -4762,6 +4772,8 @@ function renderStudioOSPage() {
         ? renderQuotationsSection(studio)
         : STUDIO_SUBTAB === 'reports'
         ? renderStudioReportsSection(studio)
+        : STUDIO_SUBTAB === 'plan'
+        ? renderStudioPlanBillingSection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
         : `
@@ -5005,9 +5017,9 @@ function renderAdminOSPage() {
               <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="adminToggleVerifyStudio('${st.id}')">
                 ${st.is_verified ? '✓ Verified' : 'Verify Studio'}
               </button>
-              <button class="btn ${st.subscription_tier === 'pro_saas' ? 'btn-ghost' : 'btn-emerald'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminToggleStudioSaaS('${st.id}', '${st.subscription_tier}')">
-                ${st.subscription_tier === 'pro_saas' ? 'Switch to Free' : 'Upgrade to Pro (₹999/mo)'}
-              </button>
+              <button class="btn ${st.has_pro === false || st.subscription_tier === 'free' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'free', 'active')">Free</button>
+              <button class="btn ${st.plan_status === 'trialing' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'pro', 'trialing')">Pro Trial (30d)</button>
+              <button class="btn ${st.has_pro && st.plan_status !== 'trialing' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'pro', 'active')">Pro Active</button>
             </div>
           </div>
         `
@@ -6308,6 +6320,9 @@ function setPendingLedgerFilter(filterKey) {
 }
 
 function renderPendingPaymentsSection(studio) {
+  if (studio.has_pro === false || studio.subscription_tier === 'free') {
+    return renderProUpgradeCard('Pending Payments Ledger & 1-Click WhatsApp Reminders', studio.id);
+  }
   if (!PENDING_LEDGER_DATA || PENDING_LEDGER_DATA.studio_id !== studio.id) {
     setTimeout(() => fetchPendingPaymentsLedger(true), 0);
   }
@@ -6723,6 +6738,9 @@ function onQuotesSearchInput(val) {
 }
 
 function renderQuotationsSection(studio) {
+  if (studio.has_pro === false || studio.subscription_tier === 'free') {
+    return renderProUpgradeCard('Quotations & Estimates (PDF, WhatsApp & 1-Click Convert)', studio.id);
+  }
   if (!QUOTES_DATA || QUOTES_DATA.studio_id !== studio.id) {
     setTimeout(() => fetchStudioQuotations(true), 0);
   }
@@ -7218,7 +7236,9 @@ function renderStudioReportsSection(studio) {
 
       ${
         isOwner
-          ? `<div class="card-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          ? studio.has_pro === false || studio.subscription_tier === 'free'
+            ? renderProUpgradeCard('CA-Ready CSV Exports (Invoices, Payments, Bookings)', studio.id)
+            : `<div class="card-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div>
                 <div style="font-weight:800; font-size:0.88rem;">CA-Ready CSV Exports (Owner Only)</div>
                 <div style="font-size:0.72rem; color:var(--text-secondary);">UTF-8 BOM CSV with GST, TDS, and transaction references</div>
@@ -7231,6 +7251,148 @@ function renderStudioReportsSection(studio) {
             </div>`
           : ''
       }
+    </div>
+  `;
+}
+
+function renderProUpgradeCard(featureName, studioId) {
+  return `
+    <div class="card-box" style="margin-bottom:16px; background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-color:#f59e0b;">
+      <div style="font-size:0.72rem; font-weight:800; text-transform:uppercase; color:#92400e;">⚡ Evostudio Pro Feature</div>
+      <h3 style="font-size:1rem; font-weight:800; margin:4px 0;">Unlock ${escapeHtml(featureName)}</h3>
+      <p style="font-size:0.78rem; color:#78350f; margin-bottom:10px;">
+        Your studio. Your clients. Your revenue. <strong>0% booking commission</strong> on both Free &amp; Pro.
+        Upgrade to Pro (₹1,499/mo or ₹14,990/yr) or start your 30-day free trial.
+      </p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-emerald" style="padding:7px 14px; font-size:0.76rem;" onclick="switchStudioSubtab('plan')">View Plan &amp; Start 30-Day Free Trial →</button>
+      </div>
+    </div>
+  `;
+}
+
+async function fetchStudioSubscription(shouldRender = true) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  try {
+    const res = await fetch(`/api/studio/subscription?studio_id=${encodeURIComponent(studio.id)}`);
+    if (!res.ok) return;
+    STUDIO_SUBSCRIPTION_DATA = await res.json();
+    if (shouldRender && CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'plan') {
+      renderStudioOSPage();
+    }
+  } catch (err) {
+    console.warn('Failed to fetch subscription:', err);
+  }
+}
+
+async function startStudioProTrial(studioId) {
+  try {
+    const res = await fetch('/api/studio/subscription/start-trial', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studio_id: studioId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Could not start trial.');
+      return;
+    }
+    STUDIO_SUBSCRIPTION_DATA = data;
+    await refreshState();
+    showToast('30-Day Free Pro Trial activated!');
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
+async function adminSetStudioPlan(studioId, planTier, planStatus) {
+  try {
+    const res = await fetch('/api/admin/studios/set-plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studio_id: studioId,
+        plan_tier: planTier,
+        plan_status: planStatus,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to update studio plan.');
+      return;
+    }
+    await refreshState();
+    showToast(`Updated plan to ${planTier.toUpperCase()} (${planStatus})`);
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
+function renderStudioPlanBillingSection(studio) {
+  if (!STUDIO_SUBSCRIPTION_DATA || STUDIO_SUBSCRIPTION_DATA.subscription?.studio_id !== studio.id) {
+    setTimeout(() => fetchStudioSubscription(true), 0);
+  }
+  const sub = STUDIO_SUBSCRIPTION_DATA?.subscription || {
+    plan_tier: studio.plan_tier || (studio.subscription_tier === 'pro_saas' ? 'pro' : 'free'),
+    plan_status: studio.plan_status || 'active',
+    trial_ends_at: studio.trial_ends_at || '',
+    trial_days_left: 0,
+    trial_eligible: studio.has_pro === false && !studio.trial_ends_at,
+    has_pro: studio.has_pro !== undefined ? studio.has_pro : studio.subscription_tier === 'pro_saas',
+  };
+  const isOwner = CURRENT_USER?.staff_role !== 'engineer';
+
+  return `
+    <div style="margin-bottom:18px;">
+      <div class="card-box" style="margin-bottom:14px; background:linear-gradient(135deg, #fff8f1 0%, #fef3c7 100%); border-color:#f59e0b;">
+        <div style="font-size:0.74rem; font-weight:800; text-transform:uppercase; color:#92400e;">Evostudio Partner Plans</div>
+        <h2 style="font-size:1.15rem; font-weight:800; margin:4px 0;">Your studio. Your clients. Your revenue. Zero booking commission.</h2>
+        <div style="font-size:0.8rem; color:#78350f;">
+          Current Plan: <strong style="text-transform:uppercase;">${escapeHtml(sub.plan_tier)} (${escapeHtml(sub.plan_status)})</strong>
+          ${sub.plan_status === 'trialing' ? ` · <strong>${sub.trial_days_left} days left</strong> (ends ${escapeHtml(sub.trial_ends_at)})` : ''}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card-box">
+          <div style="font-size:0.72rem; font-weight:800; color:var(--text-secondary); text-transform:uppercase;">Free Forever</div>
+          <div class="mono-num" style="font-size:1.4rem; font-weight:800; margin:4px 0;">₹0 <span style="font-size:0.76rem; font-weight:500;">/ month · 0% commission</span></div>
+          <ul style="font-size:0.78rem; padding-left:18px; line-height:1.7; color:var(--text-secondary);">
+            <li>✓ Marketplace listing &amp; discovery</li>
+            <li>✓ Unlimited Direct Bookings &amp; Calendar Slot Blocker</li>
+            <li>✓ Check-In PIN &amp; Counter Pay handover</li>
+            <li>✓ Basic booking list, customer history &amp; reports</li>
+          </ul>
+        </div>
+
+        <div class="card-box" style="border-color:var(--brand);">
+          <div style="font-size:0.72rem; font-weight:800; color:var(--brand); text-transform:uppercase;">Evostudio Pro</div>
+          <div class="mono-num" style="font-size:1.4rem; font-weight:800; margin:4px 0;">₹1,499 <span style="font-size:0.76rem; font-weight:500;">/ month · or ₹14,990/yr (2 months free)</span></div>
+          <ul style="font-size:0.78rem; padding-left:18px; line-height:1.7;">
+            <li>✓ Everything in Free + <strong>0% booking commission</strong></li>
+            <li>✓ Pending Payments Ledger &amp; 1-Click WhatsApp Reminders</li>
+            <li>✓ Quotations &amp; Estimates (PDF + Convert to Booking)</li>
+            <li>✓ CA-Ready CSV Exports (Invoices, Payments, Bookings)</li>
+            <li>✓ EvoTrap AES-256-GCM Lock &amp; Cloud Link Pay-to-Release</li>
+            <li>✓ Full Customer Credit Limit Controls</li>
+          </ul>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+            ${
+              isOwner && sub.trial_eligible
+                ? `<button type="button" class="btn btn-emerald" style="padding:8px 14px; font-size:0.78rem;" onclick="startStudioProTrial('${studio.id}')">Start 30-Day Free Pro Trial →</button>`
+                : ''
+            }
+            ${
+              isOwner && !sub.has_pro
+                ? `<button type="button" class="btn btn-ghost" style="padding:8px 14px; font-size:0.78rem;" onclick="showToast('Cashfree Pro Subscription checkout activating soon — contact support or use 30-day free trial!')">Upgrade to Pro (₹1,499/mo)</button>`
+                : sub.has_pro
+                ? `<span class="pill-open">✓ Pro Active</span>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
     </div>
   `;
 }

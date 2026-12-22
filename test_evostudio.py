@@ -79,6 +79,12 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_studio_quotations_create(payload)
     elif endpoint == "/api/studio/quotations/update-status":
         h.handle_studio_quotations_update_status(payload)
+    elif endpoint == "/api/studio/subscription/start-trial":
+        h.handle_studio_subscription_start_trial(payload)
+    elif endpoint == "/api/admin/studios/set-plan":
+        h.handle_admin_set_plan(payload)
+    elif endpoint == "/api/evotrap/register-lock":
+        h.handle_evotrap_register_lock(payload)
     elif endpoint == "/api/public/create-pay-order":
         h.handle_public_create_pay_order(payload)
     elif endpoint == "/api/cart/checkout":
@@ -241,7 +247,7 @@ def run_tests():
     slot_14_reopened = [s for s in unblocked_future["studios"][0]["rooms"][0]["slot_grid"] if s["hour"] == 14][0]
     assert slot_14_reopened["status"] == "available"
 
-    # 3. Verify Free Tier Studio (stu-4) is restricted from Studio Management OS tools (HTTP 403)
+    # 3. Verify Free Tier Studio (stu-4) Calendar & Slot Blocker is FREE (HTTP 200)
     api_post(
         "/api/slots/toggle-block",
         {
@@ -250,7 +256,17 @@ def run_tests():
             "slot_date": state["selected_date"],
             "slot_hour": 9,
         },
-        expect_status=403,
+        expect_status=200,
+    )
+    api_post(
+        "/api/slots/toggle-block",
+        {
+            "studio_id": "stu-4",
+            "room_id": "rm-401",
+            "slot_date": state["selected_date"],
+            "slot_hour": 9,
+        },
+        expect_status=200,
     )
 
     # 4. Verify Free Tier Studio (stu-4) 1-hour booking cap & auto-lock for today while tomorrow stays open
@@ -1550,6 +1566,90 @@ def run_tests():
     assert pmt_count_before == pmt_count_after, "Running migrate_db twice must not duplicate booking_payments!"
     assert pmt_sum_before == pmt_sum_after, "Running migrate_db twice must not double-count advances!"
     assert bk102_after == "released", "Running migrate_db twice must not reset tracking fields!"
+
+    # =========================================================================
+    # FREE VS PRO FEATURE ENFORCEMENT + 30-DAY TRIAL + ADMIN PLAN OVERRIDE
+    # =========================================================================
+    import urllib.parse
+
+    admin_tok = api_post("/api/auth/login", {"phone": "9840000000", "pin": "9999"})["token"]
+    # Reset stu-4 to Free Plan (line 515 temporarily upgraded it for GST invoice test)
+    api_post(
+        "/api/admin/studios/set-plan",
+        {"studio_id": "stu-4", "plan_tier": "free", "plan_status": "active", "trial_ends_at": ""},
+        expect_status=200,
+        token=admin_tok,
+    )
+
+    # 5. Creator /api/state NEVER contains plan_tier, plan_status, has_pro, or trial_ends_at
+    for cr_st in api_get_state(token=creator1_token)["studios"]:
+        assert "plan_tier" not in cr_st
+        assert "plan_status" not in cr_st
+        assert "has_pro" not in cr_st
+        assert "trial_ends_at" not in cr_st
+
+    # 2. Free studio (stu-4) gets 403 (code: pro_required) on Pro-only endpoints
+    h_pp_free = MockHandler(headers={"Authorization": f"Bearer {stu4_owner_token}"})
+    h_pp_free.handle_studio_pending_payments(urllib.parse.urlparse("/api/studio/pending-payments?studio_id=stu-4"))
+    assert h_pp_free.response_status == 403 and h_pp_free.response_data.get("code") == "pro_required"
+
+    qt_free = api_post(
+        "/api/studio/quotations/create",
+        {
+            "studio_id": "stu-4",
+            "customer_name": "Test",
+            "customer_phone": "9840011111",
+            "project_title": "Free Gate",
+            "line_items": [{"description": "Mix", "qty": 1, "unit_rate": 1000}],
+        },
+        expect_status=403,
+        token=stu4_owner_token,
+    )
+    assert qt_free.get("code") == "pro_required"
+
+    h_csv_free = MockHandler(headers={"Authorization": f"Bearer {stu4_owner_token}"})
+    h_csv_free.handle_studio_exports_csv(urllib.parse.urlparse("/api/studio/exports/csv?studio_id=stu-4&month=all&type=invoices"))
+    assert h_csv_free.response_status == 403 and h_csv_free.response_data.get("code") == "pro_required"
+
+    evo_free = api_post(
+        "/api/evotrap/register-lock",
+        {"booking_id": comp_bk["id"], "file_count": 2},
+        expect_status=403,
+        token=stu4_owner_token,
+    )
+    assert evo_free.get("code") == "pro_required"
+
+    # 3. Free studio starts 30-day Pro trial -> gets 200 on Pro endpoints; second trial rejected (409)
+    trial_res = api_post(
+        "/api/studio/subscription/start-trial",
+        {"studio_id": "stu-4"},
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+    assert trial_res["subscription"]["has_pro"] is True
+    assert trial_res["subscription"]["plan_status"] == "trialing"
+    assert trial_res["subscription"]["trial_days_left"] >= 29
+    api_post(
+        "/api/studio/subscription/start-trial",
+        {"studio_id": "stu-4"},
+        expect_status=409,
+        token=stu4_owner_token,
+    )
+
+    # 4. Founder Admin can set plan via /api/admin/studios/set-plan (non-admin gets 403)
+    api_post(
+        "/api/admin/studios/set-plan",
+        {"studio_id": "stu-4", "plan_tier": "free", "plan_status": "active"},
+        expect_status=403,
+        token=stu4_owner_token,
+    )
+    adm_set = api_post(
+        "/api/admin/studios/set-plan",
+        {"studio_id": "stu-4", "plan_tier": "pro", "plan_status": "trialing"},
+        expect_status=200,
+        token=admin_tok,
+    )
+    assert adm_set["subscription"]["has_pro"] is True
 
     # =========================================================================
     # PENDING PAYMENTS LEDGER & 1-CLICK WHATSAPP REMINDERS VERIFICATION
