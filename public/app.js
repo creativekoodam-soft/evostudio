@@ -27,6 +27,8 @@ let QUOTES_DATA = null;
 let QUOTES_STATUS_FILTER = 'all';
 let QUOTES_SEARCH_QUERY = '';
 let ACTIVE_DIRECT_QUOTATION_ID = null;
+let REPORTS_DATA = null;
+let REPORTS_MONTH = new Date().toISOString().slice(0, 7);
 let ADMIN_SUBTAB = 'overview'; // 'overview' | 'payouts' | 'studios' | 'bookings' | 'settings'
 let ACTIVE_STUDIO_ID = 'stu-1';
 let SHOWCASE_STUDIO_SLUG = null;
@@ -1828,6 +1830,8 @@ function switchStudioSubtab(subtab) {
     fetchStudioCustomers(false);
   } else if (subtab === 'quotes') {
     fetchStudioQuotations(false);
+  } else if (subtab === 'reports') {
+    fetchStudioReports(false);
   }
   navigateTo('studio-os');
 }
@@ -1918,6 +1922,9 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes' ? 'active' : ''}" onclick="switchStudioSubtab('quotes')">
         Quotes
       </button>
+      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
+        Reports
+      </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1950,6 +1957,10 @@ function renderHeaderNav() {
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes' ? 'active' : ''}" onclick="switchStudioSubtab('quotes')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
           <span>Quotes</span>
+        </button>
+        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Reports</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -4749,6 +4760,8 @@ function renderStudioOSPage() {
         ? renderCustomersDirectorySection(studio)
         : STUDIO_SUBTAB === 'quotes'
         ? renderQuotationsSection(studio)
+        : STUDIO_SUBTAB === 'reports'
+        ? renderStudioReportsSection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
         : `
@@ -7031,4 +7044,193 @@ function convertQuotationToDirectBooking(studioId, quotationId) {
     negotiatedAmount: taxableInr,
     quotationId: qt.id,
   });
+}
+
+async function fetchStudioReports(shouldRender = true) {
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  if (!studio) return;
+  try {
+    const m = encodeURIComponent(REPORTS_MONTH || new Date().toISOString().slice(0, 7));
+    const res = await fetch(`/api/studio/reports?studio_id=${encodeURIComponent(studio.id)}&month=${m}`);
+    if (!res.ok) return;
+    REPORTS_DATA = await res.json();
+    if (shouldRender && CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports') {
+      renderStudioOSPage();
+    }
+  } catch (err) {
+    console.warn('Failed to fetch studio reports:', err);
+  }
+}
+
+function onReportsMonthChange(val) {
+  REPORTS_MONTH = val || new Date().toISOString().slice(0, 7);
+  fetchStudioReports(true);
+}
+
+function toggleReportsAllTime() {
+  REPORTS_MONTH = REPORTS_MONTH === 'all' ? new Date().toISOString().slice(0, 7) : 'all';
+  fetchStudioReports(true);
+}
+
+function downloadStudioCsv(studioId, type) {
+  const m = encodeURIComponent(REPORTS_MONTH || new Date().toISOString().slice(0, 7));
+  window.open(`/api/studio/exports/csv?studio_id=${encodeURIComponent(studioId)}&month=${m}&type=${encodeURIComponent(type)}`, '_blank');
+}
+
+function printStudioReportSummary(studioId) {
+  const r = REPORTS_DATA;
+  const studio = (APP_STATE?.studios || []).find((s) => s.id === studioId) || APP_STATE?.studios?.[0];
+  if (!r || !studio) {
+    window.print();
+    return;
+  }
+  const s = r.summary || {};
+  const fmtP = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const win = window.open('', '_blank', 'width=840,height=900');
+  if (!win) {
+    window.print();
+    return;
+  }
+  win.document.write(`
+    <html><head><title>Business Report - ${escapeHtml(studio.name)} (${escapeHtml(r.month)})</title>
+    <style>
+      body { font-family: Inter, system-ui, sans-serif; padding: 28px; color: #1e1812; }
+      h1 { margin: 0 0 4px; font-size: 20px; }
+      .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0; }
+      .kpi { border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px; }
+      .val { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+      th, td { border-bottom: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; font-size: 12px; }
+    </style></head><body>
+    <h1>${escapeHtml(studio.name)} — Business Report (${escapeHtml(r.month)})</h1>
+    <div>${escapeHtml(studio.gstin ? `GSTIN: ${studio.gstin}` : 'Non-GST')}</div>
+    <div class="grid">
+      <div class="kpi"><div>Gross Billed</div><div class="val">${fmtP(s.gross_billed_paise)}</div></div>
+      <div class="kpi"><div>GST Collected</div><div class="val">${fmtP(s.gst_collected_paise)}</div></div>
+      <div class="kpi"><div>Collected</div><div class="val">${fmtP(s.collected_paise)}</div></div>
+      <div class="kpi"><div>Outstanding</div><div class="val">${fmtP(s.outstanding_paise)}</div></div>
+    </div>
+    <h3>Room Utilization</h3>
+    <table>
+      <thead><tr><th>Room</th><th>Bookings</th><th>Hours</th><th>Billed</th></tr></thead>
+      <tbody>${(r.room_utilization || []).map((rm) => `<tr><td>${escapeHtml(rm.room_name)}</td><td>${rm.bookings_count}</td><td>${rm.hours_booked}h</td><td>${fmtP(rm.gross_billed_paise)}</td></tr>`).join('')}</tbody>
+    </table>
+    <script>window.print();</script>
+    </body></html>
+  `);
+  win.document.close();
+}
+
+function renderStudioReportsSection(studio) {
+  if (!REPORTS_DATA || REPORTS_DATA.studio_id !== studio.id || REPORTS_DATA.month !== REPORTS_MONTH) {
+    setTimeout(() => fetchStudioReports(true), 0);
+  }
+  const r = REPORTS_DATA || {};
+  const s = r.summary || {};
+  const src = r.source_breakdown || { direct: { count: 0, gross_billed_paise: 0 }, marketplace: { count: 0, gross_billed_paise: 0 } };
+  const pm = r.payment_method_breakdown || {};
+  const rooms = r.room_utilization || [];
+  const clients = r.top_clients || [];
+  const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
+  const isOwner = CURRENT_USER?.staff_role !== 'engineer';
+  const totalSrcPaise = Math.max(1, Number(src.direct?.gross_billed_paise || 0) + Number(src.marketplace?.gross_billed_paise || 0));
+  const dirPct = Math.round((Number(src.direct?.gross_billed_paise || 0) / totalSrcPaise) * 100);
+
+  return `
+    <div style="margin-bottom:18px;">
+      <div class="card-box" style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h2 style="font-size:0.98rem; font-weight:800;">Monthly Business Reports</h2>
+          <div style="font-size:0.74rem; color:var(--text-secondary);">
+            ${s.total_bookings || 0} Active Bookings (${s.total_hours_booked || 0}h) · ${s.cancelled_bookings || 0} Cancelled
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <input type="month" class="field" style="width:auto; padding:5px 8px; font-size:0.76rem;" value="${REPORTS_MONTH === 'all' ? '' : escapeHtml(REPORTS_MONTH)}" onchange="onReportsMonthChange(this.value)" />
+          <button type="button" class="btn ${REPORTS_MONTH === 'all' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="toggleReportsAllTime()">All Time</button>
+          <button type="button" class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="printStudioReportSummary('${studio.id}')">Print Summary PDF</button>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-bottom:14px;">
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Gross Billed (incl. GST)</div>
+          <div class="mono-num" style="font-size:1.25rem; font-weight:800; color:var(--brand); margin-top:2px;">${fmtPaise(s.gross_billed_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">GST Collected</div>
+          <div class="mono-num" style="font-size:1.25rem; font-weight:800; margin-top:2px;">${fmtPaise(s.gst_collected_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Cash / UPI / Bank Collected</div>
+          <div class="mono-num" style="font-size:1.25rem; font-weight:800; color:#047857; margin-top:2px;">${fmtPaise(s.collected_paise)}</div>
+        </div>
+        <div class="card-box">
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Outstanding</div>
+          <div class="mono-num" style="font-size:1.25rem; font-weight:800; color:var(--rose); margin-top:2px;">${fmtPaise(s.outstanding_paise)}</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="card-box">
+          <h3 style="font-size:0.88rem; font-weight:700; margin-bottom:8px;">Direct vs. Marketplace</h3>
+          <div class="mono-num" style="font-size:0.76rem; display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Direct (${src.direct?.count || 0}): <strong>${fmtPaise(src.direct?.gross_billed_paise)}</strong></span>
+            <span>Marketplace (${src.marketplace?.count || 0}): <strong>${fmtPaise(src.marketplace?.gross_billed_paise)}</strong></span>
+          </div>
+          <div style="height:10px; border-radius:999px; background:#e2e8f0; overflow:hidden;">
+            <div style="height:100%; width:${dirPct}%; background:var(--brand);"></div>
+          </div>
+        </div>
+        <div class="card-box">
+          <h3 style="font-size:0.88rem; font-weight:700; margin-bottom:8px;">Payment Methods</h3>
+          <div class="mono-num" style="font-size:0.75rem; display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <div>Cash (${pm.cash?.count || 0}): <strong>${fmtPaise(pm.cash?.amount_paise)}</strong></div>
+            <div>UPI (${pm.upi?.count || 0}): <strong>${fmtPaise(pm.upi?.amount_paise)}</strong></div>
+            <div>Bank (${pm.bank_transfer?.count || 0}): <strong>${fmtPaise(pm.bank_transfer?.amount_paise)}</strong></div>
+            <div>Cashfree (${pm.cashfree?.count || 0}): <strong>${fmtPaise(pm.cashfree?.amount_paise)}</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="card-box">
+          <h3 style="font-size:0.88rem; font-weight:700; margin-bottom:8px;">Room Utilization</h3>
+          ${rooms.length === 0 ? `<p style="font-size:0.78rem; color:var(--text-secondary);">No room bookings in this period.</p>` : `
+            <table style="width:100%; border-collapse:collapse; font-size:0.76rem;">
+              <thead><tr style="border-bottom:1px solid var(--border); text-align:left;"><th>Room</th><th>Bookings</th><th>Hours</th><th>Billed</th></tr></thead>
+              <tbody>
+                ${rooms.map((rm) => `<tr style="border-bottom:1px dashed var(--border);"><td>${escapeHtml(rm.room_name)}</td><td class="mono-num">${rm.bookings_count}</td><td class="mono-num">${rm.hours_booked}h</td><td class="mono-num">${fmtPaise(rm.gross_billed_paise)}</td></tr>`).join('')}
+              </tbody>
+            </table>
+          `}
+        </div>
+        <div class="card-box">
+          <h3 style="font-size:0.88rem; font-weight:700; margin-bottom:8px;">Top Clients</h3>
+          ${clients.length === 0 ? `<p style="font-size:0.78rem; color:var(--text-secondary);">No client bookings in this period.</p>` : clients.map((cl) => `
+            <div style="display:flex; justify-content:space-between; font-size:0.76rem; padding:4px 0; border-bottom:1px dashed var(--border);">
+              <span>${escapeHtml(cl.client_name)} (${cl.bookings_count}x)</span>
+              <span class="mono-num" style="font-weight:700;">${fmtPaise(cl.gross_billed_paise)}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      ${
+        isOwner
+          ? `<div class="card-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <div style="font-weight:800; font-size:0.88rem;">CA-Ready CSV Exports (Owner Only)</div>
+                <div style="font-size:0.72rem; color:var(--text-secondary);">UTF-8 BOM CSV with GST, TDS, and transaction references</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-emerald" style="padding:6px 12px; font-size:0.74rem;" onclick="downloadStudioCsv('${studio.id}', 'invoices')">⬇ Invoices CSV</button>
+                <button type="button" class="btn btn-ghost" style="padding:6px 12px; font-size:0.74rem;" onclick="downloadStudioCsv('${studio.id}', 'payments')">⬇ Payments CSV</button>
+                <button type="button" class="btn btn-ghost" style="padding:6px 12px; font-size:0.74rem;" onclick="downloadStudioCsv('${studio.id}', 'bookings')">⬇ Bookings CSV</button>
+              </div>
+            </div>`
+          : ''
+      }
+    </div>
+  `;
 }

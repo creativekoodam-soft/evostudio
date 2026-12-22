@@ -31,6 +31,11 @@ class MockHandler(server.EvostudioHandler):
         self.response_status = status
         self.response_data = data
 
+    def _send_csv(self, csv_text, filename, status=200):
+        self.response_status = status
+        self.response_data = ("\ufeff" + csv_text).encode("utf-8")
+        self.csv_filename = filename
+
 
 def api_get_state(date_str=None, role=None, token=None):
     current_user = None
@@ -1932,6 +1937,76 @@ def run_tests():
     q_cnt_after = cur_q.execute("SELECT COUNT(*) FROM studio_quotations").fetchone()[0]
     conn_q.close()
     assert q_cnt_before == q_cnt_after
+
+    # =========================================================================
+    # MONTHLY BUSINESS REPORTS & CA-READY CSV EXPORTS VERIFICATION
+    # =========================================================================
+    def api_get_reports(studio_id=None, month="all", expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        parts = [f"month={month}"]
+        if studio_id:
+            parts.append(f"studio_id={studio_id}")
+        h.handle_studio_reports(urllib.parse.urlparse(f"/api/studio/reports?{'&'.join(parts)}"))
+        assert h.response_status == expect_status, f"Reports returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    def api_get_csv(studio_id=None, month="all", exp_type="invoices", expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        parts = [f"month={month}", f"type={exp_type}"]
+        if studio_id:
+            parts.append(f"studio_id={studio_id}")
+        h.handle_studio_exports_csv(urllib.parse.urlparse(f"/api/studio/exports/csv?{'&'.join(parts)}"))
+        assert h.response_status == expect_status, f"CSV export returned {h.response_status}: {h.response_data}"
+        return h
+
+    # 4. Engineer gets 403 on CSV export; Creator & cross-studio get 403 on all report/export endpoints
+    api_get_reports(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_get_reports(studio_id="stu-4", expect_status=403, token=creator1_token)
+    api_get_csv(studio_id="stu-1", exp_type="invoices", expect_status=403, token=stu1_eng_token)
+    api_get_csv(studio_id="stu-4", exp_type="invoices", expect_status=403, token=stu1_owner_token)
+    api_get_csv(studio_id="stu-4", exp_type="invoices", expect_status=403, token=creator1_token)
+
+    # 3. CSV formula injection sanitization + 1. KPIs & cancelled exclusion
+    inj_date = (datetime.now() + timedelta(days=12)).strftime("%Y-%m-%d")
+    api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-4",
+            "creator_name": "=SUM(A1:A2)",
+            "creator_phone": "9840033331",
+            "project_title": "+CMD|CALC",
+            "room_id": "rm-401",
+            "slot_date": inj_date,
+            "slot_hours": [10, 11],
+            "rate_mode": "package",
+            "negotiated_amount": 4000,
+            "advance_amount": 1000,
+            "advance_payment_method": "cash",
+            "idempotency_key": "test-rep-inj-1",
+            "selected_date": inj_date,
+        },
+        expect_status=200,
+        token=stu4_owner_token,
+    )
+
+    rep = api_get_reports(studio_id="stu-4", month="all", expect_status=200, token=stu4_owner_token)
+    assert rep["summary"]["cancelled_bookings"] >= 1
+    assert rep["summary"]["gross_billed_paise"] > 0
+    assert rep["source_breakdown"]["direct"]["count"] >= 1
+    assert rep["source_breakdown"]["marketplace"]["count"] >= 1
+    assert len(rep["room_utilization"]) >= 1
+    assert rep["payment_method_breakdown"]["cash"]["amount_paise"] >= 100000
+
+    # 2. CSV downloads for invoices, payments, bookings with UTF-8 BOM & formula neutralization
+    for ctype in ("invoices", "payments", "bookings"):
+        h_csv = api_get_csv(studio_id="stu-4", month="all", exp_type=ctype, expect_status=200, token=stu4_owner_token)
+        assert h_csv.response_data.startswith(b"\xef\xbb\xbf"), f"{ctype} CSV must start with UTF-8 BOM"
+        csv_str = h_csv.response_data.decode("utf-8-sig")
+        assert "'=SUM(A1:A2)" in csv_str
+        if ctype == "bookings":
+            assert "'+CMD|CALC" in csv_str
 
     for k, v in saved_env.items():
         if v is None:

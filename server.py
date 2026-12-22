@@ -13,9 +13,11 @@ Includes:
 """
 
 import base64
+import csv
 import hashlib
 import hmac
 import http.cookies
+import io
 import json
 import os
 import random
@@ -2790,6 +2792,17 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_csv(self, csv_text: str, filename: str, status: int = 200):
+        body = ("\ufeff" + csv_text).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
     def _read_body(self):
         length = int(self.headers.get("Content-Length", 0))
         if length == 0:
@@ -3090,6 +3103,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 return
             if parsed.path == "/api/studio/quotations":
                 self.handle_studio_quotations(parsed)
+                return
+            if parsed.path == "/api/studio/reports":
+                self.handle_studio_reports(parsed)
+                return
+            if parsed.path == "/api/studio/exports/csv":
+                self.handle_studio_exports_csv(parsed)
                 return
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
@@ -5998,6 +6017,338 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         updated = cur.execute("SELECT * FROM studio_quotations WHERE id = ?", (qt_id,)).fetchone()
         conn.close()
         self._send_json({"ok": True, "quotation": self._serialize_quotation_row(updated)}, 200)
+
+    def _compute_studio_report_data(self, cur, studio_id: str, month: str):
+        """Compute monthly (or all-time) business report & export rows in integer paise."""
+        studio = cur.execute("SELECT id, name, gst_registered FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            return None
+        is_gst_reg = bool(studio["gst_registered"]) if "gst_registered" in studio.keys() else True
+        is_all = month.lower() == "all"
+
+        rooms = {r["id"]: dict(r) for r in cur.execute("SELECT id, name FROM studio_rooms WHERE studio_id = ?", (studio_id,)).fetchall()}
+        meta_by_phone = {
+            r["phone_10"]: dict(r)
+            for r in cur.execute("SELECT * FROM studio_customers WHERE studio_id = ?", (studio_id,)).fetchall()
+        }
+        bks = [
+            dict(r)
+            for r in cur.execute(
+                "SELECT * FROM bookings WHERE studio_id = ? ORDER BY booking_date DESC, created_at DESC",
+                (studio_id,),
+            ).fetchall()
+        ]
+        bk_map = {b["id"]: b for b in bks}
+
+        pmts_by_bk = {}
+        all_pmts = [
+            dict(r)
+            for r in cur.execute(
+                """
+                SELECT bp.*
+                FROM booking_payments bp
+                JOIN bookings b ON b.id = bp.booking_id
+                WHERE b.studio_id = ?
+                ORDER BY bp.created_at DESC, bp.id DESC
+                """,
+                (studio_id,),
+            ).fetchall()
+        ]
+        for pr in all_pmts:
+            pmts_by_bk.setdefault(pr["booking_id"], []).append(pr)
+
+        taxable_billed_paise = 0
+        gst_collected_paise = 0
+        gross_billed_paise = 0
+        outstanding_paise = 0
+        tds_deducted_paise = 0
+        total_bookings = 0
+        cancelled_bookings = 0
+        total_hours_booked = 0
+
+        source_breakdown = {
+            "direct": {"count": 0, "gross_billed_paise": 0},
+            "marketplace": {"count": 0, "gross_billed_paise": 0},
+        }
+        room_util = {}
+        client_totals = {}
+        active_booking_rows = []
+
+        for bk in bks:
+            bdate = str(bk.get("booking_date") or "")
+            if not is_all and bdate[:7] != month:
+                continue
+
+            legacy_st = (bk.get("status") or "").lower()
+            sess_st = (bk.get("session_status") or "scheduled").lower()
+            if legacy_st in ("cancelled", "no_show") or sess_st == "cancelled":
+                cancelled_bookings += 1
+                continue
+
+            pmt_rows = pmts_by_bk.get(bk["id"], [])
+            fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
+            try:
+                hrs = len(json.loads(bk.get("slot_hours_json") or "[]"))
+            except Exception:
+                hrs = 0
+
+            total_bookings += 1
+            total_hours_booked += hrs
+            taxable_billed_paise += fin["subtotal_paise"]
+            gst_collected_paise += fin["gst_paise"]
+            gross_billed_paise += fin["gross_paise"]
+            outstanding_paise += fin["remaining_paise"]
+            tds_deducted_paise += max(0, int(bk.get("tds_amount") or 0)) * 100
+
+            src = (bk.get("booking_source") or "marketplace").lower()
+            if src not in source_breakdown:
+                src = "marketplace"
+            source_breakdown[src]["count"] += 1
+            source_breakdown[src]["gross_billed_paise"] += fin["gross_paise"]
+
+            rm_id = bk.get("room_id") or ""
+            rm_name = bk.get("room_name") or rooms.get(rm_id, {}).get("name") or rm_id
+            if rm_id not in room_util:
+                room_util[rm_id] = {
+                    "room_id": rm_id,
+                    "room_name": rm_name,
+                    "bookings_count": 0,
+                    "hours_booked": 0,
+                    "gross_billed_paise": 0,
+                }
+            room_util[rm_id]["bookings_count"] += 1
+            room_util[rm_id]["hours_booked"] += hrs
+            room_util[rm_id]["gross_billed_paise"] += fin["gross_paise"]
+
+            phone_10 = normalize_phone(bk.get("creator_phone") or "")
+            if phone_10:
+                if phone_10 not in client_totals:
+                    meta = meta_by_phone.get(phone_10, {})
+                    client_totals[phone_10] = {
+                        "phone_10": phone_10,
+                        "client_name": meta.get("display_name") or bk.get("creator_name") or phone_10,
+                        "bookings_count": 0,
+                        "gross_billed_paise": 0,
+                        "paid_paise": 0,
+                        "outstanding_paise": 0,
+                    }
+                client_totals[phone_10]["bookings_count"] += 1
+                client_totals[phone_10]["gross_billed_paise"] += fin["gross_paise"]
+                client_totals[phone_10]["paid_paise"] += fin["paid_paise"]
+                client_totals[phone_10]["outstanding_paise"] += fin["remaining_paise"]
+
+            meta = meta_by_phone.get(phone_10, {})
+            active_booking_rows.append(
+                {
+                    "booking": bk,
+                    "fin": fin,
+                    "hours": hrs,
+                    "room_name": rm_name,
+                    "source": src,
+                    "company_name": meta.get("company_name") or "",
+                    "gstin": meta.get("gstin") or "",
+                    "gst_pct": 18 if (is_gst_reg and (bk.get("rate_mode") or "hourly") != "complimentary") else 0,
+                }
+            )
+
+        collected_paise = 0
+        method_breakdown = {
+            "cash": {"count": 0, "amount_paise": 0},
+            "upi": {"count": 0, "amount_paise": 0},
+            "bank_transfer": {"count": 0, "amount_paise": 0},
+            "cashfree": {"count": 0, "amount_paise": 0},
+            "complimentary": {"count": 0, "amount_paise": 0},
+        }
+        month_payments = []
+        for pr in all_pmts:
+            pdate = str(pr.get("created_at") or "")
+            if not is_all and pdate[:7] != month:
+                continue
+            amt_p = int(pr.get("amount_paise") or 0)
+            collected_paise += amt_p
+            m = (pr.get("payment_method") or "cash").lower()
+            if m in method_breakdown:
+                method_breakdown[m]["count"] += 1
+                method_breakdown[m]["amount_paise"] += amt_p
+            linked_bk = bk_map.get(pr["booking_id"], {})
+            month_payments.append({**pr, "booking_code": linked_bk.get("booking_code") or "", "creator_name": linked_bk.get("creator_name") or ""})
+
+        room_list = sorted(room_util.values(), key=lambda x: -x["gross_billed_paise"])
+        top_clients = sorted(client_totals.values(), key=lambda x: -x["gross_billed_paise"])[:5]
+
+        return {
+            "studio_id": studio_id,
+            "studio_name": studio["name"],
+            "month": month,
+            "summary": {
+                "taxable_billed_paise": taxable_billed_paise,
+                "gst_collected_paise": gst_collected_paise,
+                "gross_billed_paise": gross_billed_paise,
+                "collected_paise": collected_paise,
+                "outstanding_paise": outstanding_paise,
+                "tds_deducted_paise": tds_deducted_paise,
+                "total_bookings": total_bookings,
+                "cancelled_bookings": cancelled_bookings,
+                "total_hours_booked": total_hours_booked,
+            },
+            "source_breakdown": source_breakdown,
+            "payment_method_breakdown": method_breakdown,
+            "room_utilization": room_list,
+            "top_clients": top_clients,
+            "active_booking_rows": active_booking_rows,
+            "month_payments": month_payments,
+        }
+
+    def handle_studio_reports(self, parsed):
+        """GET /api/studio/reports?month=YYYY-MM — Monthly business report in integer paise."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        month = (qs.get("month", [""])[0] or datetime.now().strftime("%Y-%m")).strip()
+        conn = get_db()
+        cur = conn.cursor()
+        data = self._compute_studio_report_data(cur, req_studio_id, month)
+        conn.close()
+        if not data:
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        data.pop("active_booking_rows", None)
+        data.pop("month_payments", None)
+        self._send_json({"ok": True, **data}, 200)
+
+    def handle_studio_exports_csv(self, parsed):
+        """GET /api/studio/exports/csv?month=YYYY-MM&type=invoices|payments|bookings — Owner-only CA CSV."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
+        if not is_owner:
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can export CA CSV reports."}, 403)
+            return
+
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or req_studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return
+
+        month = (qs.get("month", [""])[0] or datetime.now().strftime("%Y-%m")).strip()
+        export_type = (qs.get("type", ["invoices"])[0] or "invoices").strip().lower()
+        if export_type not in ("invoices", "payments", "bookings"):
+            self._send_json({"ok": False, "error": "Invalid type. Must be invoices, payments, or bookings."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        data = self._compute_studio_report_data(cur, req_studio_id, month)
+        conn.close()
+        if not data:
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        def _csv_safe(val):
+            s = "" if val is None else str(val)
+            if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+                return "'" + s
+            return s
+
+        def _fmt_inr_paise(p):
+            return f"{int(p or 0) / 100:.2f}"
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+
+        if export_type == "invoices":
+            writer.writerow([
+                "Invoice/Booking Code", "Date", "Source", "Client Name", "Client Phone",
+                "Company", "GSTIN", "Taxable Subtotal (INR)", "GST %", "GST Amount (INR)",
+                "Gross Total (INR)", "Paid (INR)", "Balance Due (INR)", "TDS (INR)", "Payment Status",
+            ])
+            for row in data["active_booking_rows"]:
+                bk = row["booking"]
+                fin = row["fin"]
+                writer.writerow([
+                    _csv_safe(bk.get("booking_code")),
+                    _csv_safe(bk.get("booking_date")),
+                    _csv_safe(row["source"]),
+                    _csv_safe(bk.get("creator_name")),
+                    _csv_safe(bk.get("creator_phone")),
+                    _csv_safe(row["company_name"]),
+                    _csv_safe(row["gstin"]),
+                    _fmt_inr_paise(fin["subtotal_paise"]),
+                    str(row["gst_pct"]),
+                    _fmt_inr_paise(fin["gst_paise"]),
+                    _fmt_inr_paise(fin["gross_paise"]),
+                    _fmt_inr_paise(fin["paid_paise"]),
+                    _fmt_inr_paise(fin["remaining_paise"]),
+                    _fmt_inr_paise(int(bk.get("tds_amount") or 0) * 100),
+                    _csv_safe(fin["payment_status"]),
+                ])
+        elif export_type == "payments":
+            writer.writerow([
+                "Payment Date", "Booking Code", "Client Name", "Method",
+                "Transaction Reference", "Source", "Amount (INR)", "Recorded By",
+            ])
+            for pm in data["month_payments"]:
+                writer.writerow([
+                    _csv_safe(pm.get("created_at")),
+                    _csv_safe(pm.get("booking_code")),
+                    _csv_safe(pm.get("creator_name")),
+                    _csv_safe(pm.get("payment_method")),
+                    _csv_safe(pm.get("transaction_reference")),
+                    _csv_safe(pm.get("payment_source")),
+                    _fmt_inr_paise(pm.get("amount_paise")),
+                    _csv_safe(pm.get("recorded_by")),
+                ])
+        else:
+            writer.writerow([
+                "Booking Code", "Session Date", "Source", "Room", "Project Title",
+                "Client Name", "Client Phone", "Hours", "Session Status",
+                "Payment Status", "Delivery Status", "Gross Total (INR)", "Paid (INR)", "Balance Due (INR)",
+            ])
+            for row in data["active_booking_rows"]:
+                bk = row["booking"]
+                fin = row["fin"]
+                writer.writerow([
+                    _csv_safe(bk.get("booking_code")),
+                    _csv_safe(bk.get("booking_date")),
+                    _csv_safe(row["source"]),
+                    _csv_safe(row["room_name"]),
+                    _csv_safe(bk.get("creator_project")),
+                    _csv_safe(bk.get("creator_name")),
+                    _csv_safe(bk.get("creator_phone")),
+                    str(row["hours"]),
+                    _csv_safe(bk.get("session_status") or "scheduled"),
+                    _csv_safe(fin["payment_status"]),
+                    _csv_safe(bk.get("delivery_status") or "pending"),
+                    _fmt_inr_paise(fin["gross_paise"]),
+                    _fmt_inr_paise(fin["paid_paise"]),
+                    _fmt_inr_paise(fin["remaining_paise"]),
+                ])
+
+        filename = f"evostudio_{export_type}_{month}.csv"
+        self._send_csv(buf.getvalue(), filename, 200)
 
     def handle_public_pay_info(self, parsed):
         """Public signed-token endpoint returning minimal client-safe payment info."""
