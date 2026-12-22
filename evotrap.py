@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Tuple
 DEFAULT_SERVER = "http://127.0.0.1:4173"
 MANIFEST_FILENAME = ".evotrap_manifest.json"
 README_FILENAME = "README_EVOTRAP.txt"
-EVOTRAP_PUBLIC_UNLOCK_URL = "https://evostudio.onrender.com/evotrap.html"
+EVOTRAP_PUBLIC_UNLOCK_URL = "https://evostudio.in/evotrap.html"
 PBKDF2_ITERATIONS = 100000
 KEY_BYTES_LEN = 32
 IV_BYTES_LEN = 12

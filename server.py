@@ -165,7 +165,7 @@ def verify_session_token(token: str) -> Optional[Dict]:
         return None
 
 
-PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://evostudio.onrender.com").rstrip("/")
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://evostudio.in").rstrip("/")
 
 
 def generate_pay_link_token(booking_id: str, studio_id: str) -> str:
