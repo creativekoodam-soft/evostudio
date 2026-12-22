@@ -885,7 +885,9 @@ def run_tests():
     assert health_handler.response_status == 200, f"Expected 200 from /api/health, got {health_handler.response_status}"
     assert health_handler.response_data == {
         "ok": True,
-        "db": "sqlite",
+        "service": "evostudio",
+        "db": "connected",
+        "backend": "sqlite",
         "env": server.EVOSTUDIO_ENV,
     }, f"Unexpected /api/health payload: {health_handler.response_data}"
 

@@ -3131,7 +3131,16 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         except Exception:
             db_ok = False
         status = 200 if db_ok else 503
-        self._send_json({"ok": db_ok, "db": DB_BACKEND, "env": EVOSTUDIO_ENV}, status)
+        self._send_json(
+            {
+                "ok": db_ok,
+                "service": "evostudio",
+                "db": "connected" if db_ok else "disconnected",
+                "backend": DB_BACKEND,
+                "env": EVOSTUDIO_ENV,
+            },
+            status,
+        )
 
     def end_headers(self):
         parsed = urllib.parse.urlparse(getattr(self, "path", "") or "")
