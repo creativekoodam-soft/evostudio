@@ -2652,17 +2652,23 @@ function getBookingFinancials(bk) {
   const st = (APP_STATE.studios || []).find((s) => s.id === bk.studio_id);
   const isGst = st ? (st.gst_registered !== 0 && st.gst_registered !== false) : true;
   const finalSubtotal =
-    bk.final_subtotal !== undefined && bk.final_subtotal !== null
+    bk.subtotal_paise !== undefined && bk.subtotal_paise !== null
+      ? Math.round(Number(bk.subtotal_paise) / 100)
+      : bk.final_subtotal !== undefined && bk.final_subtotal !== null
       ? Number(bk.final_subtotal)
       : Math.max(0, Number(bk.estimated_amount || 0));
   const gstAmount =
-    bk.gst_amount !== undefined && bk.gst_amount !== null
+    bk.gst_paise !== undefined && bk.gst_paise !== null
+      ? Math.round(Number(bk.gst_paise) / 100)
+      : bk.gst_amount !== undefined && bk.gst_amount !== null
       ? Number(bk.gst_amount)
       : isGst
       ? Math.round(finalSubtotal * 0.18)
       : 0;
   const grossTotal =
-    bk.gross_total !== undefined && bk.gross_total !== null
+    bk.gross_total_paise !== undefined && bk.gross_total_paise !== null
+      ? Math.round(Number(bk.gross_total_paise) / 100)
+      : bk.gross_total !== undefined && bk.gross_total !== null
       ? Number(bk.gross_total)
       : finalSubtotal + gstAmount;
   const tokenPaid =
@@ -2672,7 +2678,9 @@ function getBookingFinancials(bk) {
   const tdsAmount = Number(bk.tds_amount || 0);
   const isCompleted = bk.status === 'completed';
   const remainingBalance =
-    bk.remaining_balance !== undefined && bk.remaining_balance !== null
+    bk.remaining_balance_paise !== undefined && bk.remaining_balance_paise !== null && (!isCompleted || bk.booking_source === 'direct')
+      ? Math.round(Number(bk.remaining_balance_paise) / 100)
+      : bk.remaining_balance !== undefined && bk.remaining_balance !== null
       ? Number(bk.remaining_balance)
       : isCompleted
       ? 0

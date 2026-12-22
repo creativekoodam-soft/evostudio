@@ -665,6 +665,11 @@ def derive_payment_status(gross_paise, paid_paise, payment_due_date="", rate_mod
     return "unpaid"
 
 
+def paise_to_inr(paise):
+    """Round non-negative integer paise to nearest whole INR (half-up, matching JS Math.round)."""
+    return (max(0, int(paise or 0)) + 50) // 100
+
+
 def compute_booking_financials(bk_dict, is_gst_reg, payment_rows):
     """Compute authoritative subtotal, GST, gross, paid, remaining in paise & INR."""
     rate_mode = bk_dict.get("rate_mode") or "hourly"
@@ -699,6 +704,11 @@ def compute_booking_financials(bk_dict, is_gst_reg, payment_rows):
         "gross_paise": gross_paise,
         "paid_paise": paid_paise,
         "remaining_paise": remaining_paise,
+        "subtotal_inr": paise_to_inr(subtotal_paise),
+        "gst_inr": paise_to_inr(gst_paise),
+        "gross_inr": paise_to_inr(gross_paise),
+        "paid_inr": paise_to_inr(paid_paise),
+        "remaining_inr": paise_to_inr(remaining_paise),
         "payment_status": payment_status,
     }
 
@@ -2640,18 +2650,20 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         pmt_rows = payments_by_booking.get(bd["id"], [])
         fin = compute_booking_financials(bd, is_gst_reg, pmt_rows)
 
-        final_subtotal = fin["subtotal_paise"] // 100
-        gst_amount = fin["gst_paise"] // 100
-        gross_total = fin["gross_paise"] // 100
+        final_subtotal = fin["subtotal_inr"]
+        gst_amount = fin["gst_inr"]
+        gross_total = fin["gross_inr"]
         is_completed = bd.get("status") == "completed"
         if pmt_rows or bd.get("booking_source") == "direct":
-            remaining_balance = 0 if is_completed and bd.get("booking_source") != "direct" else (fin["remaining_paise"] // 100)
+            remaining_balance = 0 if is_completed and bd.get("booking_source") != "direct" else fin["remaining_inr"]
         else:
             remaining_balance = 0 if is_completed else max(0, gross_total - token_paid)
 
         bd["final_subtotal"] = final_subtotal
         bd["gst_amount"] = gst_amount
         bd["gross_total"] = gross_total
+        bd["subtotal_paise"] = fin["subtotal_paise"]
+        bd["gst_paise"] = fin["gst_paise"]
         bd["token_paid"] = token_paid
         bd["remaining_balance"] = remaining_balance
         bd["balance_due"] = remaining_balance
@@ -2664,7 +2676,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         bd["is_credit_booking"] = bool(bd.get("is_credit_booking", 0))
         bd["payment_due_date"] = bd.get("payment_due_date") or ""
         bd["rate_mode"] = bd.get("rate_mode") or "hourly"
-        bd["paid_amount"] = fin["paid_paise"] // 100
+        bd["paid_amount"] = fin["paid_inr"]
         bd["paid_amount_paise"] = fin["paid_paise"]
         bd["gross_total_paise"] = fin["gross_paise"]
         bd["remaining_balance_paise"] = fin["remaining_paise"]
@@ -5395,6 +5407,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     "room_name": bk.get("room_name") or "",
                     "slot_date": bk.get("booking_date") or "",
                     "payment_due_date": due_date,
+                    "subtotal_paise": fin["subtotal_paise"],
+                    "gst_paise": fin["gst_paise"],
                     "gross_total_paise": fin["gross_paise"],
                     "paid_paise": fin["paid_paise"],
                     "balance_due_paise": bal_paise,
@@ -5604,6 +5618,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     "booking_source": src,
                     "session_status": sess_st,
                     "payment_status": fin["payment_status"],
+                    "subtotal_paise": fin["subtotal_paise"],
+                    "gst_paise": fin["gst_paise"],
                     "gross_total_paise": fin["gross_paise"],
                     "paid_paise": fin["paid_paise"],
                     "balance_due_paise": fin["remaining_paise"],
