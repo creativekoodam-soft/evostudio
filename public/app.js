@@ -1824,6 +1824,10 @@ function navigateTo(page, slug = null) {
 }
 
 function switchStudioSubtab(subtab) {
+  const isEngineer = CURRENT_USER?.staff_role === 'engineer';
+  if (isEngineer && ['pending', 'reports', 'plan'].includes(subtab)) {
+    subtab = 'slots';
+  }
   STUDIO_SUBTAB = subtab;
   if (subtab === 'pending') {
     fetchPendingPaymentsLedger(false);
@@ -1909,6 +1913,7 @@ function renderHeaderNav() {
     if (locLabel && activeStudio) locLabel.textContent = `${activeStudio.name} · ${activeStudio.locality}`;
     if (ptsBtn) ptsBtn.style.display = 'none';
 
+    const isEngineer = CURRENT_USER?.staff_role === 'engineer';
     nav.innerHTML = `
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'slots' ? 'active' : ''}" onclick="switchStudioSubtab('slots')">
         ${t('nav_slot_cal')}
@@ -1916,21 +1921,29 @@ function renderHeaderNav() {
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'bookings' ? 'active' : ''}" onclick="switchStudioSubtab('bookings')">
         ${t('nav_partner_bookings')}
       </button>
-      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
+      ${
+        isEngineer
+          ? ''
+          : `<button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
         Pending Payments
-      </button>
+      </button>`
+      }
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
         Customers
       </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'quotes' ? 'active' : ''}" onclick="switchStudioSubtab('quotes')">
         Quotes
       </button>
-      <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
+      ${
+        isEngineer
+          ? ''
+          : `<button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
         Reports
       </button>
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'plan' ? 'active' : ''}" onclick="switchStudioSubtab('plan')">
         Plan &amp; Billing
-      </button>
+      </button>`
+      }
       <button class="nav-item ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
         ${t('nav_invoices')}
       </button>
@@ -1952,10 +1965,14 @@ function renderHeaderNav() {
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           <span>${t('nav_partner_bookings')}</span>
         </button>
-        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
+        ${
+          isEngineer
+            ? ''
+            : `<button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'pending' ? 'active' : ''}" onclick="switchStudioSubtab('pending')">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
           <span>Pending</span>
-        </button>
+        </button>`
+        }
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'customers' ? 'active' : ''}" onclick="switchStudioSubtab('customers')">
           <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
           <span>Customers</span>
@@ -1964,14 +1981,18 @@ function renderHeaderNav() {
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
           <span>Quotes</span>
         </button>
-        <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
+        ${
+          isEngineer
+            ? ''
+            : `<button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'reports' ? 'active' : ''}" onclick="switchStudioSubtab('reports')">
           <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           <span>Reports</span>
         </button>
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'plan' ? 'active' : ''}" onclick="switchStudioSubtab('plan')">
           <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
           <span>Plan</span>
-        </button>
+        </button>`
+        }
         <button class="mob-tab ${CURRENT_PAGE === 'studio-os' && STUDIO_SUBTAB === 'invoices' ? 'active' : ''}" onclick="switchStudioSubtab('invoices')">
           <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           <span>${t('nav_invoices')}</span>
@@ -4748,39 +4769,47 @@ function renderStudioOSPage() {
 
     ${proLockBannerHtml}
 
-    <div class="grid-4" style="margin-bottom:16px;">
+    <div class="${CURRENT_USER?.staff_role === 'engineer' ? 'grid-2' : 'grid-4'}" style="margin-bottom:16px;">
       <div class="card-box">
         <div style="font-size:0.7rem; color:var(--text-secondary);">Open Slots (${APP_STATE.selected_date.slice(5)})</div>
         <div style="font-size:1.3rem; font-weight:800; color:var(--brand); margin-top:2px;">${studio.total_available_slots}</div>
       </div>
-      <div class="card-box">
+      ${
+        CURRENT_USER?.staff_role === 'engineer'
+          ? ''
+          : `<div class="card-box">
         <div style="font-size:0.7rem; color:var(--text-secondary);">App Payouts</div>
         <div style="font-size:1.3rem; font-weight:800; color:var(--gold); margin-top:2px;">₹${tokenProtectedTotal.toLocaleString('en-IN')}</div>
-      </div>
+      </div>`
+      }
       <div class="card-box">
         <div style="font-size:0.7rem; color:var(--text-secondary);">Monthly Quota</div>
         <div style="font-size:1.3rem; font-weight:800; margin-top:2px;">
           ${studio.monthly_bookings_count || 0}${isFreeTier ? '/10' : ' (Pro)'}
         </div>
       </div>
-      <div class="card-box">
+      ${
+        CURRENT_USER?.staff_role === 'engineer'
+          ? ''
+          : `<div class="card-box">
         <div style="font-size:0.7rem; color:var(--text-secondary);">Total Billed</div>
         <div style="font-size:1.3rem; font-weight:800; color:var(--rose); margin-top:2px;">₹${totalRevenue.toLocaleString('en-IN')}</div>
-      </div>
+      </div>`
+      }
     </div>
 
     ${
       STUDIO_SUBTAB === 'bookings'
         ? bookingsSectionHtml
-        : STUDIO_SUBTAB === 'pending'
+        : STUDIO_SUBTAB === 'pending' && CURRENT_USER?.staff_role !== 'engineer'
         ? renderPendingPaymentsSection(studio)
         : STUDIO_SUBTAB === 'customers'
         ? renderCustomersDirectorySection(studio)
         : STUDIO_SUBTAB === 'quotes'
         ? renderQuotationsSection(studio)
-        : STUDIO_SUBTAB === 'reports'
+        : STUDIO_SUBTAB === 'reports' && CURRENT_USER?.staff_role !== 'engineer'
         ? renderStudioReportsSection(studio)
-        : STUDIO_SUBTAB === 'plan'
+        : STUDIO_SUBTAB === 'plan' && CURRENT_USER?.staff_role !== 'engineer'
         ? renderStudioPlanBillingSection(studio)
         : STUDIO_SUBTAB === 'invoices'
         ? invoicesSectionHtml
@@ -6522,12 +6551,18 @@ function renderCustomersDirectorySection(studio) {
   }
   const customers = CUSTOMERS_DIR_DATA?.customers || [];
   const fmtPaise = (p) => `₹${Math.round(Number(p || 0) / 100).toLocaleString('en-IN')}`;
-  const filters = [
-    { key: 'all', label: 'All' },
-    { key: 'with_balance', label: 'With Balance' },
-    { key: 'overdue', label: 'Overdue' },
-    { key: 'repeat', label: 'Repeat (2+)' },
-  ];
+  const isOwner = CURRENT_USER?.staff_role !== 'engineer';
+  const filters = isOwner
+    ? [
+        { key: 'all', label: 'All' },
+        { key: 'with_balance', label: 'With Balance' },
+        { key: 'overdue', label: 'Overdue' },
+        { key: 'repeat', label: 'Repeat (2+)' },
+      ]
+    : [
+        { key: 'all', label: 'All' },
+        { key: 'repeat', label: 'Repeat (2+)' },
+      ];
 
   return `
     <div class="card-box" style="margin-bottom:18px;">
@@ -6582,7 +6617,11 @@ function renderCustomersDirectorySection(studio) {
                             : ''
                         }
                         <div class="mono-num" style="font-size:0.74rem; color:var(--brand); font-weight:700; margin-top:4px;">
-                          Total Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}
+                          ${
+                            isOwner
+                              ? `Total Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}`
+                              : `${c.last_session_date ? `Last Visit: ${escapeHtml(c.last_session_date)}` : 'Operational Profile'}`
+                          }
                         </div>
                       </div>
                       <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -6616,9 +6655,15 @@ async function openCustomerDetailModal(studioId, phone10) {
       <div style="display:grid; gap:12px;">
         <div class="summary-box" style="padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px;">
           <div style="font-weight:800; font-size:0.95rem;">${escapeHtml(c.display_name || c.phone_10)} · +91 ${escapeHtml(c.phone_10)}</div>
-          <div class="mono-num" style="font-size:0.76rem; color:var(--brand); font-weight:700; margin-top:4px;">
-            Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}
-          </div>
+          ${
+            isOwner
+              ? `<div class="mono-num" style="font-size:0.76rem; color:var(--brand); font-weight:700; margin-top:4px;">
+                  Billed: ${fmtPaise(c.total_billed_paise)} · Paid: ${fmtPaise(c.total_paid_paise)} · Outstanding: ${fmtPaise(c.outstanding_paise)}
+                </div>`
+              : `<div style="font-size:0.76rem; color:var(--text-secondary); margin-top:4px;">
+                  ${c.total_bookings || 0} Booking${c.total_bookings === 1 ? '' : 's'}${c.last_session_date ? ` · Last Visit: ${escapeHtml(c.last_session_date)}` : ''}
+                </div>`
+          }
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
@@ -6657,12 +6702,14 @@ async function openCustomerDetailModal(studioId, phone10) {
             .map(
               (b) => `<div style="font-size:0.74rem; padding:6px 8px; border:1px solid var(--border); border-radius:8px; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px;">
                 <span><strong>#${escapeHtml(b.booking_code)}</strong> · ${escapeHtml(b.project_title)} (${escapeHtml(b.slot_date)})</span>
-                <span class="mono-num">Due ${fmtPaise(b.balance_due_paise)}</span>
+                ${isOwner ? `<span class="mono-num">Due ${fmtPaise(b.balance_due_paise)}</span>` : ''}
               </div>`
             )
             .join('')}
         </div>
-        <div>
+        ${
+          isOwner
+            ? `<div>
           <div style="font-size:0.78rem; font-weight:800; margin-bottom:6px;">Payment Timeline (${(c.payments || []).length})</div>
           ${(c.payments || [])
             .map(
@@ -6672,7 +6719,9 @@ async function openCustomerDetailModal(studioId, phone10) {
               </div>`
             )
             .join('')}
-        </div>
+        </div>`
+            : ''
+        }
       </div>
     `;
     _ensureDynamicModal('customerDetailModal', '👤 Customer Profile & Credit History', bodyHtml);

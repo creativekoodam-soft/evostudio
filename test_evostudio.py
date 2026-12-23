@@ -1666,9 +1666,10 @@ def run_tests():
         assert h.response_status == expect_status, f"Pending payments returned {h.response_status}, expected {expect_status}: {h.response_data}"
         return h.response_data
 
-    # 3. Cross-studio 403 & Creator 403 rejection
+    # 3. Cross-studio 403, Creator 403, & Engineer 403 rejection
     api_get_pending(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
     api_get_pending(studio_id="stu-4", expect_status=403, token=creator1_token)
+    api_get_pending(studio_id="stu-1", expect_status=403, token=stu1_eng_token)
 
     # 1. Exact integer-paise KPI math on stu-4 (excludes cancelled dir_bk_id & complimentary comp_bk)
     # Create one fresh partially paid booking on stu-4 (gross 10000 INR, advance 2500 INR -> 7500 INR due)
@@ -1860,6 +1861,18 @@ def run_tests():
         expect_status=403,
         token=stu1_eng_token,
     )
+    eng_custs = api_get_customers(studio_id="stu-1", expect_status=200, token=stu1_eng_token)["customers"]
+    assert len(eng_custs) > 0, "Engineer should see operational customer list for own studio"
+    for ec in eng_custs:
+        for stripped_k in ("total_billed_paise", "total_paid_paise", "outstanding_paise", "overdue_paise", "credit_limit_paise"):
+            assert stripped_k not in ec, f"Engineer must not see {stripped_k} in /api/studio/customers"
+        assert "display_name" in ec and "phone_10" in ec and "total_bookings" in ec
+    eng_cd = api_get_customer_detail("9840122334", studio_id="stu-1", expect_status=200, token=stu1_eng_token)["customer"]
+    for stripped_k in ("total_billed_paise", "total_paid_paise", "outstanding_paise", "overdue_paise", "credit_limit_paise"):
+        assert stripped_k not in eng_cd, f"Engineer must not see {stripped_k} in /api/studio/customer-detail"
+    assert "bookings" in eng_cd and "total_bookings" in eng_cd
+    eng_state = api_get_state(role="studio", token=stu1_eng_token)
+    assert eng_state["token_payouts"] == [] and eng_state["payouts"] == [], "Engineer state must strip studio-wide payouts"
 
     # 1. Direct + marketplace bookings with different phone formats (+91 / spaces) merge into one customer
     merge_date = (datetime.now() + timedelta(days=10)).strftime("%Y-%m-%d")
@@ -2063,7 +2076,8 @@ def run_tests():
         assert h.response_status == expect_status, f"CSV export returned {h.response_status}: {h.response_data}"
         return h
 
-    # 4. Engineer gets 403 on CSV export; Creator & cross-studio get 403 on all report/export endpoints
+    # 4. Engineer gets 403 on reports & CSV export; Creator & cross-studio get 403 on all report/export endpoints
+    api_get_reports(studio_id="stu-1", expect_status=403, token=stu1_eng_token)
     api_get_reports(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
     api_get_reports(studio_id="stu-4", expect_status=403, token=creator1_token)
     api_get_csv(studio_id="stu-1", exp_type="invoices", expect_status=403, token=stu1_eng_token)

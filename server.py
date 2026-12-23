@@ -2751,8 +2751,17 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         booking_map[bd["id"]] = bd
         bookings.append(bd)
 
-    payouts = [dict(p) for p in cur.execute("SELECT * FROM token_payouts ORDER BY created_at DESC").fetchall()]
-    route_payouts = [dict(p) for p in cur.execute("SELECT * FROM payouts ORDER BY created_at DESC").fetchall()]
+    is_engineer_staff = bool(
+        current_user
+        and current_user.get("role") == "studio"
+        and (current_user.get("staff_role") or "").strip().lower() == "engineer"
+    )
+    if is_engineer_staff:
+        payouts = []
+        route_payouts = []
+    else:
+        payouts = [dict(p) for p in cur.execute("SELECT * FROM token_payouts ORDER BY created_at DESC").fetchall()]
+        route_payouts = [dict(p) for p in cur.execute("SELECT * FROM payouts ORDER BY created_at DESC").fetchall()]
     invoices = []
     for inv_row in cur.execute("SELECT * FROM invoices ORDER BY issued_at DESC").fetchall():
         idict = dict(inv_row)
@@ -5300,6 +5309,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         if user.get("role") not in ("studio", "admin"):
             self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
             return
+        if user.get("role") == "studio" and (user.get("staff_role") or "").strip().lower() == "engineer":
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can view pending payment totals."}, 403)
+            return
 
         qs = urllib.parse.parse_qs(parsed.query)
         req_studio_id = resolve_studio_id(qs.get("studio_id", [None])[0] or user.get("studio_id"))
@@ -5730,6 +5742,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 -x["total_billed_paise"],
             )
         )
+        is_engineer = user.get("role") == "studio" and (user.get("staff_role") or "").strip().lower() == "engineer"
+        if is_engineer:
+            for item in items:
+                for fin_key in ("total_billed_paise", "total_paid_paise", "outstanding_paise", "overdue_paise", "credit_limit_paise"):
+                    item.pop(fin_key, None)
         self._send_json({"ok": True, "studio_id": req_studio_id, "customers": items}, 200)
 
     def handle_studio_customer_detail(self, parsed):
@@ -5768,6 +5785,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": False, "error": "Customer not found for this studio."}, 404)
             return
 
+        is_engineer = user.get("role") == "studio" and (user.get("staff_role") or "").strip().lower() == "engineer"
+        if is_engineer:
+            cust = dict(cust)
+            for fin_key in ("total_billed_paise", "total_paid_paise", "outstanding_paise", "overdue_paise", "credit_limit_paise"):
+                cust.pop(fin_key, None)
         self._send_json({"ok": True, "studio_id": req_studio_id, "customer": cust}, 200)
 
     def handle_studio_customers_update(self, p):
@@ -6326,6 +6348,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
         if user.get("role") not in ("studio", "admin"):
             self._send_json({"ok": False, "error": "Forbidden: Studio staff credentials required."}, 403)
+            return
+        if user.get("role") == "studio" and (user.get("staff_role") or "").strip().lower() == "engineer":
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can view revenue reports."}, 403)
             return
 
         qs = urllib.parse.parse_qs(parsed.query)
