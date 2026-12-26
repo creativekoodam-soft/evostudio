@@ -187,6 +187,11 @@
         badgeEl.textContent = `#${data.booking_code}`;
         const balPaise = Number(data.balance_due_paise || 0);
         const isPaid = balPaise <= 0 || data.payment_status === 'paid';
+        const studioUpiId = (data.studio_upi_id || '').trim();
+        const amountInr = (balPaise / 100).toFixed(2);
+        const upiDeepLink = studioUpiId
+          ? `upi://pay?pa=${encodeURIComponent(studioUpiId)}&pn=${encodeURIComponent(data.studio_name || 'Evostudio Partner')}&am=${encodeURIComponent(amountInr)}&cu=INR`
+          : '';
 
         contentEl.innerHTML = `
           <h1>${esc(data.studio_name)}</h1>
@@ -203,7 +208,26 @@
             isPaid
               ? '<div class="paid-banner">✓ Paid in Full</div>'
               : `<button id="payNowBtn" class="btn btn-primary" onclick="startPublicCheckout()">Pay ${fmtPaise(balPaise)} Now</button>
-                 <div id="fallbackBox"></div>`
+                 <div id="fallbackBox"></div>
+                 ${
+                   studioUpiId
+                     ? `<div class="summary-box" style="margin-top:16px; margin-bottom:0; background:#F8FAFC; border:1px dashed #CBD5E1;">
+                          <div style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">
+                            Or Pay Direct via UPI
+                          </div>
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                            <strong class="mono" style="font-size:14px; color:var(--text);">${esc(studioUpiId)}</strong>
+                            <button type="button" class="btn btn-ghost" style="width:auto; margin-top:0; padding:6px 12px; font-size:12px;" onclick="navigator.clipboard?.writeText('${esc(studioUpiId)}'); this.textContent='Copied ✓';">Copy UPI ID</button>
+                          </div>
+                          <a href="${esc(upiDeepLink)}" class="btn btn-ghost" style="display:block; text-align:center; text-decoration:none; margin-top:10px; font-size:13px;">
+                            Open UPI App (₹${esc(amountInr)}) →
+                          </a>
+                          <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">
+                            0% gateway fee direct to ${esc(data.studio_name)}. Share payment screenshot with the studio to confirm.
+                          </div>
+                        </div>`
+                     : ''
+                 }`
           }
         `;
         window._payInfo = data;

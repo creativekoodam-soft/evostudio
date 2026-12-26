@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS studios (
   close_hour INTEGER NOT NULL DEFAULT 21,
   gst_registered INTEGER NOT NULL DEFAULT 1,
   owner_works_as_engineer INTEGER NOT NULL DEFAULT 0,
+  partner_type TEXT NOT NULL DEFAULT 'studio',
+  upi_id TEXT NOT NULL DEFAULT '',
+  allow_remote_sessions INTEGER NOT NULL DEFAULT 0,
   owner_id TEXT
 );
 

@@ -2212,7 +2212,7 @@ function renderExploreDirectory() {
 
           <div class="card-body">
             <div class="card-meta-row">
-              <span>${escapeHtml(st.budget_band)} · ${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
+              <span>${escapeHtml(st.partner_type === 'solo' ? 'Solo Technician' : 'Studio Facility')} · ${escapeHtml(st.budget_band)} · ${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
               <span><strong style="color:var(--rose);">★</strong> <strong>${st.rating}</strong> (${st.review_count} reviews)</span>
             </div>
 
@@ -4743,6 +4743,7 @@ function renderStudioOSPage() {
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <h1 style="font-size:1.15rem; font-weight:800;">${escapeHtml(studio.name)}</h1>
           <span class="tag">${escapeHtml(studio.locality)}</span>
+          <span class="tag">${escapeHtml(studio.partner_type === 'solo' ? 'Solo Technician' : 'Studio Facility')}</span>
           <span class="tag" style="color:var(--rose);">★ ${studio.rating} (${studio.review_count})</span>
           ${
             CURRENT_USER?.staff_role === 'engineer'
@@ -5802,9 +5803,42 @@ function openStudioTaxProfileModal(studioId) {
   if (!body) return;
 
   const isGst = st.gst_registered !== 0 && st.gst_registered !== false;
+  const partnerType = (st.partner_type || 'studio') === 'solo' ? 'solo' : 'studio';
+  const upiId = st.upi_id || '';
+  const allowRemote = Boolean(Number(st.allow_remote_sessions || 0));
   body.innerHTML = `
     <div style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
-      Manage legal tax registration and invoicing structure for <strong>${escapeHtml(st.name)}</strong>.
+      Manage legal tax registration, partner mode, and optional direct UPI details for <strong>${escapeHtml(st.name)}</strong>.
+    </div>
+
+    <div class="form-row">
+      <label>Partner Type</label>
+      <select id="editStudioPartnerType" class="select-field">
+        <option value="studio" ${partnerType === 'studio' ? 'selected' : ''}>Studio Facility</option>
+        <option value="solo" ${partnerType === 'solo' ? 'selected' : ''}>Solo Freelancer / Technician</option>
+      </select>
+    </div>
+
+    <div class="form-row">
+      <label>UPI ID (Personal or Business, Optional)</label>
+      <input
+        type="text"
+        id="editStudioUpiId"
+        class="field"
+        value="${escapeHtml(upiId)}"
+        placeholder="name@okaxis / phone@ybl"
+        style="font-family:var(--font-mono);"
+      />
+      <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:4px;">
+        Shown as a 0% fee direct-pay option on client payment links (pay.html). No current account required.
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600;">
+        <input type="checkbox" id="editStudioAllowRemote" ${allowRemote ? 'checked' : ''} />
+        <span>Allow remote jobs without physical arrival PIN</span>
+      </label>
     </div>
 
     <div class="form-row">
@@ -6064,6 +6098,9 @@ async function toggleOwnerWorksAsEngineer(studioId, checked) {
 async function submitStudioTaxProfile(studioId) {
   const gstRegistered = document.getElementById('editStudioGstReg').value === '1' ? 1 : 0;
   const gstin = document.getElementById('editStudioGstin').value.trim().toUpperCase();
+  const partnerType = document.getElementById('editStudioPartnerType')?.value === 'solo' ? 'solo' : 'studio';
+  const upiId = (document.getElementById('editStudioUpiId')?.value || '').trim();
+  const allowRemoteSessions = document.getElementById('editStudioAllowRemote')?.checked ? 1 : 0;
 
   if (gstRegistered && (!gstin || gstin.length < 15)) {
     alert('Please enter a valid 15-character GSTIN.');
@@ -6075,12 +6112,15 @@ async function submitStudioTaxProfile(studioId) {
       studio_id: studioId,
       gst_registered: gstRegistered,
       gstin: gstin,
+      partner_type: partnerType,
+      upi_id: upiId,
+      allow_remote_sessions: allowRemoteSessions,
       selected_date: APP_STATE.selected_date,
     });
     closeModal('taxProfileModal');
     APP_STATE = data.state || APP_STATE;
     renderAll();
-    showToast(`Tax profile updated: ${gstRegistered ? 'GST Registered (' + gstin + ')' : 'Bill of Supply (Non-GST)'}`);
+    showToast(`Profile updated: ${partnerType === 'solo' ? 'Solo Technician' : 'Studio Facility'} · ${gstRegistered ? 'GST (' + gstin + ')' : 'Bill of Supply'}`);
   } catch (e) {
     alert(e.message || 'Could not update tax profile');
   }

@@ -902,6 +902,9 @@ def migrate_db(cur):
         ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
         ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
         ("owner_works_as_engineer", "INTEGER NOT NULL DEFAULT 0"),
+        ("partner_type", "TEXT NOT NULL DEFAULT 'studio'"),
+        ("upi_id", "TEXT NOT NULL DEFAULT ''"),
+        ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
     ]:
         if col_name not in existing_stu_cols:
             cur.execute(f"ALTER TABLE studios ADD COLUMN {col_name} {col_type};")
@@ -1204,6 +1207,9 @@ def init_db():
             ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
             ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
             ("owner_works_as_engineer", "INTEGER NOT NULL DEFAULT 0"),
+            ("partner_type", "TEXT NOT NULL DEFAULT 'studio'"),
+            ("upi_id", "TEXT NOT NULL DEFAULT ''"),
+            ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
         cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;")
@@ -1348,7 +1354,10 @@ def init_db():
             billing_cycle TEXT NOT NULL DEFAULT 'monthly',
             trial_ends_at TEXT NOT NULL DEFAULT '',
             plan_expires_at TEXT NOT NULL DEFAULT '',
-            owner_works_as_engineer INTEGER NOT NULL DEFAULT 0
+            owner_works_as_engineer INTEGER NOT NULL DEFAULT 0,
+            partner_type TEXT NOT NULL DEFAULT 'studio',
+            upi_id TEXT NOT NULL DEFAULT '',
+            allow_remote_sessions INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS studio_rooms (
@@ -3438,9 +3447,32 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
         conn = get_db()
         cur = conn.cursor()
+        existing_row = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        existing = dict(existing_row) if existing_row else {}
+
+        raw_partner_type = p.get("partner_type")
+        if raw_partner_type is not None and str(raw_partner_type).strip() != "":
+            partner_type = str(raw_partner_type).strip().lower()
+            if partner_type not in ("studio", "solo"):
+                conn.close()
+                self._send_json({"ok": False, "error": "partner_type must be 'studio' or 'solo'."}, 400)
+                return
+        else:
+            partner_type = (existing.get("partner_type") or "studio").strip().lower()
+
+        if "upi_id" in p and p.get("upi_id") is not None:
+            upi_id = str(p.get("upi_id") or "").strip()
+        else:
+            upi_id = str(existing.get("upi_id") or "").strip()
+
+        if "allow_remote_sessions" in p and p.get("allow_remote_sessions") is not None:
+            allow_remote_sessions = 1 if p.get("allow_remote_sessions") in (1, "1", True) else 0
+        else:
+            allow_remote_sessions = int(existing.get("allow_remote_sessions") or 0)
+
         cur.execute(
-            "UPDATE studios SET gst_registered = ?, gstin = ? WHERE id = ?",
-            (gst_registered, gstin, studio_id),
+            "UPDATE studios SET gst_registered = ?, gstin = ?, partner_type = ?, upi_id = ?, allow_remote_sessions = ? WHERE id = ?",
+            (gst_registered, gstin, partner_type, upi_id, allow_remote_sessions, studio_id),
         )
         conn.commit()
         updated_studio = dict(cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone())
@@ -5165,12 +5197,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             new_due_date = str(p["payment_due_date"]).strip()
             bk["payment_due_date"] = new_due_date
 
-        # 3. Check-in (with PIN or Owner bypass for direct bookings)
+        # 3. Check-in (with PIN, Owner bypass for direct bookings, or remote-enabled studio)
+        studio_remote_row = cur.execute("SELECT allow_remote_sessions FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        studio_allows_remote = bool(studio_remote_row and int(studio_remote_row["allow_remote_sessions"] or 0) == 1)
         if p.get("action") == "check_in" or p.get("session_status") == "checked_in":
             if p.get("bypass_pin"):
-                if (bk.get("booking_source") or "marketplace") != "direct":
+                if not studio_allows_remote and (bk.get("booking_source") or "marketplace") != "direct":
                     conn.close()
-                    self._send_json({"ok": False, "error": "PIN bypass is only permitted for Direct bookings."}, 400)
+                    self._send_json({"ok": False, "error": "PIN bypass is only permitted for Direct bookings or remote-enabled studios."}, 400)
                     return
                 if not is_owner and not owner_authorized:
                     conn.close()

@@ -1883,6 +1883,90 @@ def run_tests():
     assert round_info_paid["payment_status"] == "paid"
     assert round_info_paid["balance_due_paise"] == 0, f"Paid booking must return balance_due_paise=0, got {round_info_paid['balance_due_paise']}"
 
+    # Solo Freelancer / Technician, Optional UPI ID & Remote Session PIN Bypass
+    api_post(
+        "/api/studios/update-tax-profile",
+        {
+            "studio_id": "stu-1",
+            "gst_registered": 1,
+            "gstin": "33AABCK4829L1Z5",
+            "partner_type": "solo",
+            "upi_id": "test@okaxis",
+            "allow_remote_sessions": 1,
+        },
+        token=stu1_eng_token,
+        expect_status=403,
+    )
+    solo_res = api_post(
+        "/api/studios/update-tax-profile",
+        {
+            "studio_id": "stu-1",
+            "gst_registered": 1,
+            "gstin": "33AABCK4829L1Z5",
+            "partner_type": "solo",
+            "upi_id": "test@okaxis",
+            "allow_remote_sessions": 1,
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert solo_res["studio"]["partner_type"] == "solo"
+    assert solo_res["studio"]["upi_id"] == "test@okaxis"
+    assert solo_res["studio"]["allow_remote_sessions"] == 1
+
+    # Public pay-info returns studio_upi_id
+    solo_pay_info = api_get_public_pay_info(round_tok, expect_status=200)
+    assert solo_pay_info["studio_upi_id"] == "test@okaxis", f"Expected test@okaxis, got {solo_pay_info.get('studio_upi_id')}"
+
+    # Remote-enabled solo studio can transition booking cleanly without physical PIN bypass error
+    remote_bk_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "room_id": "rm-101",
+            "creator_name": "Remote Client",
+            "creator_phone": "9840099988",
+            "creator_project": "Remote Mix Session",
+            "slot_date": round_date,
+            "slot_hours": [16],
+            "rate_mode": "package",
+            "negotiated_amount": 5000,
+            "advance_amount": 0,
+            "idempotency_key": "test-remote-solo-pin-bypass",
+            "selected_date": round_date,
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    remote_bk_id = remote_bk_res["created_booking_id"]
+    remote_chk = api_post(
+        "/api/bookings/update-tracking",
+        {
+            "booking_id": remote_bk_id,
+            "action": "check_in",
+            "bypass_pin": True,
+            "selected_date": round_date,
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert remote_chk["ok"] is True
+    remote_deliv = api_post(
+        "/api/bookings/configure-delivery",
+        {
+            "booking_id": remote_bk_id,
+            "delivery_mode": "cloud_link",
+            "delivery_file_label": "RemoteMix_Final.wav",
+            "preview_url": "https://vimeo.com/remote-preview",
+            "master_url": "https://drive.google.com/remote-master",
+            "selected_date": round_date,
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert remote_deliv["configured_booking_id"] == remote_bk_id
+    print("PASS: Solo technician profile, UPI ID on pay-info, and remote PIN bypass")
+
     # =========================================================================
     # CUSTOMER DIRECTORY + CREDIT HISTORY VERIFICATION
     # =========================================================================
