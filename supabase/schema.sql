@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   banner_or_company TEXT,
   tier TEXT DEFAULT 'Silver',
   points INTEGER DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS studios (
   open_hour INTEGER NOT NULL DEFAULT 9,
   close_hour INTEGER NOT NULL DEFAULT 21,
   gst_registered INTEGER NOT NULL DEFAULT 1,
+  owner_works_as_engineer INTEGER NOT NULL DEFAULT 0,
   owner_id TEXT
 );
 

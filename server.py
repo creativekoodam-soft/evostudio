@@ -901,6 +901,7 @@ def migrate_db(cur):
         ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
         ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
         ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
+        ("owner_works_as_engineer", "INTEGER NOT NULL DEFAULT 0"),
     ]:
         if col_name not in existing_stu_cols:
             cur.execute(f"ALTER TABLE studios ADD COLUMN {col_name} {col_type};")
@@ -1063,10 +1064,14 @@ def migrate_db(cur):
             banner_or_company TEXT,
             tier TEXT DEFAULT 'Silver',
             points INTEGER DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
         """
     )
+    existing_user_cols = {row[1] for row in cur.execute("PRAGMA table_info(users)").fetchall()}
+    if "is_active" not in existing_user_cols:
+        cur.execute("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;")
     u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if u_count == 0:
         seed_users(cur)
@@ -1198,8 +1203,10 @@ def init_db():
             ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
             ("trial_ends_at", "TEXT NOT NULL DEFAULT ''"),
             ("plan_expires_at", "TEXT NOT NULL DEFAULT ''"),
+            ("owner_works_as_engineer", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
+        cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;")
         cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas' AND plan_tier = 'free' AND trial_ends_at = '' AND plan_expires_at = '';")
         cur.execute(
             """
@@ -1340,7 +1347,8 @@ def init_db():
             plan_status TEXT NOT NULL DEFAULT 'active',
             billing_cycle TEXT NOT NULL DEFAULT 'monthly',
             trial_ends_at TEXT NOT NULL DEFAULT '',
-            plan_expires_at TEXT NOT NULL DEFAULT ''
+            plan_expires_at TEXT NOT NULL DEFAULT '',
+            owner_works_as_engineer INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS studio_rooms (
@@ -1567,6 +1575,7 @@ def init_db():
             banner_or_company TEXT,
             tier TEXT DEFAULT 'Silver',
             points INTEGER DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
 
@@ -2472,7 +2481,44 @@ def build_state_payload(date_str=None, role=None, current_user=None):
     room_name_map = {r["id"]: r["name"] for r in rooms_rows}
     next_date_str = (datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     slots_rows = cur.execute("SELECT * FROM room_slots WHERE slot_date IN (?, ?)", (date_str, next_date_str)).fetchall()
-    engineers = [dict(e) for e in cur.execute("SELECT * FROM engineers WHERE is_active = 1").fetchall()]
+    inactive_user_ids = {
+        r["id"]
+        for r in cur.execute("SELECT id FROM users WHERE COALESCE(is_active, 1) = 0").fetchall()
+    }
+    engineers = []
+    eng_ids_seen = set()
+    for e in cur.execute("SELECT id, studio_id, name, specialty, hourly_or_shift_rate, is_active FROM engineers WHERE is_active = 1").fetchall():
+        ed = dict(e)
+        eid = ed.get("id") or ""
+        if eid.startswith("eng-usr-") and eid[4:] in inactive_user_ids:
+            continue
+        engineers.append(ed)
+        eng_ids_seen.add(eid)
+    # Include studio owners who toggled owner_works_as_engineer = 1
+    owner_names_by_studio = {}
+    for ur in cur.execute(
+        "SELECT studio_id, name FROM users WHERE role = 'studio' AND LOWER(COALESCE(staff_role, 'owner')) = 'owner' AND COALESCE(is_active, 1) = 1"
+    ).fetchall():
+        rsid = resolve_studio_id(ur["studio_id"])
+        if rsid and rsid not in owner_names_by_studio:
+            owner_names_by_studio[rsid] = ur["name"]
+    for st in studios_rows:
+        st_dict = dict(st)
+        if int(st_dict.get("owner_works_as_engineer") or 0) == 1:
+            owner_eng_id = f"eng-owner-{st_dict['id']}"
+            if owner_eng_id not in eng_ids_seen:
+                o_name = owner_names_by_studio.get(st_dict["id"]) or f"{st_dict['name']} Owner"
+                engineers.append(
+                    {
+                        "id": owner_eng_id,
+                        "studio_id": st_dict["id"],
+                        "name": f"{o_name} (Owner)",
+                        "specialty": "Studio Owner & Engineer",
+                        "hourly_or_shift_rate": 0,
+                        "is_active": 1,
+                    }
+                )
+                eng_ids_seen.add(owner_eng_id)
     eng_map = {e["id"]: e["name"] for e in engineers}
 
     daily_booking_counts = {}
@@ -2621,6 +2667,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         )
         if is_owning_or_admin:
             sd["has_pro"] = studio_has_pro(sd)
+            sd["owner_works_as_engineer"] = bool(int(sd.get("owner_works_as_engineer") or 0))
         else:
             sd.pop("plan_tier", None)
             sd.pop("plan_status", None)
@@ -2628,6 +2675,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
             sd.pop("trial_ends_at", None)
             sd.pop("plan_expires_at", None)
             sd.pop("has_pro", None)
+            sd.pop("owner_works_as_engineer", None)
         sd["rooms"] = rooms_by_studio.get(sd["id"], [])
         sd["total_available_slots"] = sum(r["available_slots_count"] for r in sd["rooms"])
         sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
@@ -2945,7 +2993,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         if not row:
             return None
-        return dict(row)
+        user_dict = dict(row)
+        if user_dict.get("is_active") is not None and int(user_dict.get("is_active")) == 0:
+            return None
+        return user_dict
 
     def handle_auth_login(self, p):
         phone_raw = p.get("phone", "")
@@ -2972,6 +3023,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         user = dict(user_row)
         if not verify_pin(pin, user["pin_hash"]):
             self._send_json({"ok": False, "error": "Invalid mobile number or PIN. Please check your credentials."}, 401)
+            return
+
+        if user.get("is_active") is not None and int(user.get("is_active")) == 0:
+            self._send_json({"ok": False, "error": "This account has been deactivated. Please contact your Studio Owner."}, 403)
             return
 
         if expected_role and user["role"] != expected_role:
@@ -3224,6 +3279,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/studio/subscription":
                 self.handle_studio_subscription(parsed)
                 return
+            if parsed.path == "/api/studio/team":
+                self.handle_studio_team(parsed)
+                return
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
                 return
@@ -3276,6 +3334,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_quotations_update_status(payload)
             elif parsed.path == "/api/studio/subscription/start-trial":
                 self.handle_studio_subscription_start_trial(payload)
+            elif parsed.path == "/api/studio/team/add":
+                self.handle_studio_team_add(payload)
+            elif parsed.path == "/api/studio/team/update":
+                self.handle_studio_team_update(payload)
+            elif parsed.path == "/api/studio/team/toggle-owner-engineer":
+                self.handle_studio_team_toggle_owner_engineer(payload)
             elif parsed.path == "/api/admin/studios/set-plan":
                 self.handle_admin_set_plan(payload)
             elif parsed.path == "/api/public/create-pay-order":
@@ -6650,6 +6714,282 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         updated = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
         conn.close()
         self._send_json({"ok": True, "subscription": self._build_subscription_payload(updated)}, 200)
+
+    def _require_studio_owner(self, studio_id_hint=None):
+        """Enforce Studio Owner (or Admin) auth and same-studio scoping for Team endpoints."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return None, None
+        if user.get("role") not in ("studio", "admin"):
+            self._send_json({"ok": False, "error": "Forbidden: Studio Owner credentials required."}, 403)
+            return None, None
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
+        if not is_owner:
+            self._send_json({"ok": False, "error": "Forbidden: Only Studio Owner can manage team members."}, 403)
+            return None, None
+        studio_id = resolve_studio_id(studio_id_hint or user.get("studio_id"))
+        if user.get("role") == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            if not u_sid or not studio_id or studio_id != u_sid:
+                self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+                return None, None
+        if not studio_id:
+            self._send_json({"ok": False, "error": "Studio ID is required."}, 400)
+            return None, None
+        return user, studio_id
+
+    @staticmethod
+    def _safe_team_member(row) -> Dict:
+        d = dict(row)
+        return {
+            "id": d["id"],
+            "name": d["name"],
+            "phone": d["phone"],
+            "staff_role": d.get("staff_role") or "engineer",
+            "is_active": bool(int(d.get("is_active") if d.get("is_active") is not None else 1)),
+            "created_at": d.get("created_at") or "",
+        }
+
+    def handle_studio_team(self, parsed):
+        """GET /api/studio/team — Owner-only list of staff engineers & owner-engineer flag."""
+        qs = urllib.parse.parse_qs(parsed.query)
+        user, studio_id = self._require_studio_owner(qs.get("studio_id", [None])[0])
+        if not user:
+            return
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name, owner_works_as_engineer FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        rows = cur.execute(
+            """
+            SELECT id, name, phone, staff_role, is_active, created_at
+            FROM users
+            WHERE role = 'studio'
+              AND (studio_id = ? OR studio_id = ?)
+              AND LOWER(COALESCE(staff_role, '')) = 'engineer'
+            ORDER BY COALESCE(is_active, 1) DESC, name ASC
+            """,
+            (studio_id, studio["id"]),
+        ).fetchall()
+        conn.close()
+        sd = dict(studio)
+        self._send_json(
+            {
+                "ok": True,
+                "studio_id": studio_id,
+                "owner_works_as_engineer": bool(int(sd.get("owner_works_as_engineer") or 0)),
+                "members": [self._safe_team_member(r) for r in rows],
+            },
+            200,
+        )
+
+    def handle_studio_team_add(self, p):
+        """POST /api/studio/team/add — Owner-only creation of an Engineer staff login."""
+        user, studio_id = self._require_studio_owner(p.get("studio_id"))
+        if not user:
+            return
+        name = str(p.get("name") or "").strip()
+        phone_raw = str(p.get("phone") or "").strip()
+        pin = str(p.get("pin") or "").strip()
+        specialty = str(p.get("specialty") or "Studio Engineer").strip() or "Studio Engineer"
+        try:
+            rate = int(p.get("hourly_or_shift_rate") or 0)
+        except Exception:
+            rate = 0
+        if rate < 0:
+            rate = 0
+
+        if not name:
+            self._send_json({"ok": False, "error": "Engineer name is required."}, 400)
+            return
+        phone_norm = normalize_phone(phone_raw)
+        if len(phone_norm) != 10 or not phone_norm.isdigit():
+            self._send_json({"ok": False, "error": "Valid 10-digit mobile number is required."}, 400)
+            return
+        if len(pin) != 4 or not pin.isdigit():
+            self._send_json({"ok": False, "error": "PIN must be exactly 4 digits."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        existing = cur.execute(
+            "SELECT id FROM users WHERE phone = ? OR phone = ?",
+            (phone_norm, f"+91 {phone_norm[:5]} {phone_norm[5:]}"),
+        ).fetchone()
+        if existing:
+            conn.close()
+            self._send_json({"ok": False, "error": "A user with this mobile number already exists."}, 409)
+            return
+
+        user_id = f"usr-eng-{secrets.token_hex(5)}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        pin_hashed = hash_pin(pin)
+        cur.execute(
+            """
+            INSERT INTO users (id, name, phone, pin_hash, role, studio_id, staff_role, banner_or_company, tier, points, is_active, created_at)
+            VALUES (?, ?, ?, ?, 'studio', ?, 'engineer', ?, 'free', 0, 1, ?)
+            """,
+            (user_id, name, phone_norm, pin_hashed, studio_id, studio["name"], now_str),
+        )
+        eng_id = f"eng-{user_id}"
+        cur.execute(
+            """
+            INSERT INTO engineers (id, studio_id, name, specialty, hourly_or_shift_rate, is_active)
+            VALUES (?, ?, ?, ?, ?, 1)
+            ON CONFLICT(id) DO UPDATE SET name = EXCLUDED.name, specialty = EXCLUDED.specialty, is_active = 1
+            """,
+            (eng_id, studio_id, name, specialty, rate),
+        )
+        conn.commit()
+        created = cur.execute(
+            "SELECT id, name, phone, staff_role, is_active, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        conn.close()
+        self._send_json(
+            {"ok": True, "member": self._safe_team_member(created), "engineer_id": eng_id},
+            201,
+        )
+
+    def handle_studio_team_update(self, p):
+        """POST /api/studio/team/update — Owner-only Reset PIN, Activate/Deactivate, or Remove engineer."""
+        user, studio_id = self._require_studio_owner(p.get("studio_id"))
+        if not user:
+            return
+        target_id = str(p.get("user_id") or p.get("id") or "").strip()
+        if not target_id:
+            self._send_json({"ok": False, "error": "user_id is required."}, 400)
+            return
+
+        action = str(p.get("action") or "").strip().lower()
+        new_pin = p.get("new_pin")
+        is_active_param = p.get("is_active")
+
+        conn = get_db()
+        cur = conn.cursor()
+        target = cur.execute(
+            "SELECT id, name, phone, role, studio_id, staff_role, is_active, created_at FROM users WHERE id = ?",
+            (target_id,),
+        ).fetchone()
+        if not target:
+            conn.close()
+            self._send_json({"ok": False, "error": "Engineer not found."}, 404)
+            return
+        td = dict(target)
+        if resolve_studio_id(td.get("studio_id")) != studio_id:
+            conn.close()
+            self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
+            return
+        if td.get("role") != "studio" or (td.get("staff_role") or "").strip().lower() != "engineer":
+            conn.close()
+            self._send_json({"ok": False, "error": "Only Engineer staff accounts can be modified here."}, 400)
+            return
+
+        eng_id = f"eng-{target_id}"
+
+        if action == "remove":
+            cur.execute("UPDATE engineers SET is_active = 0 WHERE id = ? AND studio_id = ?", (eng_id, studio_id))
+            cur.execute("DELETE FROM users WHERE id = ?", (target_id,))
+            conn.commit()
+            conn.close()
+            self._send_json({"ok": True, "removed": True, "user_id": target_id}, 200)
+            return
+
+        updated_any = False
+        if new_pin is not None and str(new_pin).strip() != "":
+            pin_str = str(new_pin).strip()
+            if len(pin_str) != 4 or not pin_str.isdigit():
+                conn.close()
+                self._send_json({"ok": False, "error": "New PIN must be exactly 4 digits."}, 400)
+                return
+            cur.execute("UPDATE users SET pin_hash = ? WHERE id = ?", (hash_pin(pin_str), target_id))
+            updated_any = True
+
+        if action in ("deactivate", "reactivate", "activate"):
+            is_active_param = 0 if action == "deactivate" else 1
+        elif action == "toggle_active" and is_active_param is None:
+            curr_active = int(td.get("is_active") if td.get("is_active") is not None else 1)
+            is_active_param = 0 if curr_active else 1
+
+        if is_active_param is not None:
+            new_active = 1 if (is_active_param is True or str(is_active_param).strip().lower() in ("1", "true", "yes")) else 0
+            cur.execute("UPDATE users SET is_active = ? WHERE id = ?", (new_active, target_id))
+            cur.execute("UPDATE engineers SET is_active = ? WHERE id = ? AND studio_id = ?", (new_active, eng_id, studio_id))
+            updated_any = True
+
+        if not updated_any:
+            conn.close()
+            self._send_json({"ok": False, "error": "Provide new_pin, is_active, or action."}, 400)
+            return
+
+        conn.commit()
+        refreshed = cur.execute(
+            "SELECT id, name, phone, staff_role, is_active, created_at FROM users WHERE id = ?",
+            (target_id,),
+        ).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "member": self._safe_team_member(refreshed)}, 200)
+
+    def handle_studio_team_toggle_owner_engineer(self, p):
+        """POST /api/studio/team/toggle-owner-engineer — Include/exclude Studio Owner in Engineer dropdown."""
+        user, studio_id = self._require_studio_owner(p.get("studio_id"))
+        if not user:
+            return
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name, owner_works_as_engineer FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        sd = dict(studio)
+        val_param = p.get("owner_works_as_engineer")
+        if val_param is None:
+            new_val = 0 if int(sd.get("owner_works_as_engineer") or 0) == 1 else 1
+        else:
+            new_val = 1 if (val_param is True or str(val_param).strip().lower() in ("1", "true", "yes")) else 0
+
+        cur.execute("UPDATE studios SET owner_works_as_engineer = ? WHERE id = ?", (new_val, studio_id))
+
+        owner_row = cur.execute(
+            "SELECT name FROM users WHERE role = 'studio' AND (studio_id = ? OR studio_id = ?) AND LOWER(COALESCE(staff_role, 'owner')) = 'owner' ORDER BY id ASC LIMIT 1",
+            (studio_id, sd["id"]),
+        ).fetchone()
+        owner_name = owner_row["name"] if owner_row else f"{sd['name']} Owner"
+        owner_eng_id = f"eng-owner-{studio_id}"
+        if new_val == 1:
+            cur.execute(
+                """
+                INSERT INTO engineers (id, studio_id, name, specialty, hourly_or_shift_rate, is_active)
+                VALUES (?, ?, ?, 'Studio Owner & Engineer', 0, 1)
+                ON CONFLICT(id) DO UPDATE SET name = EXCLUDED.name, is_active = 1
+                """,
+                (owner_eng_id, studio_id, f"{owner_name} (Owner)"),
+            )
+        else:
+            cur.execute("UPDATE engineers SET is_active = 0 WHERE id = ? AND studio_id = ?", (owner_eng_id, studio_id))
+
+        conn.commit()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "studio_id": studio_id,
+                "owner_works_as_engineer": bool(new_val),
+                "engineer_id": owner_eng_id,
+            },
+            200,
+        )
 
     def handle_admin_set_plan(self, p):
         """POST /api/admin/studios/set-plan — Founder Admin only manual plan/pilot override."""

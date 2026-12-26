@@ -81,6 +81,12 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_studio_quotations_update_status(payload)
     elif endpoint == "/api/studio/subscription/start-trial":
         h.handle_studio_subscription_start_trial(payload)
+    elif endpoint == "/api/studio/team/add":
+        h.handle_studio_team_add(payload)
+    elif endpoint == "/api/studio/team/update":
+        h.handle_studio_team_update(payload)
+    elif endpoint == "/api/studio/team/toggle-owner-engineer":
+        h.handle_studio_team_toggle_owner_engineer(payload)
     elif endpoint == "/api/admin/studios/set-plan":
         h.handle_admin_set_plan(payload)
     elif endpoint == "/api/evotrap/register-lock":
@@ -2172,6 +2178,126 @@ def run_tests():
         assert "'=SUM(A1:A2)" in csv_str
         if ctype == "bookings":
             assert "'+CMD|CALC" in csv_str
+
+    # =========================================================================
+    # TEAM / ENGINEERS MANAGEMENT (Owner-only Add / Reset PIN / Deactivate / Owner-as-Engineer)
+    # =========================================================================
+    def api_get_team(studio_id=None, expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        qs = f"?studio_id={studio_id}" if studio_id else ""
+        h.handle_studio_team(urllib.parse.urlparse(f"/api/studio/team{qs}"))
+        assert h.response_status == expect_status, f"GET /api/studio/team returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    # 1. Owner adds an engineer -> logs in cleanly (200) and scoped strictly to that studio
+    add_res = api_post(
+        "/api/studio/team/add",
+        {"studio_id": "stu-1", "name": "Karthik Mixer", "phone": "9840998877", "pin": "4321"},
+        expect_status=201,
+        token=stu1_owner_token,
+    )
+    assert add_res["ok"] is True
+    new_eng_id = add_res["member"]["id"]
+    new_eng_roster_id = add_res["engineer_id"]
+    assert "pin_hash" not in add_res["member"]
+
+    team_list = api_get_team(expect_status=200, token=stu1_owner_token)
+    assert any(m["id"] == new_eng_id and m["is_active"] is True and "pin_hash" not in m for m in team_list["members"])
+
+    login_new = api_post(
+        "/api/auth/login",
+        {"phone": "9840998877", "pin": "4321", "expected_role": "studio"},
+        expect_status=200,
+    )
+    new_eng_token = login_new["token"]
+    assert login_new["user"]["studio_id"] == "stu-1"
+    assert login_new["user"]["staff_role"] == "engineer"
+
+    # 2. Duplicate phone rejected (409); Engineer / Creator / cross-studio access rejected (403)
+    api_post(
+        "/api/studio/team/add",
+        {"studio_id": "stu-1", "name": "Dup Eng", "phone": "9840998877", "pin": "1111"},
+        expect_status=409,
+        token=stu1_owner_token,
+    )
+    api_get_team(expect_status=403, token=new_eng_token)
+    api_get_team(expect_status=403, token=creator1_token)
+    api_get_team(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
+    api_post(
+        "/api/studio/team/add",
+        {"studio_id": "stu-4", "name": "Cross", "phone": "9840112299", "pin": "2222"},
+        expect_status=403,
+        token=stu1_owner_token,
+    )
+    api_post(
+        "/api/studio/team/update",
+        {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "9999"},
+        expect_status=403,
+        token=new_eng_token,
+    )
+    api_post(
+        "/api/studio/team/toggle-owner-engineer",
+        {"studio_id": "stu-4", "owner_works_as_engineer": 1},
+        expect_status=403,
+        token=stu1_owner_token,
+    )
+
+    # 3. Owner resets PIN -> old PIN fails, new PIN succeeds
+    api_post(
+        "/api/studio/team/update",
+        {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "8765"},
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    api_post("/api/auth/login", {"phone": "9840998877", "pin": "4321"}, expect_status=401)
+    relogin = api_post("/api/auth/login", {"phone": "9840998877", "pin": "8765"}, expect_status=200)
+    relogin_token = relogin["token"]
+
+    # 4. Owner deactivates engineer -> existing token & login immediately rejected (401/403)
+    api_post(
+        "/api/studio/team/update",
+        {"studio_id": "stu-1", "user_id": new_eng_id, "is_active": 0},
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    deact_login = api_post("/api/auth/login", {"phone": "9840998877", "pin": "8765"}, expect_status=403)
+    assert deact_login["ok"] is False
+    # Existing token must be rejected on authenticated endpoints
+    h_me = MockHandler(headers={"Authorization": f"Bearer {relogin_token}"})
+    h_me.handle_auth_me()
+    assert h_me.response_data["authenticated"] is False
+    h_cust = MockHandler(headers={"Authorization": f"Bearer {relogin_token}"})
+    h_cust.handle_studio_customers(urllib.parse.urlparse("/api/studio/customers?studio_id=stu-1"))
+    assert h_cust.response_status in (401, 403)
+    # Deactivated engineer must NOT appear in build_state_payload()["engineers"]
+    st_after_deact = api_get_state()
+    assert not any(e["id"] == new_eng_roster_id for e in st_after_deact["engineers"])
+    assert all("phone" not in e and "pin_hash" not in e for e in st_after_deact["engineers"])
+
+    # 5. owner_works_as_engineer adds Owner to selectable Engineer dropdown
+    tog_on = api_post(
+        "/api/studio/team/toggle-owner-engineer",
+        {"studio_id": "stu-1", "owner_works_as_engineer": 1},
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    assert tog_on["owner_works_as_engineer"] is True
+    owner_eng_id = tog_on["engineer_id"]
+    st_with_owner_eng = api_get_state()
+    assert any(e["id"] == owner_eng_id and e["studio_id"] == "stu-1" for e in st_with_owner_eng["engineers"])
+    # Toggle off removes Owner from dropdown
+    tog_off = api_post(
+        "/api/studio/team/toggle-owner-engineer",
+        {"studio_id": "stu-1", "owner_works_as_engineer": 0},
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    assert tog_off["owner_works_as_engineer"] is False
+    st_without_owner_eng = api_get_state()
+    assert not any(e["id"] == owner_eng_id for e in st_without_owner_eng["engineers"])
+
+    print("ALL TEAM / ENGINEERS MANAGEMENT TESTS PASSED!")
 
     for k, v in saved_env.items():
         if v is None:

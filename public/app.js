@@ -18,6 +18,7 @@ let GENERATED_OTP = '482910';
 let SESSION_ROLE = null; // 'creator' | 'studio' | 'admin'
 let CURRENT_PAGE = 'explore';
 let STUDIO_SUBTAB = 'slots'; // 'slots' | 'bookings' | 'pending' | 'customers' | 'quotes' | 'invoices'
+let TEAM_STATE = { loadedFor: null, loading: false, members: [], owner_works_as_engineer: false, error: null, showAddForm: false };
 let PENDING_LEDGER_DATA = null;
 let PENDING_LEDGER_FILTER = 'all';
 let CUSTOMERS_DIR_DATA = null;
@@ -4838,6 +4839,7 @@ function renderStudioOSPage() {
             </div>
             <div>
               ${invoicesSectionHtml}
+              ${CURRENT_USER?.staff_role !== 'engineer' ? renderTeamEngineersSection(studio) : ''}
             </div>
           </div>
         `
@@ -5836,6 +5838,227 @@ function openStudioTaxProfileModal(studioId) {
   `;
 
   document.getElementById('taxProfileModal').classList.add('open');
+}
+
+// ============================================================================
+// TEAM / ENGINEERS MANAGEMENT (Owner-only)
+// ============================================================================
+async function loadStudioTeam(studioId, force = false) {
+  if (!studioId || CURRENT_USER?.staff_role === 'engineer') return;
+  if (!force && (TEAM_STATE.loading || TEAM_STATE.loadedFor === studioId)) return;
+  TEAM_STATE.loading = true;
+  TEAM_STATE.error = null;
+  try {
+    const data = await apiCall('/api/studio/team');
+    TEAM_STATE.members = Array.isArray(data.members) ? data.members : [];
+    TEAM_STATE.owner_works_as_engineer = !!data.owner_works_as_engineer;
+    TEAM_STATE.loadedFor = studioId;
+    TEAM_STATE.error = null;
+  } catch (e) {
+    TEAM_STATE.error = e.message || 'Could not load team members';
+  } finally {
+    TEAM_STATE.loading = false;
+    const container = document.getElementById('teamEngineersCardBody');
+    if (container && APP_STATE) {
+      const st = APP_STATE.studios.find((s) => s.id === studioId) || APP_STATE.studios[0];
+      if (st) {
+        const wrapper = document.getElementById('teamEngineersCard');
+        if (wrapper) wrapper.outerHTML = renderTeamEngineersSection(st);
+      }
+    }
+  }
+}
+
+function renderTeamEngineersSection(studio) {
+  if (!studio || CURRENT_USER?.staff_role === 'engineer') return '';
+  if (TEAM_STATE.loadedFor !== studio.id && !TEAM_STATE.loading && !TEAM_STATE.error) {
+    setTimeout(() => loadStudioTeam(studio.id), 0);
+  }
+  const members = TEAM_STATE.loadedFor === studio.id ? TEAM_STATE.members : [];
+  const ownerAsEng =
+    TEAM_STATE.loadedFor === studio.id
+      ? TEAM_STATE.owner_works_as_engineer
+      : !!studio.owner_works_as_engineer;
+
+  return `
+    <div id="teamEngineersCard" class="card-box" style="margin-top:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div>
+          <h2 style="font-size:0.98rem; font-weight:700;">Team / Engineers</h2>
+          <p style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
+            Manage Engineer staff logins, reset PINs, or deactivate access anytime.
+          </p>
+        </div>
+        <button class="btn btn-emerald" style="padding:5px 10px; font-size:0.74rem; font-weight:800;" onclick="toggleTeamAddForm()">
+          ${TEAM_STATE.showAddForm ? 'Close Form' : '+ Add Engineer'}
+        </button>
+      </div>
+
+      <label style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2, rgba(255,255,255,0.03)); margin-bottom:12px; cursor:pointer;">
+        <div>
+          <div style="font-size:0.82rem; font-weight:700;">I also work sessions as an Engineer</div>
+          <div style="font-size:0.7rem; color:var(--text-secondary);">Include Studio Owner in the selectable Engineer dropdown with conflict checks.</div>
+        </div>
+        <input
+          type="checkbox"
+          id="ownerWorksAsEngToggle"
+          ${ownerAsEng ? 'checked' : ''}
+          onchange="toggleOwnerWorksAsEngineer('${studio.id}', this.checked)"
+          style="width:18px; height:18px; accent-color:var(--brand); cursor:pointer;"
+        />
+      </label>
+
+      ${
+        TEAM_STATE.showAddForm
+          ? `
+            <div style="border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:12px; background:var(--surface-2, rgba(255,255,255,0.02));">
+              <div style="font-size:0.78rem; font-weight:800; margin-bottom:8px;">Add New Engineer Login</div>
+              <div class="form-row" style="margin-bottom:8px;">
+                <label style="font-size:0.72rem;">Full Name</label>
+                <input type="text" id="newEngName" class="field" placeholder="e.g. Arun Kumar" />
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+                <div class="form-row" style="margin-bottom:0;">
+                  <label style="font-size:0.72rem;">10-Digit Mobile</label>
+                  <input type="tel" id="newEngPhone" class="field" maxlength="10" placeholder="9876543210" />
+                </div>
+                <div class="form-row" style="margin-bottom:0;">
+                  <label style="font-size:0.72rem;">4-Digit PIN</label>
+                  <input type="password" id="newEngPin" class="field" maxlength="4" inputmode="numeric" placeholder="1234" />
+                </div>
+              </div>
+              <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn btn-ghost" style="padding:5px 10px; font-size:0.74rem;" onclick="toggleTeamAddForm()">Cancel</button>
+                <button class="btn btn-emerald" style="padding:5px 12px; font-size:0.74rem; font-weight:800;" onclick="submitAddEngineer('${studio.id}')">Create Engineer</button>
+              </div>
+            </div>
+          `
+          : ''
+      }
+
+      <div id="teamEngineersCardBody">
+        ${
+          TEAM_STATE.loading
+            ? `<div style="font-size:0.76rem; color:var(--text-secondary); padding:8px 0;">Loading team members...</div>`
+            : TEAM_STATE.error
+            ? `<div style="font-size:0.76rem; color:#ef4444; padding:8px 0;">${escapeHtml(TEAM_STATE.error)}</div>`
+            : members.length === 0
+            ? `<div style="font-size:0.76rem; color:var(--text-secondary); padding:10px 0;">No staff engineer logins yet. Click <strong>+ Add Engineer</strong> to add one.</div>`
+            : members
+                .map(
+                  (m) => `
+                  <div class="row-item" style="align-items:center; gap:8px;">
+                    <div style="flex:1; min-width:0;">
+                      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span style="font-weight:700; font-size:0.86rem;">${escapeHtml(m.name)}</span>
+                        <span style="font-size:0.62rem; font-weight:800; padding:2px 6px; border-radius:999px; letter-spacing:0.04em; ${
+                          m.is_active
+                            ? 'background:rgba(16,185,129,0.14); color:#059669; border:1px solid rgba(16,185,129,0.35);'
+                            : 'background:rgba(239,68,68,0.12); color:#dc2626; border:1px solid rgba(239,68,68,0.3);'
+                        }">${m.is_active ? 'ACTIVE' : 'DEACTIVATED'}</span>
+                      </div>
+                      <div style="font-size:0.74rem; color:var(--text-secondary); font-family:var(--font-mono); margin-top:2px;">
+                        ${escapeHtml(m.phone)}
+                      </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      <button class="btn btn-ghost" style="padding:4px 8px; font-size:0.7rem;" onclick="promptResetEngineerPin('${studio.id}', '${escapeHtml(m.id)}', '${escapeHtml(m.name).replace(/'/g, "\\'")}')">
+                        Reset PIN
+                      </button>
+                      <button class="btn btn-ghost" style="padding:4px 8px; font-size:0.7rem; color:${m.is_active ? '#dc2626' : '#059669'};" onclick="toggleEngineerActive('${studio.id}', '${escapeHtml(m.id)}', ${m.is_active ? 'false' : 'true'})">
+                        ${m.is_active ? 'Deactivate' : 'Reactivate'}
+                      </button>
+                    </div>
+                  </div>
+                `
+                )
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+}
+
+function toggleTeamAddForm() {
+  TEAM_STATE.showAddForm = !TEAM_STATE.showAddForm;
+  const st = APP_STATE?.studios?.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE?.studios?.[0];
+  const wrapper = document.getElementById('teamEngineersCard');
+  if (wrapper && st) wrapper.outerHTML = renderTeamEngineersSection(st);
+}
+
+async function submitAddEngineer(studioId) {
+  const name = (document.getElementById('newEngName')?.value || '').trim();
+  const phone = (document.getElementById('newEngPhone')?.value || '').trim().replace(/\D/g, '').slice(-10);
+  const pin = (document.getElementById('newEngPin')?.value || '').trim();
+  if (!name) return alert('Please enter the engineer name.');
+  if (phone.length !== 10) return alert('Please enter a valid 10-digit mobile number.');
+  if (!/^\d{4}$/.test(pin)) return alert('PIN must be exactly 4 digits.');
+
+  try {
+    await apiCall('/api/studio/team/add', { studio_id: studioId, name, phone, pin });
+    TEAM_STATE.showAddForm = false;
+    await loadStudioTeam(studioId, true);
+    try {
+      APP_STATE = await apiCall('/api/state', null, APP_STATE?.selected_date || null);
+      renderAll();
+    } catch (_) {}
+    showToast(`Added Engineer ${name}`);
+  } catch (e) {
+    alert(e.message || 'Could not add engineer');
+  }
+}
+
+async function promptResetEngineerPin(studioId, userId, name) {
+  const newPin = prompt(`Enter a new 4-digit PIN for ${name}:`);
+  if (newPin === null) return;
+  const pinTrim = String(newPin).trim();
+  if (!/^\d{4}$/.test(pinTrim)) {
+    alert('PIN must be exactly 4 digits.');
+    return;
+  }
+  try {
+    await apiCall('/api/studio/team/update', { studio_id: studioId, user_id: userId, new_pin: pinTrim });
+    showToast(`PIN reset for ${name}`);
+  } catch (e) {
+    alert(e.message || 'Could not reset PIN');
+  }
+}
+
+async function toggleEngineerActive(studioId, userId, nextActive) {
+  try {
+    await apiCall('/api/studio/team/update', {
+      studio_id: studioId,
+      user_id: userId,
+      is_active: nextActive ? 1 : 0,
+    });
+    await loadStudioTeam(studioId, true);
+    try {
+      APP_STATE = await apiCall('/api/state', null, APP_STATE?.selected_date || null);
+      renderAll();
+    } catch (_) {}
+    showToast(nextActive ? 'Engineer account reactivated' : 'Engineer account deactivated');
+  } catch (e) {
+    alert(e.message || 'Could not update engineer status');
+  }
+}
+
+async function toggleOwnerWorksAsEngineer(studioId, checked) {
+  try {
+    const res = await apiCall('/api/studio/team/toggle-owner-engineer', {
+      studio_id: studioId,
+      owner_works_as_engineer: checked ? 1 : 0,
+    });
+    TEAM_STATE.owner_works_as_engineer = !!res.owner_works_as_engineer;
+    try {
+      APP_STATE = await apiCall('/api/state', null, APP_STATE?.selected_date || null);
+      renderAll();
+    } catch (_) {}
+    showToast(checked ? 'You are now listed in the Engineer dropdown' : 'Removed Owner from the Engineer dropdown');
+  } catch (e) {
+    alert(e.message || 'Could not update owner-engineer setting');
+    const toggle = document.getElementById('ownerWorksAsEngToggle');
+    if (toggle) toggle.checked = !checked;
+  }
 }
 
 async function submitStudioTaxProfile(studioId) {
