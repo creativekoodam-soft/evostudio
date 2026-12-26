@@ -197,7 +197,7 @@
           <div class="summary-box">
             <div class="row"><span>Gross Total</span><span class="mono">${fmtPaise(data.gross_total_paise)}</span></div>
             <div class="row"><span>Paid So Far</span><span class="mono">${fmtPaise(data.paid_paise)}</span></div>
-            <div class="row total"><span>Balance Due</span><span class="mono" style="color:${isPaid ? 'var(--emerald)' : 'var(--accent-deep)'};">${fmtPaise(balPaise)}</span></div>
+            <div class="row total"><span>Balance Due</span><span class="mono" style="color:${isPaid ? 'var(--emerald)' : 'var(--accent-deep)'};">${fmtPaise(isPaid ? 0 : balPaise)}</span></div>
           </div>
           ${
             isPaid

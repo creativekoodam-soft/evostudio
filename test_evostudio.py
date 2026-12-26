@@ -1828,6 +1828,46 @@ def run_tests():
     led_after_pub = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
     assert pub_bk_id not in {it["booking_id"] for it in led_after_pub["items"]}
 
+    # 4. Regression test: ₹11.80 (1180 paise) rounding parity between pay-info & create-pay-order, and paid -> 0 due
+    round_date = (datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d")
+    round_bk_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "Rounding Client",
+            "creator_phone": "9840055599",
+            "project_title": "Rounding 1180 Paise Test",
+            "room_id": "rm-101",
+            "slot_date": round_date,
+            "slot_hours": [14],
+            "rate_mode": "package",
+            "negotiated_amount": 10,
+            "advance_amount": 0,
+            "idempotency_key": "test-round-1180",
+            "selected_date": round_date,
+        },
+        expect_status=200,
+        token=stu1_owner_token,
+    )
+    round_bk_id = round_bk_res["created_booking_id"]
+    led_round = api_get_pending(studio_id="stu-1", expect_status=200, token=stu1_owner_token)
+    round_item = next(it for it in led_round["items"] if it["booking_id"] == round_bk_id)
+    round_tok = round_item["pay_link"].split("token=", 1)[1]
+    round_info = api_get_public_pay_info(round_tok, expect_status=200)
+    assert round_info["balance_due_paise"] == 1180, f"Expected 1180 paise, got {round_info['balance_due_paise']}"
+    assert round_info["balance_due"] == 12, f"Expected balance_due 12, got {round_info['balance_due']}"
+    round_order = api_post("/api/public/create-pay-order", {"token": round_tok}, expect_status=200)
+    assert round_order["amount_inr"] == round_info["balance_due"] == 12, f"Order amount {round_order['amount_inr']} must match pay-info 12"
+    round_verify = api_post(
+        "/api/payments/verify-order",
+        {"order_id": round_order["order_id"], "token": round_tok},
+        expect_status=200,
+    )
+    assert round_verify["payment_status"] == "paid"
+    round_info_paid = api_get_public_pay_info(round_tok, expect_status=200)
+    assert round_info_paid["payment_status"] == "paid"
+    assert round_info_paid["balance_due_paise"] == 0, f"Paid booking must return balance_due_paise=0, got {round_info_paid['balance_due_paise']}"
+
     # =========================================================================
     # CUSTOMER DIRECTORY + CREDIT HISTORY VERIFICATION
     # =========================================================================

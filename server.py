@@ -3877,18 +3877,24 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             for r in cur.execute("SELECT * FROM booking_payments WHERE booking_id = ?", (booking_id,)).fetchall()
         ]
         if is_public_pay:
-            fin = compute_booking_financials(dict(bk), is_gst_reg, pmt_rows)
-            final_subtotal = fin["subtotal_paise"] // 100
+            bk_dict = dict(bk)
+            fin = compute_booking_financials(bk_dict, is_gst_reg, pmt_rows)
+            final_subtotal = fin["subtotal_inr"]
             discount = int(bk["discount_amount"] or 0)
             subtotal = final_subtotal + discount
             taxable = final_subtotal
             tds_amount = 0
             paid_net_of_tds = 0
-            gst_pct = 18.0 if (is_gst_reg and (bk["rate_mode"] if "rate_mode" in bk.keys() else "hourly") != "complimentary") else 0.0
-            gst_amount = fin["gst_paise"] // 100
-            gross_total = fin["gross_paise"] // 100
-            token_paid = fin["paid_paise"] // 100
-            remaining_balance = fin["remaining_paise"] // 100
+            gst_pct = 18.0 if (is_gst_reg and (bk_dict.get("rate_mode") or "hourly") != "complimentary") else 0.0
+            gst_amount = fin["gst_inr"]
+            gross_total = fin["gross_inr"]
+            token_paid = fin["paid_inr"]
+            is_settled = (
+                fin["payment_status"] == "paid"
+                or bk_dict.get("payment_status") == "paid"
+                or (bk_dict.get("status") == "completed" and (bk_dict.get("balance_payment_status") == "paid_full" or fin["remaining_inr"] == 0))
+            )
+            remaining_balance = 0 if is_settled else fin["remaining_inr"]
             payable_now = remaining_balance
         else:
             discount = int(bk["discount_amount"] or 0)
@@ -6725,6 +6731,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         fin = compute_booking_financials(bk, is_gst_reg, pmt_rows)
         conn.close()
 
+        is_settled = (
+            fin["payment_status"] == "paid"
+            or bk.get("payment_status") == "paid"
+            or (bk.get("status") == "completed" and (bk.get("balance_payment_status") == "paid_full" or fin["remaining_inr"] == 0))
+        )
+        balance_due_paise = 0 if is_settled else fin["remaining_paise"]
+        payment_status = "paid" if is_settled else fin["payment_status"]
+
         self._send_json(
             {
                 "ok": True,
@@ -6736,8 +6750,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 "payment_due_date": bk.get("payment_due_date") or "",
                 "gross_total_paise": fin["gross_paise"],
                 "paid_paise": fin["paid_paise"],
-                "balance_due_paise": fin["remaining_paise"],
-                "payment_status": fin["payment_status"],
+                "balance_due_paise": balance_due_paise,
+                "balance_due": paise_to_inr(balance_due_paise),
+                "payment_status": payment_status,
                 "gst_registered": is_gst_reg,
                 "studio_upi_id": studio.get("upi_id") or "",
             },
