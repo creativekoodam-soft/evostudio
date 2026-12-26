@@ -1828,7 +1828,15 @@ def run_tests():
     led_after_pub = api_get_pending(studio_id="stu-4", expect_status=200, token=stu4_owner_token)
     assert pub_bk_id not in {it["booking_id"] for it in led_after_pub["items"]}
 
-    # 4. Regression test: ₹11.80 (1180 paise) rounding parity between pay-info & create-pay-order, and paid -> 0 due
+    # 4. Regression test: Indian CGST whole-rupee GST rounding (₹10 + 18% GST = 1200 paise, never 1180) & <=99 paise settlement
+    legacy_fin = server.compute_booking_financials(
+        {"rate_mode": "package", "negotiated_amount_paise": 1000},
+        True,
+        [{"amount_paise": 1120, "payment_source": "cashfree"}],
+    )
+    assert legacy_fin["gst_paise"] == 200 and legacy_fin["gross_paise"] == 1200
+    assert legacy_fin["remaining_paise"] == 0 and legacy_fin["payment_status"] == "paid"
+
     round_date = (datetime.now() + timedelta(days=9)).strftime("%Y-%m-%d")
     round_bk_res = api_post(
         "/api/bookings/create-direct",
@@ -1836,14 +1844,14 @@ def run_tests():
             "studio_id": "stu-1",
             "creator_name": "Rounding Client",
             "creator_phone": "9840055599",
-            "project_title": "Rounding 1180 Paise Test",
+            "project_title": "Rounding 1200 Paise Test",
             "room_id": "rm-101",
             "slot_date": round_date,
             "slot_hours": [14],
             "rate_mode": "package",
             "negotiated_amount": 10,
             "advance_amount": 0,
-            "idempotency_key": "test-round-1180",
+            "idempotency_key": "test-round-1200",
             "selected_date": round_date,
         },
         expect_status=200,
@@ -1854,7 +1862,8 @@ def run_tests():
     round_item = next(it for it in led_round["items"] if it["booking_id"] == round_bk_id)
     round_tok = round_item["pay_link"].split("token=", 1)[1]
     round_info = api_get_public_pay_info(round_tok, expect_status=200)
-    assert round_info["balance_due_paise"] == 1180, f"Expected 1180 paise, got {round_info['balance_due_paise']}"
+    assert round_info["gross_total_paise"] == 1200, f"Expected 1200 paise, got {round_info['gross_total_paise']}"
+    assert round_info["balance_due_paise"] == 1200, f"Expected 1200 paise, got {round_info['balance_due_paise']}"
     assert round_info["balance_due"] == 12, f"Expected balance_due 12, got {round_info['balance_due']}"
     round_order = api_post("/api/public/create-pay-order", {"token": round_tok}, expect_status=200)
     assert round_order["amount_inr"] == round_info["balance_due"] == 12, f"Order amount {round_order['amount_inr']} must match pay-info 12"

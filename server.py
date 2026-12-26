@@ -652,7 +652,7 @@ def derive_payment_status(gross_paise, paid_paise, payment_due_date="", rate_mod
     """Authoritatively derive booking payment_status from ledger totals in integer paise."""
     if rate_mode == "complimentary" or gross_paise <= 0:
         return "paid"
-    if paid_paise >= gross_paise:
+    if paid_paise >= gross_paise or (paid_paise > 0 and (gross_paise - paid_paise) <= 99):
         return "paid"
     due = (payment_due_date or "").strip()
     if due:
@@ -670,6 +670,14 @@ def paise_to_inr(paise):
     return (max(0, int(paise or 0)) + 50) // 100
 
 
+def round_gst_paise(subtotal_paise, is_gst_reg=True):
+    """Compute 18% GST rounded to the nearest whole rupee (multiple of 100 paise, half-up)."""
+    if not is_gst_reg or int(subtotal_paise or 0) <= 0:
+        return 0
+    raw_gst_paise = (int(subtotal_paise) * 18 + 50) // 100
+    return ((raw_gst_paise + 50) // 100) * 100
+
+
 def compute_booking_financials(bk_dict, is_gst_reg, payment_rows):
     """Compute authoritative subtotal, GST, gross, paid, remaining in paise & INR."""
     rate_mode = bk_dict.get("rate_mode") or "hourly"
@@ -683,11 +691,12 @@ def compute_booking_financials(bk_dict, is_gst_reg, payment_rows):
             subtotal_paise = max(0, int(neg_paise))
         else:
             subtotal_paise = max(0, int(bk_dict.get("estimated_amount") or 0)) * 100
-        gst_paise = int(round(subtotal_paise * 18 / 100)) if is_gst_reg else 0
+        gst_paise = round_gst_paise(subtotal_paise, is_gst_reg)
         gross_paise = subtotal_paise + gst_paise
 
     paid_paise = sum(int(r["amount_paise"] or 0) for r in payment_rows)
-    remaining_paise = max(0, gross_paise - paid_paise)
+    raw_remaining_paise = max(0, gross_paise - paid_paise)
+    remaining_paise = 0 if (paid_paise > 0 and raw_remaining_paise <= 99) else raw_remaining_paise
     has_adv_only = len(payment_rows) > 0 and all(
         r["payment_source"] in ("direct_advance", "legacy_backfill") for r in payment_rows
     )
@@ -4804,7 +4813,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "Advance amount cannot be negative."}, 400)
                     return
 
-            gst_paise = int(round(neg_paise * 18 / 100)) if (is_gst_reg and rate_mode != "complimentary") else 0
+            gst_paise = round_gst_paise(neg_paise, is_gst_reg and rate_mode != "complimentary")
             gross_paise = neg_paise + gst_paise
             if advance_paise > gross_paise:
                 conn.close()
@@ -7583,7 +7592,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         studio = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
         is_gst_reg = bool(studio["gst_registered"]) if studio and "gst_registered" in studio.keys() else True
         gst_pct = 18.0 if is_gst_reg else 0.0
-        gst_amount = int(round(final_subtotal * 0.18)) if is_gst_reg else 0
+        gst_amount = paise_to_inr(round_gst_paise(final_subtotal * 100, is_gst_reg))
         gross_total = final_subtotal + gst_amount
         remaining_balance = max(0, gross_total - token_paid)
 
