@@ -424,6 +424,8 @@
         <a href="/legal.html#refunds" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;">Cancellation &amp; Refund Policy</a>
         <span>·</span>
         <a href="/legal.html#contact" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;">Contact Us</a>
+        <span>·</span>
+        <a href="#" onclick="openSupportTicketModal(); return false;" style="color:var(--brand); font-weight:700; text-decoration:none;">Help / Report an Issue</a>
       </footer>
     </main>
 
@@ -764,10 +766,62 @@
         </div>
       </div>
     </div>
+    <!-- MODAL 7: HELP / SUPPORT TICKET -->
+    <div class="modal-backdrop" id="supportTicketModal">
+      <div class="modal" style="max-width:540px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:1.05rem; font-weight:800;">Help &amp; Support Ticket</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary);">Disputes, No-Show claims, refunds, onboarding, or bugs. Track replies below.</p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('supportTicketModal')">✕</button>
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Category</label>
+            <select id="supCategory" class="select-field">
+              <option value="dispute">Dispute / No-Show</option>
+              <option value="refund">Refund Request</option>
+              <option value="onboarding">Onboarding / Setup</option>
+              <option value="bug">Bug / Issue</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Booking Code (Optional)</label>
+            <input type="text" id="supBookingCode" class="field" placeholder="e.g., EVO-2026-101" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Subject</label>
+          <input type="text" id="supSubject" class="field" placeholder="Short summary of your issue" maxlength="160" />
+        </div>
+        <div class="form-row">
+          <label>Message</label>
+          <textarea id="supMessage" class="field" rows="3" placeholder="Share details so Evolution Entertainment support can help quickly..." style="resize:vertical;"></textarea>
+        </div>
+        <div class="modal-actions-bar" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:12px;">
+          <a href="/legal.html#refunds" target="_blank" rel="noopener" style="font-size:0.73rem; color:var(--text-secondary);">No-Show &amp; Refund Policy ↗</a>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-ghost" onclick="closeModal('supportTicketModal')">Cancel</button>
+            <button class="btn btn-emerald" id="supSubmitBtn" onclick="submitSupportTicket()">Submit Ticket</button>
+          </div>
+        </div>
+        <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:0.82rem;">My Submitted Tickets</strong>
+            <button type="button" class="btn btn-ghost" style="padding:3px 8px; font-size:0.7rem;" onclick="loadMySupportTickets()">Refresh</button>
+          </div>
+          <div id="mySupportTicketsList" style="max-height:200px; overflow-y:auto; font-size:0.78rem; color:var(--text-secondary);">
+            Loading...
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
   <script src="seed_state.js"></script>
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>

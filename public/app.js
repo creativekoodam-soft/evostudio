@@ -1852,6 +1852,9 @@ function switchAdminSubtab(subtab) {
       btn.classList.toggle('active', btn.getAttribute('data-admin-tab') === subtab);
     });
   }
+  if (subtab === 'support') {
+    fetchAdminSupportTickets(true);
+  }
   renderAdminOSPage();
 }
 
@@ -4313,6 +4316,7 @@ function renderCreatorProfilePage() {
 
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button class="btn btn-ghost" onclick="openEditProfileModal()">Edit Profile</button>
+        <button class="btn btn-ghost" onclick="openSupportTicketModal()">Help / Report an Issue</button>
         <button class="btn btn-emerald" onclick="openAddProjectModal()">+ Add Project</button>
         <button class="btn btn-danger-ghost" onclick="logoutToLoginScreen()">Sign Out</button>
       </div>
@@ -4760,6 +4764,7 @@ function renderStudioOSPage() {
         <button class="btn btn-ghost" onclick="copyStudioShareUrl('${studio.slug}')">Share URL</button>
         <button class="btn btn-ghost" style="color:#047857; font-weight:700;" onclick="shareStudioOnWhatsApp('${studio.slug}')">📲 ${t('share_studio_wa', 'WhatsApp Share')}</button>
         <button class="btn btn-ghost" onclick="openStudioTaxProfileModal('${studio.id}')">Tax &amp; GST Profile</button>
+        <button class="btn btn-ghost" onclick="openSupportTicketModal()">Help / Support</button>
         ${
           isFreeTier
             ? `<button class="btn btn-emerald" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">${CURRENT_USER?.staff_role === 'engineer' ? 'Upgrade Pro (Owner Only)' : 'Upgrade Pro (₹999/mo)'}</button>`
@@ -5195,6 +5200,8 @@ function renderAdminOSPage() {
     activeBodyHtml = bookingsAndReviewsTabHtml;
   } else if (ADMIN_SUBTAB === 'settings') {
     activeBodyHtml = settingsTabHtml;
+  } else if (ADMIN_SUBTAB === 'support') {
+    activeBodyHtml = renderAdminSupportTicketsTab();
   } else {
     activeBodyHtml = `
       ${studioAnalyticsChartHtml}
@@ -5227,6 +5234,218 @@ async function adminSettleAllPayouts() {
   });
   renderAll();
   showToast('All pending T+1 10% tokens and 90% balance payouts settled to studio bank accounts!');
+}
+
+// ============================================================================
+// SUPPORT TICKETS (Creator / Studio Partner / Engineer + Founder Admin Inbox)
+// ============================================================================
+let ADMIN_SUPPORT_TICKETS = [];
+let ADMIN_SUPPORT_LOADING = false;
+
+function _supportStatusBadge(status) {
+  const s = String(status || 'open').toLowerCase();
+  if (s === 'resolved') {
+    return `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700; text-transform:uppercase;">resolved</span>`;
+  }
+  if (s === 'in_progress') {
+    return `<span class="tag" style="background:#fffbeb; color:#b45309; border-color:#fde68a; font-weight:700; text-transform:uppercase;">in progress</span>`;
+  }
+  return `<span class="tag" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; font-weight:700; text-transform:uppercase;">open</span>`;
+}
+
+function openSupportTicketModal(prefillBookingCode = '', prefillCategory = 'dispute') {
+  const modal = document.getElementById('supportTicketModal');
+  if (!modal) {
+    showToast('Support modal unavailable on this page.');
+    return;
+  }
+  const catEl = document.getElementById('supCategory');
+  const codeEl = document.getElementById('supBookingCode');
+  const subEl = document.getElementById('supSubject');
+  const msgEl = document.getElementById('supMessage');
+  if (catEl && prefillCategory) catEl.value = prefillCategory;
+  if (codeEl) codeEl.value = prefillBookingCode || '';
+  if (subEl) subEl.value = '';
+  if (msgEl) msgEl.value = '';
+  modal.classList.add('open');
+  loadMySupportTickets();
+}
+
+async function loadMySupportTickets() {
+  const listEl = document.getElementById('mySupportTicketsList');
+  if (!listEl) return;
+  listEl.innerHTML = 'Loading tickets...';
+  try {
+    const token = localStorage.getItem('evostudio_token');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch('/api/support/my-tickets', { headers, credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not load tickets');
+    const tickets = data.tickets || [];
+    if (tickets.length === 0) {
+      listEl.innerHTML = `<div style="padding:8px 0; color:var(--text-secondary);">No tickets submitted yet.</div>`;
+      return;
+    }
+    listEl.innerHTML = tickets
+      .map(
+        (tk) => `
+        <div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin-bottom:8px; background:var(--surface-2, #f8fafc);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong style="color:var(--text-primary, #0f172a);">${escapeHtml(tk.ticket_code)} · ${escapeHtml(tk.subject)}</strong>
+            ${_supportStatusBadge(tk.status)}
+          </div>
+          <div style="font-size:0.71rem; color:var(--text-secondary); margin-top:2px;">
+            ${escapeHtml(tk.category)}${tk.booking_code ? ` · Booking: <span class="mono-num">${escapeHtml(tk.booking_code)}</span>` : ''} · ${escapeHtml(tk.created_at || '')}
+          </div>
+          <div style="font-size:0.75rem; margin-top:4px; color:var(--text-primary, #1e293b);">${escapeHtml(tk.message)}</div>
+          ${
+            tk.admin_reply
+              ? `<div style="margin-top:6px; padding:6px 8px; border-radius:6px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:0.74rem;">
+                  <strong>Support Reply:</strong> ${escapeHtml(tk.admin_reply)}
+                </div>`
+              : ''
+          }
+        </div>
+      `
+      )
+      .join('');
+  } catch (e) {
+    listEl.innerHTML = `<div style="color:#b91c1c;">${escapeHtml(e.message || 'Failed to load tickets')}</div>`;
+  }
+}
+
+async function submitSupportTicket() {
+  const category = (document.getElementById('supCategory')?.value || 'other').trim();
+  const booking_code = (document.getElementById('supBookingCode')?.value || '').trim();
+  const subject = (document.getElementById('supSubject')?.value || '').trim();
+  const message = (document.getElementById('supMessage')?.value || '').trim();
+  if (!subject || !message) {
+    showToast('Please enter both a subject and message.');
+    return;
+  }
+  const btn = document.getElementById('supSubmitBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const token = localStorage.getItem('evostudio_token');
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/support/tickets/create', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({ category, booking_code, subject, message }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to submit ticket');
+    showToast(`Ticket submitted! Reference: ${data.ticket_code}`);
+    if (document.getElementById('supSubject')) document.getElementById('supSubject').value = '';
+    if (document.getElementById('supMessage')) document.getElementById('supMessage').value = '';
+    if (document.getElementById('supBookingCode')) document.getElementById('supBookingCode').value = '';
+    await loadMySupportTickets();
+  } catch (e) {
+    showToast(e.message || 'Failed to submit ticket');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function fetchAdminSupportTickets(forceRender = false) {
+  ADMIN_SUPPORT_LOADING = true;
+  if (forceRender) renderAdminOSPage();
+  try {
+    const token = localStorage.getItem('evostudio_token');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch('/api/admin/support-tickets', { headers, credentials: 'same-origin' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load support tickets');
+    ADMIN_SUPPORT_TICKETS = data.tickets || [];
+  } catch (e) {
+    showToast(e.message || 'Could not load support tickets');
+  } finally {
+    ADMIN_SUPPORT_LOADING = false;
+    renderAdminOSPage();
+  }
+}
+
+function renderAdminSupportTicketsTab() {
+  const rows = ADMIN_SUPPORT_TICKETS || [];
+  return `
+    <div class="card-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
+        <div>
+          <h2 style="font-size:1.05rem; font-weight:800;">Support Tickets Inbox (${rows.length})</h2>
+          <p style="font-size:0.76rem; color:var(--text-secondary);">Disputes, No-Show claims, refunds, onboarding help, and bug reports from Creators, Studios, and Engineers.</p>
+        </div>
+        <button type="button" class="btn btn-ghost" onclick="fetchAdminSupportTickets(true)">↻ Refresh Inbox</button>
+      </div>
+      ${
+        ADMIN_SUPPORT_LOADING && rows.length === 0
+          ? `<p style="font-size:0.82rem; color:var(--text-secondary);">Loading support tickets...</p>`
+          : rows.length === 0
+          ? `<p style="font-size:0.82rem; color:var(--text-secondary);">No support tickets yet.</p>`
+          : rows
+              .map(
+                (tk) => `
+            <div class="row-item" style="flex-direction:column; align-items:stretch; gap:8px; padding:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="mono-num" style="font-weight:800; font-size:0.8rem; color:var(--brand);">${escapeHtml(tk.ticket_code)}</span>
+                    <strong style="font-size:0.9rem;">${escapeHtml(tk.subject)}</strong>
+                    <span class="tag" style="text-transform:uppercase;">${escapeHtml(tk.category)}</span>
+                    ${_supportStatusBadge(tk.status)}
+                  </div>
+                  <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">
+                    From: <strong>${escapeHtml(tk.user_name || 'User')}</strong> (${escapeHtml(tk.user_phone || '')}) · Role: <strong>${escapeHtml(tk.user_role || '')}</strong>
+                    ${tk.studio_id ? ` · Studio: <span class="mono-num">${escapeHtml(tk.studio_id)}</span>` : ''}
+                    ${tk.booking_code ? ` · Booking: <span class="mono-num">${escapeHtml(tk.booking_code)}</span>` : ''}
+                    · ${escapeHtml(tk.created_at || '')}
+                  </div>
+                </div>
+              </div>
+              <div style="font-size:0.8rem; background:var(--surface-2, #f8fafc); border:1px solid var(--border); border-radius:8px; padding:8px 10px;">
+                ${escapeHtml(tk.message)}
+              </div>
+              <div style="display:grid; grid-template-columns:160px 1fr auto; gap:8px; align-items:center;">
+                <select id="admSupStatus-${escapeHtml(tk.id)}" class="select-field" style="font-size:0.78rem;">
+                  <option value="open" ${tk.status === 'open' ? 'selected' : ''}>Open</option>
+                  <option value="in_progress" ${tk.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                  <option value="resolved" ${tk.status === 'resolved' ? 'selected' : ''}>Resolved</option>
+                </select>
+                <input type="text" id="admSupReply-${escapeHtml(tk.id)}" class="field" style="font-size:0.78rem;" placeholder="Write admin reply..." value="${escapeHtml(tk.admin_reply || '')}" />
+                <button type="button" class="btn btn-emerald" style="font-size:0.76rem; padding:8px 12px;" onclick="adminUpdateSupportTicket('${escapeHtml(tk.id)}')">Save Reply</button>
+              </div>
+            </div>
+          `
+              )
+              .join('')
+      }
+    </div>
+  `;
+}
+
+async function adminUpdateSupportTicket(ticketId) {
+  const statusEl = document.getElementById(`admSupStatus-${ticketId}`);
+  const replyEl = document.getElementById(`admSupReply-${ticketId}`);
+  const status = statusEl ? statusEl.value : 'open';
+  const admin_reply = replyEl ? replyEl.value.trim() : '';
+  try {
+    const token = localStorage.getItem('evostudio_token');
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/admin/support-tickets/update', {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: ticketId, status, admin_reply }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to update ticket');
+    showToast(`Ticket ${data.ticket?.ticket_code || ''} updated to ${status}.`);
+    await fetchAdminSupportTickets(true);
+  } catch (e) {
+    showToast(e.message || 'Failed to update ticket');
+  }
 }
 
 // ============================================================================

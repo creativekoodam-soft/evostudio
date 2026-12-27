@@ -419,6 +419,24 @@ CREATE TABLE IF NOT EXISTS studio_quotations (
   updated_at TEXT NOT NULL
 );
 
+-- 18. SUPPORT TICKETS (Disputes, Refunds, Onboarding, Bugs)
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id TEXT PRIMARY KEY,
+  ticket_code TEXT NOT NULL,
+  user_phone TEXT DEFAULT '',
+  user_name TEXT DEFAULT '',
+  user_role TEXT DEFAULT '',
+  studio_id TEXT DEFAULT '',
+  booking_code TEXT DEFAULT '',
+  category TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT DEFAULT 'open',
+  admin_reply TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())
 DO $$ BEGIN
   IF EXISTS (

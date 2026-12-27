@@ -129,6 +129,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_claim_or_create_studio(payload)
     elif endpoint == "/api/admin/toggle-verify":
         h.handle_admin_toggle_verify(payload)
+    elif endpoint == "/api/support/tickets/create":
+        h.handle_support_create_ticket(payload)
+    elif endpoint == "/api/admin/support-tickets/update":
+        h.handle_admin_update_support_ticket(payload)
     else:
         raise ValueError(f"Unknown endpoint {endpoint}")
     assert h.response_status == expect_status, f"Endpoint {endpoint} returned {h.response_status}, expected {expect_status}: {h.response_data}"
@@ -2382,6 +2386,96 @@ def run_tests():
     assert not any(e["id"] == owner_eng_id for e in st_without_owner_eng["engineers"])
 
     print("ALL TEAM / ENGINEERS MANAGEMENT TESTS PASSED!")
+
+    # =========================================================================
+    # SUPPORT TICKETS (Disputes, Refunds, Onboarding + Admin Inbox Isolation)
+    # =========================================================================
+    def api_get_my_tickets(expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        h.handle_support_my_tickets()
+        assert h.response_status == expect_status, f"GET /api/support/my-tickets returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    def api_get_admin_tickets(expect_status=200, token=None):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        h = MockHandler(headers=headers)
+        h.handle_admin_support_tickets()
+        assert h.response_status == expect_status, f"GET /api/admin/support-tickets returned {h.response_status}: {h.response_data}"
+        return h.response_data
+
+    # 1. Creator & Engineer can submit tickets (200)
+    c_tk = api_post(
+        "/api/support/tickets/create",
+        {
+            "category": "dispute",
+            "booking_code": "EVO-2026-101",
+            "subject": "Check-in dispute",
+            "message": "Arrived on time and shared 4-digit PIN.",
+        },
+        expect_status=200,
+        token=creator1_token,
+    )
+    assert c_tk["ok"] is True and c_tk["ticket_code"].startswith("SUP-")
+
+    e_tk = api_post(
+        "/api/support/tickets/create",
+        {
+            "category": "onboarding",
+            "subject": "Need mic room setup help",
+            "message": "How do I view assigned bookings?",
+        },
+        expect_status=200,
+        token=stu1_eng_token,
+    )
+    assert e_tk["ok"] is True and e_tk["ticket_code"].startswith("SUP-")
+
+    # 2. my-tickets isolates strictly per user
+    c_list = api_get_my_tickets(expect_status=200, token=creator1_token)["tickets"]
+    e_list = api_get_my_tickets(expect_status=200, token=stu1_eng_token)["tickets"]
+    assert any(t["ticket_code"] == c_tk["ticket_code"] for t in c_list)
+    assert not any(t["ticket_code"] == e_tk["ticket_code"] for t in c_list)
+    assert any(t["ticket_code"] == e_tk["ticket_code"] for t in e_list)
+    assert not any(t["ticket_code"] == c_tk["ticket_code"] for t in e_list)
+    assert all(t["user_role"] == "creator" for t in c_list if t["ticket_code"] == c_tk["ticket_code"])
+    assert all(t["user_role"] == "engineer" and t["studio_id"] == "stu-1" for t in e_list if t["ticket_code"] == e_tk["ticket_code"])
+
+    # 3. Non-admins get 403 on /api/admin/support-tickets and update
+    api_get_admin_tickets(expect_status=403, token=creator1_token)
+    api_get_admin_tickets(expect_status=403, token=stu1_owner_token)
+    api_get_admin_tickets(expect_status=403, token=stu1_eng_token)
+    api_post(
+        "/api/admin/support-tickets/update",
+        {"ticket_code": c_tk["ticket_code"], "status": "resolved", "admin_reply": "Nope"},
+        expect_status=403,
+        token=creator1_token,
+    )
+
+    # 4. Founder Admin can view all tickets, reply, and mark resolved
+    adm_all = api_get_admin_tickets(expect_status=200, token=admin_token)["tickets"]
+    assert any(t["ticket_code"] == c_tk["ticket_code"] for t in adm_all)
+    assert any(t["ticket_code"] == e_tk["ticket_code"] for t in adm_all)
+
+    upd = api_post(
+        "/api/admin/support-tickets/update",
+        {
+            "ticket_code": c_tk["ticket_code"],
+            "status": "resolved",
+            "admin_reply": "Verified PIN check-in; no-show claim cleared.",
+        },
+        expect_status=200,
+        token=admin_token,
+    )
+    assert upd["ok"] is True
+    assert upd["ticket"]["status"] == "resolved"
+    assert "Verified PIN check-in" in upd["ticket"]["admin_reply"]
+
+    c_after = api_get_my_tickets(expect_status=200, token=creator1_token)["tickets"]
+    matched = [t for t in c_after if t["ticket_code"] == c_tk["ticket_code"]][0]
+    assert matched["status"] == "resolved"
+    assert "Verified PIN check-in" in matched["admin_reply"]
+
+    print("ALL SUPPORT TICKET TESTS PASSED!")
 
     for k, v in saved_env.items():
         if v is None:

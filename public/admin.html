@@ -82,6 +82,9 @@
           <button type="button" class="nav-item" data-admin-tab="settings" onclick="switchAdminSubtab('settings')">
             Platform Rules & Pricing
           </button>
+          <button type="button" class="nav-item" data-admin-tab="support" onclick="switchAdminSubtab('support')">
+            Support Tickets
+          </button>
         </nav>
       </div>
 
@@ -171,7 +174,7 @@
 
   <div id="toast" class="toast"></div>
   <script src="seed_state.js"></script>
-  <script src="app.js?v=48"></script>
+  <script src="app.js?v=53"></script>
   <script>
     async function enterAdminConsole() {
       const errBox = document.getElementById('adminLoginError');

@@ -1154,6 +1154,26 @@ def migrate_db(cur):
         );
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            id TEXT PRIMARY KEY,
+            ticket_code TEXT NOT NULL,
+            user_phone TEXT DEFAULT '',
+            user_name TEXT DEFAULT '',
+            user_role TEXT DEFAULT '',
+            studio_id TEXT DEFAULT '',
+            booking_code TEXT DEFAULT '',
+            category TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            message TEXT NOT NULL,
+            status TEXT DEFAULT 'open',
+            admin_reply TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1282,6 +1302,26 @@ def init_db():
                 client_notes TEXT NOT NULL DEFAULT '',
                 internal_notes TEXT NOT NULL DEFAULT '',
                 created_by_user_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS support_tickets (
+                id TEXT PRIMARY KEY,
+                ticket_code TEXT NOT NULL,
+                user_phone TEXT DEFAULT '',
+                user_name TEXT DEFAULT '',
+                user_role TEXT DEFAULT '',
+                studio_id TEXT DEFAULT '',
+                booking_code TEXT DEFAULT '',
+                category TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                message TEXT NOT NULL,
+                status TEXT DEFAULT 'open',
+                admin_reply TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -3294,6 +3334,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if parsed.path == "/api/public/pay-info":
                 self.handle_public_pay_info(parsed)
                 return
+            if parsed.path == "/api/support/my-tickets":
+                self.handle_support_my_tickets()
+                return
+            if parsed.path == "/api/admin/support-tickets":
+                self.handle_admin_support_tickets()
+                return
             return super().do_GET()
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
@@ -3351,6 +3397,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_team_toggle_owner_engineer(payload)
             elif parsed.path == "/api/admin/studios/set-plan":
                 self.handle_admin_set_plan(payload)
+            elif parsed.path == "/api/support/tickets/create":
+                self.handle_support_create_ticket(payload)
+            elif parsed.path == "/api/admin/support-tickets/update":
+                self.handle_admin_update_support_ticket(payload)
             elif parsed.path == "/api/public/create-pay-order":
                 self.handle_public_create_pay_order(payload)
             elif parsed.path == "/api/cart/checkout":
@@ -7082,6 +7132,176 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         updated = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
         conn.close()
         self._send_json({"ok": True, "subscription": self._build_subscription_payload(updated)}, 200)
+
+    def handle_support_create_ticket(self, p):
+        """POST /api/support/tickets/create — Logged-in Creator, Studio Owner, or Engineer."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        role = (user.get("role") or "").strip().lower()
+        staff_role = (user.get("staff_role") or "").strip().lower()
+        if role == "creator":
+            user_role = "creator"
+        elif role == "studio" and staff_role == "engineer":
+            user_role = "engineer"
+        elif role == "studio":
+            user_role = "studio"
+        elif role == "admin":
+            user_role = "guest"
+        else:
+            user_role = "guest"
+
+        category = (p.get("category") or "other").strip().lower()
+        if category not in ("dispute", "refund", "onboarding", "bug", "other"):
+            category = "other"
+
+        subject = str(p.get("subject") or "").strip()[:160]
+        message = str(p.get("message") or "").strip()[:4000]
+        booking_code = str(p.get("booking_code") or "").strip().upper()[:40]
+
+        if not subject or not message:
+            self._send_json({"ok": False, "error": "Subject and message are required."}, 400)
+            return
+
+        now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        year = datetime.now().strftime("%Y")
+        tid = f"sup-{secrets.token_hex(6)}"
+        user_phone = str(user.get("phone") or "").strip()
+        user_name = str(user.get("name") or "").strip()
+        studio_id = resolve_studio_id(user.get("studio_id")) if user.get("studio_id") else ""
+
+        conn = get_db()
+        cur = conn.cursor()
+        cnt_row = cur.execute("SELECT COUNT(*) FROM support_tickets").fetchone()
+        next_num = int(cnt_row[0] if cnt_row else 0) + 1
+        ticket_code = f"SUP-{year}-{next_num:03d}"
+
+        cur.execute(
+            """
+            INSERT INTO support_tickets (
+                id, ticket_code, user_phone, user_name, user_role, studio_id,
+                booking_code, category, subject, message, status, admin_reply,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', '', ?, ?)
+            """,
+            (
+                tid,
+                ticket_code,
+                user_phone,
+                user_name,
+                user_role,
+                studio_id,
+                booking_code,
+                category,
+                subject,
+                message,
+                now_iso,
+                now_iso,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json({"ok": True, "ticket_code": ticket_code, "id": tid, "status": "open"}, 200)
+
+    def handle_support_my_tickets(self):
+        """GET /api/support/my-tickets — Returns only the signed-in user's own tickets."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        user_phone = str(user.get("phone") or "").strip()
+        conn = get_db()
+        cur = conn.cursor()
+        rows = cur.execute(
+            """
+            SELECT * FROM support_tickets
+            WHERE user_phone = ?
+            ORDER BY created_at DESC, rowid DESC
+            """
+            if DB_BACKEND != "postgres"
+            else """
+            SELECT * FROM support_tickets
+            WHERE user_phone = ?
+            ORDER BY created_at DESC, id DESC
+            """,
+            (user_phone,),
+        ).fetchall()
+        conn.close()
+        self._send_json({"ok": True, "tickets": [dict(r) for r in rows]}, 200)
+
+    def handle_admin_support_tickets(self):
+        """GET /api/admin/support-tickets — Founder Admin only."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin credentials required."}, 403)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        rows = cur.execute(
+            """
+            SELECT * FROM support_tickets
+            ORDER BY created_at DESC, id DESC
+            """
+        ).fetchall()
+        conn.close()
+        self._send_json({"ok": True, "tickets": [dict(r) for r in rows]}, 200)
+
+    def handle_admin_update_support_ticket(self, p):
+        """POST /api/admin/support-tickets/update — Founder Admin only."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin credentials required."}, 403)
+            return
+
+        ticket_id = str(p.get("id") or "").strip()
+        ticket_code = str(p.get("ticket_code") or "").strip()
+        status = str(p.get("status") or "").strip().lower()
+        admin_reply = str(p.get("admin_reply") if p.get("admin_reply") is not None else "").strip()[:4000]
+
+        if not ticket_id and not ticket_code:
+            self._send_json({"ok": False, "error": "Ticket id or ticket_code is required."}, 400)
+            return
+        if status and status not in ("open", "in_progress", "resolved"):
+            self._send_json({"ok": False, "error": "Invalid status. Must be open, in_progress, or resolved."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        if ticket_id:
+            existing = cur.execute("SELECT * FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        else:
+            existing = cur.execute("SELECT * FROM support_tickets WHERE ticket_code = ?", (ticket_code,)).fetchone()
+
+        if not existing:
+            conn.close()
+            self._send_json({"ok": False, "error": "Support ticket not found."}, 404)
+            return
+
+        existing_d = dict(existing)
+        new_status = status or existing_d.get("status") or "open"
+        now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur.execute(
+            """
+            UPDATE support_tickets
+            SET status = ?, admin_reply = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, admin_reply, now_iso, existing_d["id"]),
+        )
+        conn.commit()
+        updated = cur.execute("SELECT * FROM support_tickets WHERE id = ?", (existing_d["id"],)).fetchone()
+        conn.close()
+        self._send_json({"ok": True, "ticket": dict(updated)}, 200)
 
     def handle_public_pay_info(self, parsed):
         """Public signed-token endpoint returning minimal client-safe payment info."""
