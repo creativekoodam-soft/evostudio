@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Safe, dry-run-by-default cleanup script for known Evostudio seeded demo data.
+
+Usage:
+  # Dry run (default — makes ZERO modifications):
+  python3 scripts/clear_demo_data.py
+
+  # Actually delete known demo rows in a single transaction:
+  python3 scripts/clear_demo_data.py --confirm-delete-demo
+
+Environment variables:
+  DATABASE_URL  PostgreSQL/Supabase connection URL (optional; defaults to ./evostudio.db SQLite)
+  DB_PATH       Override SQLite path (optional)
+  ADMIN_PHONE   Preserved admin phone number (never deleted even if matching a pattern)
+"""
+
+import argparse
+import os
+import re
+import sqlite3
+import sys
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_SQLITE_PATH = os.path.join(BASE_DIR, "evostudio.db")
+
+DEMO_STUDIO_IDS = ("stu-1", "stu-2", "stu-3", "stu-4")
+DEMO_ROOM_IDS = (
+    "rm-101",
+    "rm-102",
+    "rm-103",
+    "rm-201",
+    "rm-202",
+    "rm-301",
+    "rm-302",
+    "rm-401",
+)
+DEMO_ENGINEER_IDS = ("eng-1", "eng-2", "eng-3", "eng-4", "eng-5", "eng-6")
+DEMO_BOOKING_IDS = ("bk-101", "bk-102", "bk-103")
+DEMO_PAYOUT_IDS = ("pay-101", "pay-102", "pay-103")
+DEMO_INVOICE_IDS = ("inv-1001", "inv-1002")
+DEMO_REVIEW_IDS = ("rev-101", "rev-102", "rev-103", "rev-104")
+DEMO_LEDGER_REFS = ("INV-EVO-0988", "INV-EVO-0994", "INV-EVO-1001", "EVO-2026-801")
+DEMO_WALLET_PHONES = ("+91 98401 22334",)
+DEMO_TASK_TITLES = (
+    "Collect ₹8,748 balance on INV-EVO-1002 (10% Token ₹810 already settled)",
+    "Confirm 2:00 PM Dubbing Booth 1 slot (₹180 Token Paid by Nila Creations)",
+)
+
+
+def _normalize_phone_10(phone: str) -> str:
+    digits = re.sub(r"\D", "", phone or "")
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def _placeholders(n: int, is_pg: bool) -> str:
+    token = "%s" if is_pg else "?"
+    return ", ".join([token] * n)
+
+
+def _build_rules(is_pg: bool, admin_phone: str):
+    """Return ordered list of (table, description, where_sql, params) in FK-safe deletion order."""
+    p = "%s" if is_pg else "?"
+    admin_10 = _normalize_phone_10(admin_phone)
+
+    rules = [
+        (
+            "deliverables",
+            "Demo booking deliverables (bk-101..bk-103)",
+            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
+            list(DEMO_BOOKING_IDS),
+        ),
+        (
+            "payment_reminders",
+            "Demo booking payment reminders (bk-101..bk-103)",
+            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
+            list(DEMO_BOOKING_IDS),
+        ),
+        (
+            "booking_payments",
+            "Demo booking payments (bk-101..bk-103)",
+            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
+            list(DEMO_BOOKING_IDS),
+        ),
+        (
+            "token_payouts",
+            "Demo token payouts (pay-101..pay-103)",
+            f"id IN ({_placeholders(len(DEMO_PAYOUT_IDS), is_pg)})",
+            list(DEMO_PAYOUT_IDS),
+        ),
+        (
+            "invoices",
+            "Demo invoices (inv-1001..inv-1002)",
+            f"id IN ({_placeholders(len(DEMO_INVOICE_IDS), is_pg)})",
+            list(DEMO_INVOICE_IDS),
+        ),
+        (
+            "studio_reviews",
+            "Demo reviews (rev-101..rev-104)",
+            f"id IN ({_placeholders(len(DEMO_REVIEW_IDS), is_pg)})",
+            list(DEMO_REVIEW_IDS),
+        ),
+        (
+            "room_slots",
+            "Demo room slots (stu-1..stu-4 demo/unlinked slots)",
+            f"studio_id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)}) "
+            f"AND (booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)}) OR booking_id IS NULL)",
+            list(DEMO_STUDIO_IDS) + list(DEMO_BOOKING_IDS),
+        ),
+        (
+            "bookings",
+            "Demo bookings (bk-101..bk-103)",
+            f"id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
+            list(DEMO_BOOKING_IDS),
+        ),
+        (
+            "studio_tasks",
+            "Demo studio tasks",
+            f"studio_id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)}) "
+            f"AND title IN ({_placeholders(len(DEMO_TASK_TITLES), is_pg)})",
+            list(DEMO_STUDIO_IDS) + list(DEMO_TASK_TITLES),
+        ),
+        (
+            "loyalty_ledger",
+            "Demo loyalty ledger entries",
+            f"reference_code IN ({_placeholders(len(DEMO_LEDGER_REFS), is_pg)})",
+            list(DEMO_LEDGER_REFS),
+        ),
+        (
+            "creator_wallet",
+            "Demo creator wallet (+91 98401 22334)",
+            f"phone IN ({_placeholders(len(DEMO_WALLET_PHONES), is_pg)})",
+            list(DEMO_WALLET_PHONES),
+        ),
+        (
+            "engineers",
+            "Demo engineers (eng-1..eng-6)",
+            f"id IN ({_placeholders(len(DEMO_ENGINEER_IDS), is_pg)})",
+            list(DEMO_ENGINEER_IDS),
+        ),
+        (
+            "studio_rooms",
+            "Demo studio rooms (rm-101..rm-401)",
+            f"id IN ({_placeholders(len(DEMO_ROOM_IDS), is_pg)})",
+            list(DEMO_ROOM_IDS),
+        ),
+        (
+            "studios",
+            "Demo studios (stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)})",
+            list(DEMO_STUDIO_IDS),
+        ),
+    ]
+
+    user_where = "(id LIKE 'usr-creator-%' OR id LIKE 'usr-studio-%' OR id LIKE 'usr-eng-%') AND role != 'admin'"
+    user_params = []
+    if admin_10:
+        user_where += f" AND phone != {p}"
+        user_params.append(admin_10)
+    rules.append(
+        (
+            "users",
+            "Demo users (usr-creator-*, usr-studio-*, usr-eng-*; preserves admins & ADMIN_PHONE)",
+            user_where,
+            user_params,
+        )
+    )
+    return rules
+
+
+def _table_exists(cur, table: str, is_pg: bool) -> bool:
+    if is_pg:
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = %s)",
+            (table,),
+        )
+        return bool(cur.fetchone()[0])
+    cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,))
+    return cur.fetchone() is not None
+
+
+def _connect():
+    db_url = os.environ.get("DATABASE_URL", "").strip()
+    if db_url.startswith(("postgres://", "postgresql://")):
+        import psycopg2  # noqa: PLC0415
+
+        conn = psycopg2.connect(db_url)
+        conn.autocommit = False
+        return conn, True, f"PostgreSQL ({db_url.split('@')[-1].split('/')[0]})"
+
+    sqlite_path = os.environ.get("DB_PATH", DEFAULT_SQLITE_PATH).strip() or DEFAULT_SQLITE_PATH
+    if not os.path.exists(sqlite_path):
+        print(f"ERROR: SQLite database not found at {sqlite_path}", file=sys.stderr)
+        sys.exit(1)
+    conn = sqlite3.connect(sqlite_path)
+    return conn, False, f"SQLite ({sqlite_path})"
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Safely inspect (dry-run) or delete known Evostudio seeded demo rows."
+    )
+    parser.add_argument(
+        "--confirm-delete-demo",
+        action="store_true",
+        help="Actually delete matched demo rows inside a single transaction. Without this flag, runs in dry-run mode.",
+    )
+    args = parser.parse_args()
+
+    admin_phone = os.environ.get("ADMIN_PHONE", "").strip()
+    conn, is_pg, label = _connect()
+    cur = conn.cursor()
+
+    mode_str = "DELETE (CONFIRMED)" if args.confirm_delete_demo else "DRY-RUN (no changes will be made)"
+    print(f"Target DB: {label}")
+    print(f"Mode:      {mode_str}")
+    if admin_phone:
+        print(f"Preserved ADMIN_PHONE: {_normalize_phone_10(admin_phone)}")
+    print("-" * 72)
+
+    rules = _build_rules(is_pg, admin_phone)
+    total_matched = 0
+    total_deleted = 0
+
+    try:
+        for table, desc, where_sql, params in rules:
+            if not _table_exists(cur, table, is_pg):
+                print(f"  [skip]   {table:<20} (table does not exist)")
+                continue
+            cur.execute(f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", params)
+            count = int(cur.fetchone()[0])
+            total_matched += count
+            if args.confirm_delete_demo and count > 0:
+                cur.execute(f"DELETE FROM {table} WHERE {where_sql}", params)
+                deleted = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else count
+                total_deleted += deleted
+                print(f"  [delete] {table:<20} {deleted:>5} rows  — {desc}")
+            else:
+                print(f"  [match]  {table:<20} {count:>5} rows  — {desc}")
+
+        print("-" * 72)
+        if args.confirm_delete_demo:
+            conn.commit()
+            print(f"Committed transaction. Total demo rows deleted: {total_deleted}")
+        else:
+            conn.rollback()
+            print(f"Dry-run complete. Total demo rows that would be removed: {total_matched}")
+            print("Re-run with --confirm-delete-demo to execute deletion.")
+    except Exception as exc:
+        conn.rollback()
+        print(f"ERROR: Rolled back transaction due to error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    main()

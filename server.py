@@ -42,6 +42,18 @@ PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 DB_PATH = os.path.join(BASE_DIR, "evostudio.db")
 EVOSTUDIO_ENV = os.environ.get("EVOSTUDIO_ENV", "development").strip().lower()
 IS_PRODUCTION = EVOSTUDIO_ENV == "production"
+
+
+def should_seed_demo() -> bool:
+    """Return True when demo data seeding is enabled (defaults to '0' in production, '1' otherwise)."""
+    env_mode = os.environ.get("EVOSTUDIO_ENV", "development").strip().lower()
+    raw = os.environ.get("EVOSTUDIO_SEED_DEMO")
+    if raw is None or raw.strip() == "":
+        return env_mode != "production"
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+EVOSTUDIO_SEED_DEMO = "1" if should_seed_demo() else "0"
 PORT = int(os.environ.get("PORT", 4173))
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 DB_BACKEND = "postgres" if DATABASE_URL.startswith(("postgres://", "postgresql://")) else "sqlite"
@@ -276,7 +288,7 @@ def seed_engineers(cur):
         """
     )
     studio_count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
-    if studio_count > 0:
+    if should_seed_demo() and studio_count > 0:
         engineers_data = [
             ("eng-1", "stu-1", "Arun Kumar", "Dolby Atmos Mixing & ADR", 500),
             ("eng-2", "stu-1", "Rajesh Kannan", "Senior Sound Recordist & Foley", 400),
@@ -295,7 +307,75 @@ def seed_engineers(cur):
         )
 
 
+def ensure_founder_admin(cur):
+    """Ensure the Founder Admin account exists using ADMIN_PHONE/ADMIN_PIN/ADMIN_NAME env vars.
+
+    Falls back to local dev defaults (9840000000 / 9999) ONLY when demo seeding is enabled.
+    """
+    seed_demo = should_seed_demo()
+    admin_phone = os.environ.get("ADMIN_PHONE", "").strip()
+    admin_pin = os.environ.get("ADMIN_PIN", "").strip()
+    admin_name = os.environ.get("ADMIN_NAME", "").strip()
+
+    if seed_demo:
+        if not admin_phone:
+            admin_phone = "9840000000"
+        if not admin_pin:
+            admin_pin = "9999"
+    if not admin_name:
+        admin_name = "Evostudio Founder Admin"
+
+    if not admin_phone or not admin_pin:
+        print(
+            "WARNING: ADMIN_PHONE or ADMIN_PIN not set with EVOSTUDIO_SEED_DEMO=0; "
+            "skipping Founder Admin auto-creation.",
+            file=sys.stderr,
+        )
+        return False
+
+    digits = re.sub(r"\D", "", admin_phone)
+    if len(digits) >= 10:
+        admin_phone = digits[-10:]
+
+    existing = cur.execute("SELECT id FROM users WHERE phone = ?", (admin_phone,)).fetchone()
+    if existing:
+        return True
+
+    admin_id = "usr-admin-1"
+    id_taken = cur.execute("SELECT id FROM users WHERE id = ?", (admin_id,)).fetchone()
+    if id_taken:
+        admin_id = f"usr-admin-{admin_phone[-6:]}"
+
+    cur.execute(
+        """
+        INSERT INTO users (
+            id, name, phone, pin_hash, role, studio_id, staff_role,
+            banner_or_company, tier, points, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT DO NOTHING
+        """,
+        (
+            admin_id,
+            admin_name,
+            admin_phone,
+            hash_pin(admin_pin),
+            "admin",
+            None,
+            None,
+            "Evostudio Platform HQ",
+            "admin",
+            0,
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+    )
+    return True
+
+
 def seed_users(cur):
+    if not should_seed_demo():
+        ensure_founder_admin(cur)
+        return
+
     users_data = [
         # 3 Creators:
         (
@@ -404,20 +484,6 @@ def seed_users(cur):
             0,
             "2026-10-22 10:00:00",
         ),
-        # 1 Founder Admin:
-        (
-            "usr-admin-1",
-            "Evostudio Founder Admin",
-            "9840000000",
-            hash_pin("9999"),
-            "admin",
-            None,
-            None,
-            "Evostudio Platform HQ",
-            "admin",
-            0,
-            "2026-10-01 08:00:00",
-        ),
     ]
     cur.executemany(
         """
@@ -429,6 +495,7 @@ def seed_users(cur):
         """,
         users_data,
     )
+    ensure_founder_admin(cur)
 
 
 def generate_check_in_pin():
@@ -1078,6 +1145,8 @@ def migrate_db(cur):
     u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if u_count == 0:
         seed_users(cur)
+    else:
+        ensure_founder_admin(cur)
 
     seed_engineers(cur)
 
@@ -1331,13 +1400,18 @@ def init_db():
         conn.commit()
 
         u_count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-        if u_count == 0:
-            seed_users(cur)
-            s_count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
-            if s_count == 0:
-                seed_initial_data(cur)
-            seed_engineers(cur)
-            conn.commit()
+        if should_seed_demo():
+            if u_count == 0:
+                seed_users(cur)
+                s_count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
+                if s_count == 0:
+                    seed_initial_data(cur)
+                seed_engineers(cur)
+            else:
+                ensure_founder_admin(cur)
+        else:
+            ensure_founder_admin(cur)
+        conn.commit()
 
         conn.close()
         return
@@ -1706,7 +1780,7 @@ def init_db():
     conn.commit()
 
     count = cur.execute("SELECT COUNT(*) FROM studios").fetchone()[0]
-    if count == 0:
+    if count == 0 and should_seed_demo():
         seed_initial_data(cur)
         conn.commit()
 

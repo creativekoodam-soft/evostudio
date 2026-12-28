@@ -2477,6 +2477,66 @@ def run_tests():
 
     print("ALL SUPPORT TICKET TESTS PASSED!")
 
+    # =========================================================================
+    # EMPTY-SLATE PRODUCTION MODE (EVOSTUDIO_ENV=production, EVOSTUDIO_SEED_DEMO=0)
+    # =========================================================================
+    import tempfile
+
+    orig_db_path = server.DB_PATH
+    prod_env_keys = ("EVOSTUDIO_ENV", "EVOSTUDIO_SEED_DEMO", "ADMIN_PHONE", "ADMIN_PIN", "ADMIN_NAME")
+    prod_saved_env = {k: os.environ.get(k) for k in prod_env_keys}
+    tmp_dir = tempfile.mkdtemp(prefix="evostudio_prod_empty_")
+    try:
+        server.DB_PATH = os.path.join(tmp_dir, "prod_empty.db")
+        os.environ["EVOSTUDIO_ENV"] = "production"
+        os.environ.pop("EVOSTUDIO_SEED_DEMO", None)
+        assert server.should_seed_demo() is False, "production should default EVOSTUDIO_SEED_DEMO to 0"
+
+        os.environ["EVOSTUDIO_SEED_DEMO"] = "0"
+        os.environ["ADMIN_PHONE"] = "9000011111"
+        os.environ["ADMIN_PIN"] = "4826"
+        os.environ["ADMIN_NAME"] = "Production Founder"
+        assert server.should_seed_demo() is False
+
+        server.init_db()
+
+        conn = server.get_db()
+        cur = conn.cursor()
+        for tbl in ("studios", "studio_rooms", "engineers", "bookings", "invoices", "token_payouts", "studio_reviews", "creator_wallet"):
+            cnt = cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+            assert cnt == 0, f"Expected 0 rows in {tbl} under empty-slate production mode, got {cnt}"
+        users = cur.execute("SELECT id, name, phone, role FROM users").fetchall()
+        conn.close()
+
+        assert len(users) == 1, f"Expected exactly 1 user (Founder Admin), got {len(users)}: {users}"
+        assert users[0]["phone"] == "9000011111"
+        assert users[0]["role"] == "admin"
+        assert users[0]["name"] == "Production Founder"
+
+        # Configured Founder Admin can log in cleanly; default dev admin cannot
+        prod_login = api_post(
+            "/api/auth/login",
+            {"phone": "9000011111", "pin": "4826", "expected_role": "admin"},
+            expect_status=200,
+        )
+        assert prod_login["user"]["role"] == "admin"
+        api_post(
+            "/api/auth/login",
+            {"phone": "9840000000", "pin": "9999", "expected_role": "admin"},
+            expect_status=401,
+        )
+    finally:
+        server.DB_PATH = orig_db_path
+        for k, v in prod_saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        import shutil
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    print("ALL EMPTY-SLATE PRODUCTION MODE TESTS PASSED!")
+
     for k, v in saved_env.items():
         if v is None:
             os.environ.pop(k, None)
