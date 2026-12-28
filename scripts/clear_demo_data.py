@@ -151,8 +151,8 @@ def _build_rules(is_pg: bool, admin_phone: str):
         ),
     ]
 
-    user_where = "(id LIKE 'usr-creator-%' OR id LIKE 'usr-studio-%' OR id LIKE 'usr-eng-%') AND role != 'admin'"
-    user_params = []
+    user_where = f"(id LIKE {p} OR id LIKE {p} OR id LIKE {p}) AND role != 'admin'"
+    user_params = ["usr-creator-%", "usr-studio-%", "usr-eng-%"]
     if admin_10:
         user_where += f" AND phone != {p}"
         user_params.append(admin_10)
@@ -178,14 +178,25 @@ def _table_exists(cur, table: str, is_pg: bool) -> bool:
     return cur.fetchone() is not None
 
 
-def _connect():
+def _connect(use_psycopg: bool = False):
     db_url = os.environ.get("DATABASE_URL", "").strip()
     if db_url.startswith(("postgres://", "postgresql://")):
-        import psycopg2  # noqa: PLC0415
+        if use_psycopg:
+            import psycopg  # noqa: PLC0415
 
-        conn = psycopg2.connect(db_url)
-        conn.autocommit = False
-        return conn, True, f"PostgreSQL ({db_url.split('@')[-1].split('/')[0]})"
+            conn = psycopg.connect(db_url, autocommit=False)
+            return conn, True, f"PostgreSQL/psycopg ({db_url.split('@')[-1].split('/')[0]})"
+        try:
+            import psycopg2  # noqa: PLC0415
+
+            conn = psycopg2.connect(db_url)
+            conn.autocommit = False
+            return conn, True, f"PostgreSQL/psycopg2 ({db_url.split('@')[-1].split('/')[0]})"
+        except ImportError:
+            import psycopg  # noqa: PLC0415
+
+            conn = psycopg.connect(db_url, autocommit=False)
+            return conn, True, f"PostgreSQL/psycopg ({db_url.split('@')[-1].split('/')[0]})"
 
     sqlite_path = os.environ.get("DB_PATH", DEFAULT_SQLITE_PATH).strip() or DEFAULT_SQLITE_PATH
     if not os.path.exists(sqlite_path):
@@ -193,6 +204,47 @@ def _connect():
         sys.exit(1)
     conn = sqlite3.connect(sqlite_path)
     return conn, False, f"SQLite ({sqlite_path})"
+
+
+REMAINING_CHECK_TABLES = (
+    "bookings",
+    "users",
+    "studios",
+    "invoices",
+    "booking_payments",
+    "studio_quotations",
+    "support_tickets",
+    "payment_orders",
+)
+
+
+def _print_remaining_report(cur, is_pg: bool, admin_phone: str, matched_by_table: dict, deleted: bool):
+    p = "%s" if is_pg else "?"
+    admin_10 = _normalize_phone_10(admin_phone)
+    header = (
+        "Remaining non-admin rows (after deletion):"
+        if deleted
+        else "Remaining non-admin QA/test rows (if demo rows were removed):"
+    )
+    print(header)
+    for table in REMAINING_CHECK_TABLES:
+        if not _table_exists(cur, table, is_pg):
+            print(f"  [skip]   {table:<20} (table does not exist)")
+            continue
+        if table == "users":
+            if admin_10:
+                cur.execute(
+                    f"SELECT COUNT(*) FROM users WHERE NOT (role = 'admin' AND phone = {p})",
+                    (admin_10,),
+                )
+            else:
+                cur.execute("SELECT COUNT(*) FROM users WHERE role != 'admin'")
+        else:
+            cur.execute(f"SELECT COUNT(*) FROM {table}")
+        total = int(cur.fetchone()[0])
+        remaining = total if deleted else max(0, total - int(matched_by_table.get(table, 0)))
+        status = "CLEAN" if remaining == 0 else "EXTRA"
+        print(f"  [{status:<5}]  {table:<20} {remaining:>5} rows remaining (current total: {total})")
 
 
 def main():
@@ -204,10 +256,15 @@ def main():
         action="store_true",
         help="Actually delete matched demo rows inside a single transaction. Without this flag, runs in dry-run mode.",
     )
+    parser.add_argument(
+        "--use-psycopg",
+        action="store_true",
+        help="Prefer psycopg (v3) over psycopg2 when connecting to PostgreSQL.",
+    )
     args = parser.parse_args()
 
     admin_phone = os.environ.get("ADMIN_PHONE", "").strip()
-    conn, is_pg, label = _connect()
+    conn, is_pg, label = _connect(use_psycopg=args.use_psycopg)
     cur = conn.cursor()
 
     mode_str = "DELETE (CONFIRMED)" if args.confirm_delete_demo else "DRY-RUN (no changes will be made)"
@@ -220,6 +277,7 @@ def main():
     rules = _build_rules(is_pg, admin_phone)
     total_matched = 0
     total_deleted = 0
+    matched_by_table = {}
 
     try:
         for table, desc, where_sql, params in rules:
@@ -228,6 +286,7 @@ def main():
                 continue
             cur.execute(f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", params)
             count = int(cur.fetchone()[0])
+            matched_by_table[table] = count
             total_matched += count
             if args.confirm_delete_demo and count > 0:
                 cur.execute(f"DELETE FROM {table} WHERE {where_sql}", params)
@@ -237,6 +296,8 @@ def main():
             else:
                 print(f"  [match]  {table:<20} {count:>5} rows  — {desc}")
 
+        print("-" * 72)
+        _print_remaining_report(cur, is_pg, admin_phone, matched_by_table, deleted=args.confirm_delete_demo)
         print("-" * 72)
         if args.confirm_delete_demo:
             conn.commit()
