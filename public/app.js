@@ -295,7 +295,7 @@ function sendCheckInPinViaWhatsApp(bookingId) {
 }
 
 let PLATFORM_RULES = {
-  pro_monthly_price: 999,
+  pro_monthly_price: 1499,
   free_daily_hour_limit: 1,
   free_monthly_booking_limit: 10,
   token_advance_percent: 10,
@@ -4881,7 +4881,7 @@ function renderAdminOSPage() {
       <div class="admin-kpi-card">
         <div class="admin-kpi-top">
           <span>Gross Booking Volume (GMV)</span>
-          <span class="pill-open" style="font-size:0.64rem;">+24% MoM</span>
+          <span class="pill-open" style="font-size:0.64rem; white-space:nowrap;">${gbv > 0 ? '+24% MoM' : 'LIVE'}</span>
         </div>
         <div class="admin-kpi-val">₹${gbv.toLocaleString('en-IN')}</div>
         <div style="font-size:0.73rem; color:var(--text-secondary);">Across ${bookings.length} studio sessions</div>
@@ -4890,7 +4890,7 @@ function renderAdminOSPage() {
       <div class="admin-kpi-card">
         <div class="admin-kpi-top">
           <span>Pending Bank Escrow (T+1 & 90%)</span>
-          <span class="tag" style="color:var(--gold);">${pendingPayoutsList.length} Queued</span>
+          <span class="tag" style="color:var(--gold); white-space:nowrap; padding:2px 7px; font-size:0.64rem;">${pendingPayoutsList.length} Queued</span>
         </div>
         <div class="admin-kpi-val" style="color:var(--gold);">₹${pendingEscrow.toLocaleString('en-IN')}</div>
         <div style="font-size:0.73rem; color:var(--text-secondary);">Ready for NEFT/IMPS settlement</div>
@@ -4907,7 +4907,7 @@ function renderAdminOSPage() {
 
       <div class="admin-kpi-card">
         <div class="admin-kpi-top">
-          <span>Studio SaaS MRR (₹${PLATFORM_RULES.pro_monthly_price}/mo)</span>
+          <span>Studio SaaS MRR (₹${Number(PLATFORM_RULES.pro_monthly_price || 1499).toLocaleString('en-IN')}/mo)</span>
           <span class="tag">${proStudiosCount} Pro · ${freeStudiosCount} Free</span>
         </div>
         <div class="admin-kpi-val">₹${mrr.toLocaleString('en-IN')}<span style="font-size:0.82rem; font-weight:600; color:var(--text-secondary);">/mo</span></div>
@@ -4949,7 +4949,7 @@ function renderAdminOSPage() {
                     <div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(st.locality)} · ★ ${st.rating} (${st.review_count})</div>
                   </div>
                   <span class="tag" style="background:${isPro ? 'var(--brand-soft)' : '#fef3c7'}; color:${isPro ? 'var(--brand)' : '#92400e'}; border-color:${isPro ? 'var(--brand-border)' : '#f59e0b'};">
-                    ${isPro ? 'Pro ₹999' : `Free (${st.monthly_bookings_count || 0}/10)`}
+                    ${isPro ? 'Pro ₹1,499' : `Free (${st.monthly_bookings_count || 0}/10)`}
                   </span>
                 </div>
                 <div style="display:flex; justify-content:space-between; font-size:0.75rem; margin-top:10px;">
@@ -5029,7 +5029,7 @@ function renderAdminOSPage() {
         <div>
           <h2 style="font-size:1.05rem; font-weight:800;">Studio Supply, Verification & SaaS Plan Matrix</h2>
           <p style="font-size:0.76rem; color:var(--text-secondary);">
-            Manage studio verification badges, switch between Free Plan (1-hr/day, 10/mo) and Pro SaaS (₹999/mo), or onboard new studios.
+            Manage studio verification badges, switch between Free Plan (1-hr/day, 10/mo) and Pro SaaS (₹1,499/mo), or onboard new studios.
           </p>
         </div>
         <button class="btn btn-emerald" onclick="openOnboardStudioModal()">+ Onboard New Studio</button>
@@ -5052,7 +5052,7 @@ function renderAdminOSPage() {
                 <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:2px;">
                   ${
                     st.subscription_tier === 'pro_saas'
-                      ? '<span style="color:var(--brand); font-weight:700;">Pro SaaS (₹999/mo) · All Studio Management Tools Active · Unlimited Bookings</span>'
+                      ? '<span style="color:var(--brand); font-weight:700;">Pro SaaS (₹1,499/mo) · All Studio Management Tools Active · Unlimited Bookings</span>'
                       : `<span style="color:#92400e; font-weight:700;">Free Plan · Daily: ${st.daily_bookings_count || 0}/1 · Monthly: ${st.monthly_bookings_count || 0}/10 · Studio OS Locked</span>`
                   }
                 </div>
@@ -5219,7 +5219,7 @@ function renderAdminOSPage() {
 }
 
 function savePlatformRulesFromAdmin() {
-  PLATFORM_RULES.pro_monthly_price = Number(document.getElementById('ruleProPrice')?.value || 999);
+  PLATFORM_RULES.pro_monthly_price = Number(document.getElementById('ruleProPrice')?.value || 1499);
   PLATFORM_RULES.free_daily_hour_limit = Number(document.getElementById('ruleFreeDaily')?.value || 1);
   PLATFORM_RULES.free_monthly_booking_limit = Number(document.getElementById('ruleFreeMonthly')?.value || 10);
   PLATFORM_RULES.token_advance_percent = Number(document.getElementById('ruleTokenPct')?.value || 10);
@@ -5708,7 +5708,7 @@ async function adminToggleStudioSaaS(studioId, currentTier) {
     showToast(
       `Studio subscription switched to ${
         nextTier === 'pro_saas'
-          ? 'Pro SaaS (₹999/mo · All Studio Management Tools & Unlimited Slots Unlocked)'
+          ? 'Pro SaaS (₹1,499/mo · All Studio Management Tools & Unlimited Slots Unlocked)'
           : 'Free Plan (1-Hr Booking/Day · Max 10/Mo · Studio Management Tools Locked)'
       }`
     );
