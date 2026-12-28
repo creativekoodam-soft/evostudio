@@ -62,68 +62,91 @@ def _build_rules(is_pg: bool, admin_phone: str):
     p = "%s" if is_pg else "?"
     admin_10 = _normalize_phone_10(admin_phone)
 
+    stu_ph = _placeholders(len(DEMO_STUDIO_IDS), is_pg)
+    bk_ph = _placeholders(len(DEMO_BOOKING_IDS), is_pg)
+    demo_bk_subq = (
+        f"SELECT id FROM bookings WHERE id IN ({bk_ph}) OR studio_id IN ({stu_ph})"
+    )
+    demo_bk_params = list(DEMO_BOOKING_IDS) + list(DEMO_STUDIO_IDS)
+
     rules = [
         (
+            "payment_orders",
+            "Payment orders referencing demo bookings (stu-1..stu-4 / bk-101..bk-103)",
+            f"booking_id IN ({demo_bk_subq})",
+            demo_bk_params,
+        ),
+        (
             "deliverables",
-            "Demo booking deliverables (bk-101..bk-103)",
-            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
-            list(DEMO_BOOKING_IDS),
+            "Deliverables for demo/studio bookings (stu-1..stu-4 / bk-101..bk-103)",
+            f"booking_id IN ({demo_bk_subq})",
+            demo_bk_params,
         ),
         (
             "payment_reminders",
-            "Demo booking payment reminders (bk-101..bk-103)",
-            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
-            list(DEMO_BOOKING_IDS),
+            "Payment reminders for demo studios/bookings (stu-1..stu-4)",
+            f"studio_id IN ({stu_ph}) OR booking_id IN ({demo_bk_subq})",
+            list(DEMO_STUDIO_IDS) + demo_bk_params,
         ),
         (
             "booking_payments",
-            "Demo booking payments (bk-101..bk-103)",
-            f"booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
-            list(DEMO_BOOKING_IDS),
+            "Booking payments for demo/studio bookings (stu-1..stu-4 / bk-101..bk-103)",
+            f"booking_id IN ({demo_bk_subq})",
+            demo_bk_params,
         ),
         (
             "token_payouts",
-            "Demo token payouts (pay-101..pay-103)",
-            f"id IN ({_placeholders(len(DEMO_PAYOUT_IDS), is_pg)})",
-            list(DEMO_PAYOUT_IDS),
+            "Token payouts for demo studios/bookings (pay-101..pay-103 / stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_PAYOUT_IDS), is_pg)}) OR studio_id IN ({stu_ph}) OR booking_id IN ({demo_bk_subq})",
+            list(DEMO_PAYOUT_IDS) + list(DEMO_STUDIO_IDS) + demo_bk_params,
         ),
         (
             "invoices",
-            "Demo invoices (inv-1001..inv-1002)",
-            f"id IN ({_placeholders(len(DEMO_INVOICE_IDS), is_pg)})",
-            list(DEMO_INVOICE_IDS),
+            "Invoices for demo studios/bookings (inv-1001..inv-1002 / stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_INVOICE_IDS), is_pg)}) OR studio_id IN ({stu_ph}) OR booking_id IN ({demo_bk_subq})",
+            list(DEMO_INVOICE_IDS) + list(DEMO_STUDIO_IDS) + demo_bk_params,
         ),
         (
             "studio_reviews",
-            "Demo reviews (rev-101..rev-104)",
-            f"id IN ({_placeholders(len(DEMO_REVIEW_IDS), is_pg)})",
-            list(DEMO_REVIEW_IDS),
+            "Reviews for demo studios (rev-101..rev-104 / stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_REVIEW_IDS), is_pg)}) OR studio_id IN ({stu_ph})",
+            list(DEMO_REVIEW_IDS) + list(DEMO_STUDIO_IDS),
         ),
         (
             "room_slots",
-            "Demo room slots (stu-1..stu-4 demo/unlinked slots)",
-            f"studio_id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)}) "
-            f"AND (booking_id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)}) OR booking_id IS NULL)",
-            list(DEMO_STUDIO_IDS) + list(DEMO_BOOKING_IDS),
+            "Room slots for demo studios (stu-1..stu-4)",
+            f"studio_id IN ({stu_ph})",
+            list(DEMO_STUDIO_IDS),
+        ),
+        (
+            "studio_quotations",
+            "Quotations for demo studios (stu-1..stu-4)",
+            f"studio_id IN ({stu_ph})",
+            list(DEMO_STUDIO_IDS),
+        ),
+        (
+            "studio_customers",
+            "Customers for demo studios (stu-1..stu-4)",
+            f"studio_id IN ({stu_ph})",
+            list(DEMO_STUDIO_IDS),
         ),
         (
             "bookings",
-            "Demo bookings (bk-101..bk-103)",
-            f"id IN ({_placeholders(len(DEMO_BOOKING_IDS), is_pg)})",
-            list(DEMO_BOOKING_IDS),
+            "Bookings for demo studios (bk-101..bk-103 / stu-1..stu-4)",
+            f"id IN ({bk_ph}) OR studio_id IN ({stu_ph})",
+            list(DEMO_BOOKING_IDS) + list(DEMO_STUDIO_IDS),
         ),
         (
             "studio_tasks",
-            "Demo studio tasks",
-            f"studio_id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)}) "
-            f"AND title IN ({_placeholders(len(DEMO_TASK_TITLES), is_pg)})",
+            "Tasks for demo studios (stu-1..stu-4)",
+            f"studio_id IN ({stu_ph}) OR title IN ({_placeholders(len(DEMO_TASK_TITLES), is_pg)})",
             list(DEMO_STUDIO_IDS) + list(DEMO_TASK_TITLES),
         ),
         (
             "loyalty_ledger",
-            "Demo loyalty ledger entries",
-            f"reference_code IN ({_placeholders(len(DEMO_LEDGER_REFS), is_pg)})",
-            list(DEMO_LEDGER_REFS),
+            "Loyalty ledger entries for demo studios/refs",
+            f"reference_code IN ({_placeholders(len(DEMO_LEDGER_REFS), is_pg)}) OR studio_id IN ({stu_ph})",
+            list(DEMO_LEDGER_REFS) + list(DEMO_STUDIO_IDS),
         ),
         (
             "creator_wallet",
@@ -133,33 +156,33 @@ def _build_rules(is_pg: bool, admin_phone: str):
         ),
         (
             "engineers",
-            "Demo engineers (eng-1..eng-6)",
-            f"id IN ({_placeholders(len(DEMO_ENGINEER_IDS), is_pg)})",
-            list(DEMO_ENGINEER_IDS),
+            "Engineers for demo studios (eng-1..eng-6 / stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_ENGINEER_IDS), is_pg)}) OR studio_id IN ({stu_ph})",
+            list(DEMO_ENGINEER_IDS) + list(DEMO_STUDIO_IDS),
         ),
         (
             "studio_rooms",
-            "Demo studio rooms (rm-101..rm-401)",
-            f"id IN ({_placeholders(len(DEMO_ROOM_IDS), is_pg)})",
-            list(DEMO_ROOM_IDS),
+            "Rooms for demo studios (rm-101..rm-401 / stu-1..stu-4)",
+            f"id IN ({_placeholders(len(DEMO_ROOM_IDS), is_pg)}) OR studio_id IN ({stu_ph})",
+            list(DEMO_ROOM_IDS) + list(DEMO_STUDIO_IDS),
         ),
         (
             "studios",
             "Demo studios (stu-1..stu-4)",
-            f"id IN ({_placeholders(len(DEMO_STUDIO_IDS), is_pg)})",
+            f"id IN ({stu_ph})",
             list(DEMO_STUDIO_IDS),
         ),
     ]
 
-    user_where = f"(id LIKE {p} OR id LIKE {p} OR id LIKE {p}) AND role != 'admin'"
-    user_params = ["usr-creator-%", "usr-studio-%", "usr-eng-%"]
+    user_where = f"(id LIKE {p} OR id LIKE {p} OR id LIKE {p} OR studio_id IN ({stu_ph})) AND role != 'admin'"
+    user_params = ["usr-creator-%", "usr-studio-%", "usr-eng-%"] + list(DEMO_STUDIO_IDS)
     if admin_10:
         user_where += f" AND phone != {p}"
         user_params.append(admin_10)
     rules.append(
         (
             "users",
-            "Demo users (usr-creator-*, usr-studio-*, usr-eng-*; preserves admins & ADMIN_PHONE)",
+            "Demo users (usr-creator-*, usr-studio-*, usr-eng-*, or stu-1..stu-4 staff; preserves admins & ADMIN_PHONE)",
             user_where,
             user_params,
         )
