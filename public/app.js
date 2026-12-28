@@ -1346,8 +1346,8 @@ async function requestLoginOtp() {
       const pin = document.getElementById('signupCreatorPin')?.value.trim();
       const digits = normalizePhoneDigits(rawPhone);
 
-      if (!name || digits.length < 10 || !pin) {
-        showAuthError('Please enter your Full Name, 10-digit Mobile Number, and a 4-digit PIN.');
+      if (!name || digits.length < 10 || !/^\d{6}$/.test(pin || '')) {
+        showAuthError('Please enter your Full Name, 10-digit Mobile Number, and a 6-digit numeric PIN.');
         return;
       }
 
@@ -1410,13 +1410,13 @@ async function requestLoginOtp() {
         showToast(`Signed in as ${res.user ? res.user.name : 'Creator'}`);
         return;
       } catch (err) {
-        showAuthError(err.message || 'Invalid mobile number or 4-digit PIN.');
+        showAuthError(err.message || 'Invalid mobile number or PIN.');
         return;
       }
     }
 
     if (digits.length < 10 || enteredPin !== digits.slice(-4)) {
-      showAuthError('Invalid mobile number or 4-digit access PIN. Please check your credentials.');
+      showAuthError('Invalid mobile number or access PIN. Please check your credentials.');
       return;
     }
 
@@ -1462,15 +1462,35 @@ async function requestLoginOtp() {
       const name = document.getElementById('signupStuName')?.value.trim();
       const locality = document.getElementById('signupStuLocality')?.value.trim() || 'Kodambakkam';
       const primary_service = document.getElementById('signupStuService')?.value || 'Dubbing';
-      const hourly_rate = Number(document.getElementById('signupStuRate')?.value || 1500);
+      const rawRate = document.getElementById('signupStuRate')?.value;
+      const hourly_rate = rawRate === '' || rawRate == null ? 0 : Number(rawRate);
       const rawPhone = document.getElementById('signupStuPhone')?.value.trim();
-      const pin = document.getElementById('signupStuPin')?.value.trim() || '0000';
-      const bank_account_label =
-        document.getElementById('signupStuBank')?.value.trim() || 'HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)';
+      const pin = document.getElementById('signupStuPin')?.value.trim() || '';
+      const bank_holder_name = document.getElementById('signupStuBankHolder')?.value.trim() || '';
+      const bank_name = document.getElementById('signupStuBankName')?.value.trim() || '';
+      const bank_account_number = (document.getElementById('signupStuBankAcc')?.value || '').replace(/\s+/g, '').trim();
+      const bank_ifsc = (document.getElementById('signupStuBankIfsc')?.value || '').trim().toUpperCase();
+      const upi_id = document.getElementById('signupStuUpi')?.value.trim() || '';
+      const bankParts = [];
+      if (bank_name) bankParts.push(bank_name);
+      else if (bank_holder_name) bankParts.push(bank_holder_name);
+      if (bank_account_number) bankParts.push(`•••• ${bank_account_number.slice(-4)}`);
+      let bank_account_label = bankParts.join(' ');
+      if (bank_ifsc) bank_account_label = bank_account_label ? `${bank_account_label} (IFSC: ${bank_ifsc})` : `IFSC: ${bank_ifsc}`;
+      if (bank_holder_name && bank_name && bank_account_label) bank_account_label = `${bank_account_label} · ${bank_holder_name}`;
+      if (!bank_account_label) bank_account_label = 'Bank details pending';
       const digits = normalizePhoneDigits(rawPhone);
 
       if (!name || digits.length < 10) {
         showAuthError('Please enter your Studio Facility Name and 10-digit Studio Mobile Number.');
+        return;
+      }
+      if (!/^\d{6}$/.test(pin)) {
+        showAuthError('Please set a 6-digit numeric Studio PIN.');
+        return;
+      }
+      if (Number.isNaN(hourly_rate) || hourly_rate < 0) {
+        showAuthError('Base hourly rate must be 0 or greater.');
         return;
       }
 
@@ -1485,7 +1505,13 @@ async function requestLoginOtp() {
             locality,
             primary_service,
             hourly_rate,
+            base_hourly_rate: hourly_rate,
             bank_account_label,
+            bank_holder_name,
+            bank_name,
+            bank_account_number,
+            bank_ifsc,
+            upi_id,
           });
           if (res && res.token) {
             localStorage.setItem('evostudio_token', res.token);
@@ -1517,6 +1543,11 @@ async function requestLoginOtp() {
         hourly_rate,
         phone: formattedPhone,
         bank_account_label,
+        bank_holder_name,
+        bank_name,
+        bank_account_number,
+        bank_ifsc,
+        upi_id,
         subscription_tier: 'free',
         selected_date: APP_STATE.selected_date,
       });
@@ -1571,7 +1602,7 @@ async function requestLoginOtp() {
     );
 
     if (!matchedStudio || enteredPin !== targetDigits.slice(-4)) {
-      showAuthError('Invalid studio mobile number or 4-digit PIN. Please check your studio credentials.');
+      showAuthError('Invalid studio mobile number or access PIN. Please check your studio credentials.');
       return;
     }
 
@@ -6176,8 +6207,8 @@ function renderTeamEngineersSection(studio) {
                   <input type="tel" id="newEngPhone" class="field" maxlength="10" placeholder="9876543210" />
                 </div>
                 <div class="form-row" style="margin-bottom:0;">
-                  <label style="font-size:0.72rem;">4-Digit PIN</label>
-                  <input type="password" id="newEngPin" class="field" maxlength="4" inputmode="numeric" placeholder="1234" />
+                  <label style="font-size:0.72rem;">6-Digit PIN</label>
+                  <input type="password" id="newEngPin" class="field" maxlength="6" inputmode="numeric" placeholder="123456" />
                 </div>
               </div>
               <div style="display:flex; justify-content:flex-end; gap:8px;">
@@ -6245,7 +6276,7 @@ async function submitAddEngineer(studioId) {
   const pin = (document.getElementById('newEngPin')?.value || '').trim();
   if (!name) return alert('Please enter the engineer name.');
   if (phone.length !== 10) return alert('Please enter a valid 10-digit mobile number.');
-  if (!/^\d{4}$/.test(pin)) return alert('PIN must be exactly 4 digits.');
+  if (!/^\d{6}$/.test(pin)) return alert('PIN must be exactly 6 digits.');
 
   try {
     await apiCall('/api/studio/team/add', { studio_id: studioId, name, phone, pin });
@@ -6262,11 +6293,11 @@ async function submitAddEngineer(studioId) {
 }
 
 async function promptResetEngineerPin(studioId, userId, name) {
-  const newPin = prompt(`Enter a new 4-digit PIN for ${name}:`);
+  const newPin = prompt(`Enter a new 6-digit PIN for ${name}:`);
   if (newPin === null) return;
   const pinTrim = String(newPin).trim();
-  if (!/^\d{4}$/.test(pinTrim)) {
-    alert('PIN must be exactly 4 digits.');
+  if (!/^\d{6}$/.test(pinTrim)) {
+    alert('PIN must be exactly 6 digits.');
     return;
   }
   try {
@@ -6355,13 +6386,23 @@ async function submitNewStudio() {
   const gstRegistered = document.getElementById('newStuGstRegistered') ? document.getElementById('newStuGstRegistered').value : '1';
   const gstin = document.getElementById('newStuGstin') ? document.getElementById('newStuGstin').value.trim() : '';
 
+  const bankHolder = document.getElementById('newStuBankHolder')?.value.trim() || '';
+  const bankName = document.getElementById('newStuBankName')?.value.trim() || '';
+  const bankAcc = (document.getElementById('newStuBankAcc')?.value || '').replace(/\s+/g, '').trim();
+  const bankIfsc = (document.getElementById('newStuBankIfsc')?.value || '').trim().toUpperCase();
+  const upiId = document.getElementById('newStuUpi')?.value.trim() || '';
+
   APP_STATE = await apiCall('/api/studios/claim-or-create', {
     name,
     locality: document.getElementById('newStuLocality').value.trim(),
     primary_service: document.getElementById('newStuService').value,
     hourly_rate: Number(document.getElementById('newStuRate').value || 1200),
     phone: document.getElementById('newStuPhone').value.trim(),
-    bank_account_label: document.getElementById('newStuBank').value.trim(),
+    bank_holder_name: bankHolder,
+    bank_name: bankName,
+    bank_account_number: bankAcc,
+    bank_ifsc: bankIfsc,
+    upi_id: upiId,
     cover_photo: document.getElementById('newStuPhoto').value.trim(),
     gst_registered: Number(gstRegistered),
     gstin: gstin,

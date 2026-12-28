@@ -2279,9 +2279,16 @@ def run_tests():
         return h.response_data
 
     # 1. Owner adds an engineer -> logs in cleanly (200) and scoped strictly to that studio
+    # Reject 4-digit PIN on new team add
+    api_post(
+        "/api/studio/team/add",
+        {"studio_id": "stu-1", "name": "Short Pin Eng", "phone": "9840998876", "pin": "4321"},
+        expect_status=400,
+        token=stu1_owner_token,
+    )
     add_res = api_post(
         "/api/studio/team/add",
-        {"studio_id": "stu-1", "name": "Karthik Mixer", "phone": "9840998877", "pin": "4321"},
+        {"studio_id": "stu-1", "name": "Karthik Mixer", "phone": "9840998877", "pin": "432199"},
         expect_status=201,
         token=stu1_owner_token,
     )
@@ -2295,7 +2302,7 @@ def run_tests():
 
     login_new = api_post(
         "/api/auth/login",
-        {"phone": "9840998877", "pin": "4321", "expected_role": "studio"},
+        {"phone": "9840998877", "pin": "432199", "expected_role": "studio"},
         expect_status=200,
     )
     new_eng_token = login_new["token"]
@@ -2305,7 +2312,7 @@ def run_tests():
     # 2. Duplicate phone rejected (409); Engineer / Creator / cross-studio access rejected (403)
     api_post(
         "/api/studio/team/add",
-        {"studio_id": "stu-1", "name": "Dup Eng", "phone": "9840998877", "pin": "1111"},
+        {"studio_id": "stu-1", "name": "Dup Eng", "phone": "9840998877", "pin": "111122"},
         expect_status=409,
         token=stu1_owner_token,
     )
@@ -2314,13 +2321,13 @@ def run_tests():
     api_get_team(studio_id="stu-4", expect_status=403, token=stu1_owner_token)
     api_post(
         "/api/studio/team/add",
-        {"studio_id": "stu-4", "name": "Cross", "phone": "9840112299", "pin": "2222"},
+        {"studio_id": "stu-4", "name": "Cross", "phone": "9840112299", "pin": "222233"},
         expect_status=403,
         token=stu1_owner_token,
     )
     api_post(
         "/api/studio/team/update",
-        {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "9999"},
+        {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "999988"},
         expect_status=403,
         token=new_eng_token,
     )
@@ -2331,15 +2338,21 @@ def run_tests():
         token=stu1_owner_token,
     )
 
-    # 3. Owner resets PIN -> old PIN fails, new PIN succeeds
+    # 3. Owner resets PIN -> 4-digit reset rejected (400), 6-digit succeeds, old fails, new succeeds
     api_post(
         "/api/studio/team/update",
         {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "8765"},
+        expect_status=400,
+        token=stu1_owner_token,
+    )
+    api_post(
+        "/api/studio/team/update",
+        {"studio_id": "stu-1", "user_id": new_eng_id, "new_pin": "876543"},
         expect_status=200,
         token=stu1_owner_token,
     )
-    api_post("/api/auth/login", {"phone": "9840998877", "pin": "4321"}, expect_status=401)
-    relogin = api_post("/api/auth/login", {"phone": "9840998877", "pin": "8765"}, expect_status=200)
+    api_post("/api/auth/login", {"phone": "9840998877", "pin": "432199"}, expect_status=401)
+    relogin = api_post("/api/auth/login", {"phone": "9840998877", "pin": "876543"}, expect_status=200)
     relogin_token = relogin["token"]
 
     # 4. Owner deactivates engineer -> existing token & login immediately rejected (401/403)
@@ -2349,7 +2362,7 @@ def run_tests():
         expect_status=200,
         token=stu1_owner_token,
     )
-    deact_login = api_post("/api/auth/login", {"phone": "9840998877", "pin": "8765"}, expect_status=403)
+    deact_login = api_post("/api/auth/login", {"phone": "9840998877", "pin": "876543"}, expect_status=403)
     assert deact_login["ok"] is False
     # Existing token must be rejected on authenticated endpoints
     h_me = MockHandler(headers={"Authorization": f"Bearer {relogin_token}"})
@@ -2536,6 +2549,89 @@ def run_tests():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
     print("ALL EMPTY-SLATE PRODUCTION MODE TESTS PASSED!")
+
+    # =========================================================================
+    # STUDIO ONBOARDING: STRUCTURED BANK DETAILS + UPI + 6-DIGIT PIN + RATE >= 0
+    # =========================================================================
+    # 1. Reject 4-digit PIN on new studio registration
+    api_post(
+        "/api/auth/register",
+        {
+            "name": "Short Pin Studio",
+            "phone": "9840771122",
+            "pin": "1234",
+            "role": "studio",
+            "studio_name": "Short Pin Studio",
+        },
+        expect_status=400,
+    )
+    # 2. Reject negative base_hourly_rate with friendly 400 error
+    neg_rate_res = api_post(
+        "/api/auth/register",
+        {
+            "name": "Neg Rate Studio",
+            "phone": "9840771123",
+            "pin": "654321",
+            "role": "studio",
+            "studio_name": "Neg Rate Studio",
+            "base_hourly_rate": -500,
+        },
+        expect_status=400,
+    )
+    assert "0 or greater" in neg_rate_res.get("error", "")
+
+    # 3. Register new studio with structured bank details + UPI ID + 6-digit PIN + rate=0
+    reg_stu = api_post(
+        "/api/auth/register",
+        {
+            "name": "Aaradhya Sound Lab",
+            "phone": "9840771199",
+            "pin": "654321",
+            "role": "studio",
+            "studio_name": "Aaradhya Sound Lab",
+            "locality": "Vadapalani",
+            "primary_service": "Dubbing",
+            "base_hourly_rate": 0,
+            "bank_holder_name": "Aaradhya Media Pvt Ltd",
+            "bank_name": "HDFC Bank",
+            "bank_account_number": "50200012345678",
+            "bank_ifsc": "hdfc0001204",
+            "upi_id": "aaradhya@okaxis",
+        },
+        expect_status=200,
+    )
+    assert reg_stu["ok"] is True
+    new_stu_id = reg_stu["user"]["studio_id"]
+    assert new_stu_id
+
+    # Verify structured bank columns and formatted legacy bank_account_label
+    conn_chk = server.get_db()
+    stu_row = dict(conn_chk.execute("SELECT * FROM studios WHERE id = ?", (new_stu_id,)).fetchone())
+    conn_chk.close()
+    assert stu_row["bank_holder_name"] == "Aaradhya Media Pvt Ltd"
+    assert stu_row["bank_name"] == "HDFC Bank"
+    assert stu_row["bank_account_number"] == "50200012345678"
+    assert stu_row["bank_ifsc"] == "HDFC0001204"
+    assert stu_row["upi_id"] == "aaradhya@okaxis"
+    assert "5678" in stu_row["bank_account_label"] and "HDFC0001204" in stu_row["bank_account_label"]
+
+    # 4. Log in with the new 6-digit PIN (200)
+    new_stu_login = api_post(
+        "/api/auth/login",
+        {"phone": "9840771199", "pin": "654321", "expected_role": "studio"},
+        expect_status=200,
+    )
+    assert new_stu_login["ok"] is True
+    assert new_stu_login["user"]["studio_id"] == new_stu_id
+
+    # 5. Legacy 4-digit PIN account login still works cleanly (200)
+    legacy_login = api_post(
+        "/api/auth/login",
+        {"phone": "9840122334", "pin": "2334", "expected_role": "creator"},
+        expect_status=200,
+    )
+    assert legacy_login["ok"] is True
+    print("ALL STUDIO ONBOARDING (STRUCTURED BANK, UPI, 6-DIGIT PIN & LEGACY 4-DIGIT LOGIN) TESTS PASSED!")
 
     for k, v in saved_env.items():
         if v is None:

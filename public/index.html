@@ -61,7 +61,7 @@
           <div>
             <h1 id="authMainTitle" style="font-size:1.25rem; font-weight:800; letter-spacing:-0.02em;">Sign in to Evostudio</h1>
             <p id="authMainSub" style="color:var(--text-secondary); font-size:0.78rem;">
-              Enter your registered mobile number and 4-digit PIN.
+              Enter your registered mobile number and PIN (4–6 digits).
             </p>
           </div>
         </div>
@@ -94,13 +94,14 @@
                 />
               </div>
               <div class="form-row">
-                <label>4-Digit Access PIN</label>
+                <label>Access PIN (4–6 Digits)</label>
                 <input
                   type="password"
                   id="loginCreatorPin"
                   class="field"
                   maxlength="6"
-                  placeholder="• • • •"
+                  inputmode="numeric"
+                  placeholder="• • • • • •"
                   autocomplete="current-password"
                 />
               </div>
@@ -135,8 +136,8 @@
                   <input type="tel" id="signupCreatorPhone" class="field" placeholder="10-digit mobile" />
                 </div>
                 <div class="form-row">
-                  <label>Set 4-Digit PIN</label>
-                  <input type="password" id="signupCreatorPin" class="field" maxlength="4" placeholder="• • • •" />
+                  <label>Set 6-Digit PIN</label>
+                  <input type="password" id="signupCreatorPin" class="field" maxlength="6" inputmode="numeric" placeholder="• • • • • •" />
                 </div>
               </div>
             </div>
@@ -156,13 +157,14 @@
                 />
               </div>
               <div class="form-row">
-                <label>4-Digit Studio Access PIN</label>
+                <label>Studio Access PIN (4–6 Digits)</label>
                 <input
                   type="password"
                   id="loginStudioPin"
                   class="field"
                   maxlength="6"
-                  placeholder="• • • •"
+                  inputmode="numeric"
+                  placeholder="• • • • • •"
                   autocomplete="current-password"
                 />
               </div>
@@ -207,22 +209,43 @@
               <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                 <div class="form-row">
                   <label>Base Hourly Rate (₹)</label>
-                  <input type="number" id="signupStuRate" class="field" placeholder="1500" />
+                  <input type="number" id="signupStuRate" class="field" min="0" placeholder="1500" />
                 </div>
                 <div class="form-row">
                   <label>Studio Mobile Number</label>
                   <input type="tel" id="signupStuPhone" class="field" placeholder="10-digit mobile" />
                 </div>
               </div>
+              <div class="form-row">
+                <label>Set 6-Digit Studio PIN</label>
+                <input type="password" id="signupStuPin" class="field" maxlength="6" inputmode="numeric" placeholder="• • • • • •" />
+              </div>
+              <div style="margin:6px 0 6px; padding-top:8px; border-top:1px solid var(--border); font-size:0.7rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
+                Bank &amp; Payout Details (Optional)
+              </div>
               <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                 <div class="form-row">
-                  <label>Set 4-Digit Studio PIN</label>
-                  <input type="password" id="signupStuPin" class="field" maxlength="4" placeholder="• • • •" />
+                  <label>Account Holder Name</label>
+                  <input type="text" id="signupStuBankHolder" class="field" placeholder="e.g., Sri Sai Studios" />
                 </div>
                 <div class="form-row">
-                  <label>Bank Account & IFSC</label>
-                  <input type="text" id="signupStuBank" class="field" placeholder="Bank & IFSC" />
+                  <label>Bank Name</label>
+                  <input type="text" id="signupStuBankName" class="field" placeholder="e.g., HDFC Bank" />
                 </div>
+              </div>
+              <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div class="form-row">
+                  <label>Account Number</label>
+                  <input type="text" id="signupStuBankAcc" class="field" inputmode="numeric" placeholder="Account number" />
+                </div>
+                <div class="form-row">
+                  <label>IFSC Code</label>
+                  <input type="text" id="signupStuBankIfsc" class="field" maxlength="11" placeholder="e.g., HDFC0001204" style="text-transform:uppercase;" oninput="this.value=this.value.toUpperCase()" />
+                </div>
+              </div>
+              <div class="form-row">
+                <label>UPI ID (Optional, Personal or Business)</label>
+                <input type="text" id="signupStuUpi" class="field" placeholder="e.g., studio@okaxis or name@ybl" />
               </div>
             </div>
           </div>
@@ -661,9 +684,32 @@
             <input type="text" id="newStuGstin" class="field" value="33AABCS8821M1Z5" placeholder="15-character GSTIN" />
           </div>
         </div>
+        <div style="margin:6px 0 6px; padding-top:8px; border-top:1px solid var(--border); font-size:0.7rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
+          Bank &amp; Payout Details (Optional)
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Account Holder Name</label>
+            <input type="text" id="newStuBankHolder" class="field" placeholder="Account holder name" />
+          </div>
+          <div class="form-row">
+            <label>Bank Name</label>
+            <input type="text" id="newStuBankName" class="field" placeholder="e.g., HDFC Bank" />
+          </div>
+        </div>
+        <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div class="form-row">
+            <label>Account Number</label>
+            <input type="text" id="newStuBankAcc" class="field" inputmode="numeric" placeholder="Account number" />
+          </div>
+          <div class="form-row">
+            <label>IFSC Code</label>
+            <input type="text" id="newStuBankIfsc" class="field" maxlength="11" placeholder="e.g., HDFC0001204" style="text-transform:uppercase;" oninput="this.value=this.value.toUpperCase()" />
+          </div>
+        </div>
         <div class="form-row">
-          <label>Studio Bank Account & IFSC</label>
-          <input type="text" id="newStuBank" class="field" placeholder="Bank Account & IFSC" />
+          <label>UPI ID (Optional, Personal or Business)</label>
+          <input type="text" id="newStuUpi" class="field" placeholder="e.g., studio@okaxis or name@ybl" />
         </div>
         <div class="form-row">
           <label>Cover Photo URL (Optional)</label>
@@ -822,6 +868,6 @@
 
   <div id="toast" class="toast"></div>
   <script src="seed_state.js"></script>
-  <script src="app.js?v=54"></script>
+  <script src="app.js?v=55"></script>
 </body>
 </html>

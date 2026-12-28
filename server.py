@@ -133,6 +133,43 @@ def hash_pin(pin: str, salt: Optional[str] = None) -> str:
     return f"{salt}${h}"
 
 
+def is_valid_new_pin(pin: str) -> bool:
+    return bool(re.fullmatch(r"\d{6}", str(pin or "").strip()))
+
+
+def is_valid_login_pin(pin: str) -> bool:
+    return bool(re.fullmatch(r"\d{4,6}", str(pin or "").strip()))
+
+
+def format_bank_details_label(
+    holder_name: str = "",
+    bank_name: str = "",
+    account_number: str = "",
+    ifsc: str = "",
+    fallback_label: str = "",
+) -> str:
+    holder = str(holder_name or "").strip()
+    bname = str(bank_name or "").strip()
+    acc = re.sub(r"\s+", "", str(account_number or "").strip())
+    ifsc_code = str(ifsc or "").strip().upper()
+    parts = []
+    if bname:
+        parts.append(bname)
+    elif holder:
+        parts.append(holder)
+    if acc:
+        tail = acc[-4:] if len(acc) >= 4 else acc
+        parts.append(f"•••• {tail}")
+    summary = " ".join(parts).strip()
+    if ifsc_code:
+        summary = f"{summary} (IFSC: {ifsc_code})" if summary else f"IFSC: {ifsc_code}"
+    if holder and bname and summary:
+        summary = f"{summary} · {holder}"
+    if summary:
+        return summary
+    return str(fallback_label or "").strip()
+
+
 def verify_pin(pin: str, pin_hash: str) -> bool:
     try:
         salt, expected_hash = pin_hash.split("$", 1)
@@ -963,6 +1000,13 @@ def migrate_db(cur):
     if "gst_registered" not in existing_stu_cols:
         cur.execute("ALTER TABLE studios ADD COLUMN gst_registered INTEGER NOT NULL DEFAULT 1;")
     for col_name, col_type in [
+        ("cover_photo", "TEXT NOT NULL DEFAULT ''"),
+        ("gallery_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("services_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("bank_holder_name", "TEXT NOT NULL DEFAULT ''"),
+        ("bank_name", "TEXT NOT NULL DEFAULT ''"),
+        ("bank_account_number", "TEXT NOT NULL DEFAULT ''"),
+        ("bank_ifsc", "TEXT NOT NULL DEFAULT ''"),
         ("plan_tier", "TEXT NOT NULL DEFAULT 'free'"),
         ("plan_status", "TEXT NOT NULL DEFAULT 'active'"),
         ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
@@ -1290,6 +1334,13 @@ def init_db():
         for col_name, col_type in pg_new_cols:
             cur.execute(f"ALTER TABLE bookings ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
         for col_name, col_type in [
+            ("cover_photo", "TEXT NOT NULL DEFAULT ''"),
+            ("gallery_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("services_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("bank_holder_name", "TEXT NOT NULL DEFAULT ''"),
+            ("bank_name", "TEXT NOT NULL DEFAULT ''"),
+            ("bank_account_number", "TEXT NOT NULL DEFAULT ''"),
+            ("bank_ifsc", "TEXT NOT NULL DEFAULT ''"),
             ("plan_tier", "TEXT NOT NULL DEFAULT 'free'"),
             ("plan_status", "TEXT NOT NULL DEFAULT 'active'"),
             ("billing_cycle", "TEXT NOT NULL DEFAULT 'monthly'"),
@@ -1454,6 +1505,10 @@ def init_db():
             contact_phone TEXT NOT NULL,
             gstin TEXT NOT NULL,
             bank_account_label TEXT NOT NULL DEFAULT 'HDFC Bank •••• 8821 (IFSC: HDFC0001204)',
+            bank_holder_name TEXT NOT NULL DEFAULT '',
+            bank_name TEXT NOT NULL DEFAULT '',
+            bank_account_number TEXT NOT NULL DEFAULT '',
+            bank_ifsc TEXT NOT NULL DEFAULT '',
             is_claimed INTEGER NOT NULL DEFAULT 1,
             is_verified INTEGER NOT NULL DEFAULT 1,
             loyalty_partner INTEGER NOT NULL DEFAULT 1,
@@ -3127,7 +3182,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         expected_role = p.get("expected_role")
 
         if not phone_raw or not pin:
-            self._send_json({"ok": False, "error": "Phone number and 4-digit PIN are required."}, 400)
+            self._send_json({"ok": False, "error": "Phone number and PIN are required."}, 400)
+            return
+
+        if not is_valid_login_pin(pin):
+            self._send_json({"ok": False, "error": "PIN must be 4 to 6 numeric digits."}, 400)
             return
 
         phone_norm = normalize_phone(phone_raw)
@@ -3189,7 +3248,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         role = p.get("role", "creator").strip().lower()
 
         if not name or not phone_raw or not pin:
-            self._send_json({"ok": False, "error": "Name, mobile number, and PIN are required."}, 400)
+            self._send_json({"ok": False, "error": "Name, mobile number, and 6-digit PIN are required."}, 400)
+            return
+
+        if not is_valid_new_pin(pin):
+            self._send_json({"ok": False, "error": "PIN must be exactly 6 numeric digits."}, 400)
             return
 
         if role not in ("creator", "studio"):
@@ -3199,6 +3262,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         phone_norm = normalize_phone(phone_raw)
         if len(phone_norm) < 10:
             self._send_json({"ok": False, "error": "Valid 10-digit mobile number required."}, 400)
+            return
+
+        # Pre-validate studio rate & structured bank fields before opening DB transaction
+        raw_rate = p.get("base_hourly_rate", p.get("hourly_rate", 1500))
+        if raw_rate in (None, ""):
+            raw_rate = 0
+        try:
+            studio_rate = int(float(raw_rate))
+        except (ValueError, TypeError):
+            self._send_json({"ok": False, "error": "Base hourly rate must be a valid number (0 or greater)."}, 400)
+            return
+        if studio_rate < 0:
+            self._send_json({"ok": False, "error": "Base hourly rate must be 0 or greater."}, 400)
             return
 
         conn = get_db()
@@ -3238,28 +3314,49 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
         elif role == "studio":
             staff_role = "owner"
-            studio_name = p.get("studio_name") or name
+            studio_name = (p.get("studio_name") or name).strip()
             studio_id = f"stu-{secrets.token_hex(3)}"
-            slug = re.sub(r"[^a-z0-9]+", "-", studio_name.lower()).strip("-")
-            locality = p.get("locality", "Kodambakkam")
-            service = p.get("primary_service", "Dubbing")
-            rate = int(p.get("hourly_rate", 1500))
-            bank = p.get("bank_account_label", "HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)")
+            base_slug = re.sub(r"[^a-z0-9]+", "-", studio_name.lower()).strip("-") or studio_id
+            slug = base_slug
+            if cur.execute("SELECT id FROM studios WHERE slug = ?", (slug,)).fetchone():
+                slug = f"{base_slug}-{secrets.token_hex(2)}"
+            locality = str(p.get("locality") or "Kodambakkam").strip() or "Kodambakkam"
+            service = str(p.get("primary_service") or "Dubbing").strip() or "Dubbing"
+            rate = studio_rate
+            bank_holder_name = str(p.get("bank_holder_name") or "").strip()
+            bank_name = str(p.get("bank_name") or "").strip()
+            bank_account_number = re.sub(r"\s+", "", str(p.get("bank_account_number") or "").strip())
+            bank_ifsc = str(p.get("bank_ifsc") or "").strip().upper()
+            upi_id = str(p.get("upi_id") or "").strip()
+            legacy_bank = p.get("bank_account_label") or p.get("bank_details") or ""
+            bank = format_bank_details_label(
+                bank_holder_name,
+                bank_name,
+                bank_account_number,
+                bank_ifsc,
+                fallback_label=legacy_bank or "Bank details pending",
+            )
+            default_cover = "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85"
+            cover_photo = str(p.get("cover_photo") or p.get("cover_image_url") or default_cover).strip() or default_cover
             formatted_phone = f"+91 {phone_norm[:5]} {phone_norm[5:]}"
             cur.execute(
                 """
                 INSERT INTO studios (
                     id, name, slug, city, locality, address, tagline, description,
-                    cover_image_url, gallery_json, services_json, languages_json,
-                    equipment_json, portfolio_json, price_bracket, whatsapp_number,
-                    contact_phone, gstin, bank_account_label, is_claimed, is_verified,
-                    loyalty_partner, subscription_tier, rating, reviews_count,
-                    daily_booking_count, monthly_booking_count
+                    cover_photo, gallery_json, services_json, languages_json,
+                    equipment_json, portfolio_json, budget_band, whatsapp_number,
+                    contact_phone, gstin, bank_account_label,
+                    bank_holder_name, bank_name, bank_account_number, bank_ifsc, upi_id,
+                    is_claimed, is_verified, loyalty_partner, subscription_tier,
+                    rating, review_count, open_hour, close_hour, gst_registered
                 ) VALUES (
                     ?, ?, ?, 'Chennai', ?, ?, 'Full-stack Post Facility', 'High quality post production studio',
-                    'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85',
-                    '[]', ?, '["Tamil", "English"]', '[]', '[]', 'Mid-Tier (₹₹)',
-                    ?, ?, '33AABCS0000A1Z0', ?, 1, 1, 1, 'free', 5.0, 1, 0, 0
+                    ?, '[]', ?, '["Tamil", "English"]',
+                    '[]', '[]', 'Mid-Tier (₹₹)', ?,
+                    ?, '', ?,
+                    ?, ?, ?, ?, ?,
+                    1, 1, 1, 'free',
+                    5.0, 1, 9, 21, 0
                 )
                 """,
                 (
@@ -3268,10 +3365,16 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     slug,
                     locality,
                     f"No. 1, Main Road, {locality}, Chennai",
+                    cover_photo,
                     json.dumps([service]),
                     phone_norm,
                     formatted_phone,
                     bank,
+                    bank_holder_name,
+                    bank_name,
+                    bank_account_number,
+                    bank_ifsc,
+                    upi_id,
                 ),
             )
             room_id = f"rm-{secrets.token_hex(3)}"
@@ -6968,8 +7071,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         if len(phone_norm) != 10 or not phone_norm.isdigit():
             self._send_json({"ok": False, "error": "Valid 10-digit mobile number is required."}, 400)
             return
-        if len(pin) != 4 or not pin.isdigit():
-            self._send_json({"ok": False, "error": "PIN must be exactly 4 digits."}, 400)
+        if not is_valid_new_pin(pin):
+            self._send_json({"ok": False, "error": "PIN must be exactly 6 numeric digits."}, 400)
             return
 
         conn = get_db()
@@ -7066,9 +7169,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         updated_any = False
         if new_pin is not None and str(new_pin).strip() != "":
             pin_str = str(new_pin).strip()
-            if len(pin_str) != 4 or not pin_str.isdigit():
+            if not is_valid_new_pin(pin_str):
                 conn.close()
-                self._send_json({"ok": False, "error": "New PIN must be exactly 4 digits."}, 400)
+                self._send_json({"ok": False, "error": "New PIN must be exactly 6 numeric digits."}, 400)
                 return
             cur.execute("UPDATE users SET pin_hash = ? WHERE id = ?", (hash_pin(pin_str), target_id))
             updated_any = True
@@ -8920,9 +9023,33 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             name = p["name"].strip()
             locality = p.get("locality", "Vadapalani").strip()
             service = p.get("primary_service", "Dubbing").strip()
-            hourly_rate = int(p.get("hourly_rate", 1200))
+            raw_rate = p.get("base_hourly_rate", p.get("hourly_rate", 1200))
+            if raw_rate in (None, ""):
+                raw_rate = 0
+            try:
+                hourly_rate = int(float(raw_rate))
+            except (ValueError, TypeError):
+                conn.close()
+                self._send_json({"ok": False, "error": "Base hourly rate must be a valid number (0 or greater)."}, 400)
+                return
+            if hourly_rate < 0:
+                conn.close()
+                self._send_json({"ok": False, "error": "Base hourly rate must be 0 or greater."}, 400)
+                return
             phone = p.get("phone", "+91 98400 55667").strip()
-            bank_label = p.get("bank_account_label", "HDFC Bank Chennai •••• 5501 (IFSC: HDFC0001204)").strip()
+            bank_holder_name = str(p.get("bank_holder_name") or "").strip()
+            bank_name = str(p.get("bank_name") or "").strip()
+            bank_account_number = re.sub(r"\s+", "", str(p.get("bank_account_number") or "").strip())
+            bank_ifsc = str(p.get("bank_ifsc") or "").strip().upper()
+            upi_id = str(p.get("upi_id") or "").strip()
+            legacy_bank = str(p.get("bank_account_label") or p.get("bank_details") or "").strip()
+            bank_label = format_bank_details_label(
+                bank_holder_name,
+                bank_name,
+                bank_account_number,
+                bank_ifsc,
+                fallback_label=legacy_bank or "Bank details pending",
+            )
             subscription_tier = p.get("subscription_tier", "pro_saas").strip()
             cover = (
                 p.get("cover_photo", "").strip()
@@ -8930,7 +9057,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
             stu_id = f"stu-{int(datetime.now().timestamp()) % 100000}"
             created_studio_id = stu_id
-            slug = name.lower().replace(" ", "-").replace("&", "and")
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or stu_id
+            if cur.execute("SELECT id FROM studios WHERE slug = ?", (slug,)).fetchone():
+                slug = f"{slug}-{secrets.token_hex(2)}"
             gst_registered = 1 if p.get("gst_registered") in (1, "1", True, None) else 0
             gstin = (p.get("gstin") or "33AABCE1122K1Z5").strip().upper()
             cur.execute(
@@ -8939,10 +9068,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     id, name, slug, city, locality, address, tagline, description,
                     cover_photo, gallery_json, services_json, languages_json,
                     equipment_json, portfolio_json, budget_band, whatsapp_number,
-                    contact_phone, gstin, bank_account_label, is_claimed, is_verified,
-                    loyalty_partner, subscription_tier, rating, review_count,
-                    open_hour, close_hour, gst_registered
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    contact_phone, gstin, bank_account_label,
+                    bank_holder_name, bank_name, bank_account_number, bank_ifsc, upi_id,
+                    is_claimed, is_verified, loyalty_partner, subscription_tier,
+                    rating, review_count, open_hour, close_hour, gst_registered
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     stu_id,
@@ -8964,6 +9094,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     phone,
                     gstin,
                     bank_label,
+                    bank_holder_name,
+                    bank_name,
+                    bank_account_number,
+                    bank_ifsc,
+                    upi_id,
                     1,
                     1,
                     1,
