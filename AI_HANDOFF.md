@@ -179,6 +179,14 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - **Current Web Asset Versions:** `app.js?v=60`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
 
+### Completed in Prompt #61 (Play Store Closed Testing Prep — `applicationId` & Release Signing Config)
+- Audited `/Users/creativekoodam/Gemapp/evostudio_mobile/android/app/build.gradle.kts`, `AndroidManifest.xml`, and `pubspec.yaml` (`version: 1.0.0+1`).
+- Updated production `applicationId` to **`in.evostudio.app`** (keeping `namespace = "com.evostudio.evostudio_mobile"` consistent with `MainActivity.kt`) and updated `android:label` from `evostudio_mobile` to **`Evostudio`**.
+- Added `android/key.properties`, `*.jks`, and `*.keystore` to `evostudio_mobile/.gitignore` so signing secrets can never be committed.
+- Created `evostudio_mobile/android/key.properties.example` (`storePassword`, `keyPassword`, `keyAlias=upload`, `storeFile=/Users/creativekoodam/evostudio-upload-key.jks`).
+- Updated `android/app/build.gradle.kts` to load `android/key.properties` into `signingConfigs.release` when present, falling back to debug signing with a clear Gradle warning when absent.
+- Verified `flutter analyze`, `flutter test`, `flutter build apk --release`, and `flutter build appbundle --release`.
+
 ### Completed in Prompt #60 (Self-Serve Pro Subscription Checkout & Evolution Entertainment Invoices)
 - Added `subscription_invoices` table idempotently in `server.py` (SQLite `migrate_db()` & Postgres `init_db()`) and `supabase/schema.sql`.
 - Added dynamic platform billing helpers (`get_platform_billing_config()`, `compute_subscription_pricing()`) reading optional `PLATFORM_LEGAL_NAME` (default `Evolution Entertainment`), `PLATFORM_ADDRESS`, and `PLATFORM_GSTIN` (empty → Non-GST *Bill of Supply*; set → 18% GST via `round_gst_paise` with SAC `998314`).
@@ -254,7 +262,7 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #61)
+### Pending Next Tasks (starting at Prompt #62)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**
