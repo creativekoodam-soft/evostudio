@@ -1,0 +1,184 @@
+# Evostudio — AI Handoff & Disaster-Recovery Briefing
+
+> **Security rule:** This file contains **zero** secrets, API keys, PINs, tokens, or `DATABASE_URL` values. Never commit credentials here.
+
+Use this document to bring any AI assistant (ChatGPT, Claude, Gemini, Cursor, or Antigravity) up to speed from zero context. All paths, tables, routes, constants, and commands below are verified directly against the codebase.
+
+---
+
+## 1. Product Identity & Business Rules
+
+- **Product & Owner:** **Evostudio** — Post-Production Studio Marketplace + Studio OS PWA/Mobile App. Product of **Evolution Entertainment** (*NOT* Creative Koodam).
+- **Business Model (Zero-Commission SaaS):**
+  - **Free Tier (`₹0`):** Marketplace listing, bookings, basic studio operations.
+  - **Pro Tier (`₹1,499/mo` or `₹14,990/yr`):** `PRO_MONTHLY_PAISE = 149900`, `PRO_ANNUAL_PAISE = 1499000`, with a **30-day free trial** (`plan_status = 'trialing'`, `trial_ends_at`).
+  - Entitlement check: `studio_has_pro(studio_row)` in `server.py`.
+  - **Strict UI Rule:** Subscription tiers and SaaS pricing are **strictly hidden from Creators**. Only Studio Partners and Admin OS see them.
+- **EvoTrap (Non-Destructive Copy-on-Export Locker):**
+  - `evotrap.py` encrypts deliverables using **Copy-on-Export full-file AES-256-GCM** (original master folder is strictly **read-only**).
+  - Key derivation: **PBKDF2-HMAC-SHA256** (100,000 iterations, 16-byte salt, 32-byte key) from 20-char KDM key (`EVO-XXXX-XXXX-XXXX-XXXX`).
+  - Wire format: `[12-byte IV] + [ciphertext] + [16-byte GCM auth tag]`. Native OpenSSL via `ctypes` with Node.js fallback.
+  - **Studio OS** embeds EvoTrap locking controls; `public/evotrap.html` (`https://evostudio.in/evotrap.html`) is **Client-only unlock** (after balance settlement).
+- **Authoritative Monetary Math:**
+  - All money calculations use **integer paise** on the backend.
+  - Helper functions in `server.py`: `paise_to_inr(paise)`, `round_gst_paise(subtotal_paise, is_gst_reg=True)`, `compute_booking_financials(...)`, and `derive_payment_status(...)`.
+  - **Indian CGST/GST Whole-Rupee Rounding (`round_gst_paise`):** computes 18% GST half-up in paise, then rounds to the nearest whole rupee (multiple of `100` paise). Remaining balances `<= 99` paise after a payment are treated as `paid`.
+
+---
+
+## 2. Repositories, Architecture & Live Stack
+
+### Repositories & Paths
+- **Web + Backend Repo:** `/Users/creativekoodam/Gemapp/evostudio`
+  - Remote: `https://github.com/creativekoodam-soft/evostudio.git` (`origin/main`)
+  - Backend: Python stdlib HTTP server (`server.py`, ~10,312 lines) + `evotrap.py` + `psycopg[binary]>=3.1.0` (`requirements.txt`). Runs on SQLite (`evostudio.db`) locally and PostgreSQL/Supabase in production via `DATABASE_URL`.
+  - Frontend (PWA): Static files in `public/` (`index.html`, `app.js`, `styles.css`, `admin.html`, `pay.html`, `evotrap.html`, `legal.html`, `manifest.json`, `sw.js`, `icon.svg`).
+- **Mobile App Repo:** `/Users/creativekoodam/Gemapp/evostudio_mobile`
+  - Flutter app (`version: 1.0.0+1`, Dart SDK `^3.12.2`), connected to `server.py`.
+  - Key packages: `http`, `image_picker`, `shared_preferences`, `url_launcher`, `pdf`, `printing`, `flutter_cashfree_pg_sdk`.
+  - Screens (`lib/screens/`): `splash_screen.dart`, `login_screen.dart`, `creator_home_screen.dart`, `studio_detail_screen.dart`, `creator_bookings_screen.dart`, `studio_os_screen.dart`.
+  - Services (`lib/services/`): `api_client.dart`, `cashfree_checkout_helper.dart`.
+
+### Git Account Note
+Always push the web repo using the `creativekoodam-soft` GitHub account:
+```bash
+gh auth switch --user creativekoodam-soft && git push
+```
+
+### Live Infrastructure
+- **Live Domain:** `https://evostudio.in`
+- **Hosting:** Render web service (`render.yaml`, `healthCheckPath: /api/health`, `startCommand: python3 server.py`).
+- **Database:** Supabase PostgreSQL (project ref: `vnjwhfexzsqmrifuktyj`). Local dev uses SQLite (`evostudio.db`).
+- **Keep-Alive Ping:** `cron-job.org` pings `GET /api/health` every 10 minutes.
+- **Payments:** Cashfree Production **whitelisted & verified** using API version `x-api-version: 2023-08-01` and idempotent webhook handling (`/api/payments/webhook`).
+- **Empty-Slate Production Mode:** `EVOSTUDIO_SEED_DEMO=0` disables demo seeding on boot and relies on `ADMIN_PHONE`, `ADMIN_PIN`, and `ADMIN_NAME` for the admin account. (Demo cleanup helper: `scripts/clear_demo_data.py`.)
+
+### Required Render Environment Variables (Names Only)
+| Variable | Purpose |
+|---|---|
+| `EVOSTUDIO_ENV` | Runtime environment (`production`) |
+| `EVOSTUDIO_SECRET` | Primary server signing secret (auto-generated on Render) |
+| `EVOSTUDIO_SESSION_SECRET` | Optional dedicated session signing secret |
+| `DATABASE_URL` | Supabase PostgreSQL connection string |
+| `CASHFREE_ENV` | Cashfree mode (`production`) |
+| `CASHFREE_CLIENT_ID` | Cashfree PG client ID (`CASHFREE_APP_ID` alias supported) |
+| `CASHFREE_CLIENT_SECRET` | Cashfree PG client secret (`CASHFREE_SECRET_KEY` alias supported) |
+| `CASHFREE_WEBHOOK_SECRET` | Cashfree webhook HMAC verification secret |
+| `ALLOWED_ORIGINS` | Allowed CORS origins (comma-separated) |
+| `PUBLIC_BASE_URL` | Canonical public URL (`https://evostudio.in`) |
+| `EVOSTUDIO_SEED_DEMO` | `0` for empty-slate production, `1` for demo seed |
+| `ADMIN_PHONE` / `ADMIN_PIN` / `ADMIN_NAME` | Bootstrap admin credentials when `EVOSTUDIO_SEED_DEMO=0` |
+| `EVOSTUDIO_ALLOW_MOCK_PAY` | Keep unset/`0` in production |
+| `HOST` / `PORT` | Server bind address & port (default Render injects `PORT`) |
+
+---
+
+## 3. Database Tables & Core API Endpoints
+
+### Database Tables (`supabase/schema.sql` — 22 tables; 20 managed directly in `server.py`)
+1. `profiles` — Optional Supabase Auth metadata
+2. `users` — Mobile + PIN auth accounts (`creator`, `studio`, `admin`)
+3. `creator_wallet` — Creator profile, saved studios, projects, loyalty points/tier
+4. `studios` — Studio directory, bank/UPI fields, GST, SaaS plan/trial fields, `partner_type`
+5. `studio_rooms` — Suites/rooms with hourly, half-day, full-day, overnight rates
+6. `engineers` — Studio engineers & specialties
+7. `room_slots` — Cinema-style slot holds/bookings/blocks (default = available)
+8. `bookings` — Bookings & enquiries with `slot_range` GiST exclusion constraints (no room/engineer overlap), 3-axis status (`session_status`, `payment_status`, `delivery_status`), EvoTrap & TDS fields
+9. `token_payouts` — T+1 escrow & Easy Split payout ledger
+10. `invoices` — Tax invoices / bills of supply with GST & TDS
+11. `loyalty_ledger` — EvoClub points earned/redeemed
+12. `studio_tasks` — Follow-up reminders & tasks
+13. `studio_reviews` — Verified creator ratings & reviews
+14. `payment_orders` — Cashfree PG orders & idempotent fulfillment
+15. `payment_events` — Idempotent Cashfree webhook event log
+16. `payouts` — Post-session payout settlements
+17. `deliverables` — Deliverable vault (RLS enabled when Supabase `auth.uid()` exists)
+18. `booking_payments` — Authoritative integer-paise transaction ledger
+19. `payment_reminders` — WhatsApp/payment reminder log
+20. `studio_customers` — Per-studio CRM & credit limits
+21. `studio_quotations` — Studio quotations/estimates & conversion to bookings
+22. `support_tickets` — Disputes, refunds, onboarding & bug tickets
+
+*(Note: `supabase/schema.sql` includes Supabase-only RLS policies for `bookings` and `deliverables` inside a guarded `DO $$ ... END $$;` block.)*
+
+### Core API Routes (`server.py`)
+- **Health & State:** `GET /api/health`, `GET /api/state`
+- **Auth / RBAC:** `POST /api/auth/login`, `/api/auth/register`, `/api/auth/logout`, `GET /api/auth/me`
+- **Marketplace & Studios:** `/api/studios/claim-or-create`, `/api/studios/update-tax-profile`, `/api/studios/add-photo`, `/api/studios/upload-photo`, `/api/studios/rate`, `/api/studios/upgrade-tier`, `/api/slots/toggle-block`
+- **Creator:** `/api/creator/update-profile`, `/api/creator/toggle-save`, `/api/creator/add-project`
+- **Bookings & 3-Axis Tracking:** `/api/bookings/create`, `/api/bookings/create-direct` (Direct Booking), `/api/bookings/status`, `/api/bookings/check-in`, `/api/bookings/update-tracking`, `/api/bookings/configure-delivery`, `/api/bookings/pay-balance`, `/api/bookings/record-reminder`, `/api/cart/checkout`
+- **Invoices & Payouts:** `/api/invoices/create`, `/api/invoices/mark-paid`, `/api/payouts/settle`, `/api/payouts/settle-all`
+- **Public Payment Link (`pay.html`):** `/api/public/pay-info`, `/api/public/create-pay-order`
+- **Cashfree PG:** `/api/payments/create-order`, `/api/payments/verify-order`, `/api/payments/webhook`
+- **Pending Payments, Reports & CSV:** `/api/studio/pending-payments`, `/api/studio/reports`, `/api/studio/exports/csv`
+- **Customers (CRM):** `/api/studio/customers`, `/api/studio/customer-detail`, `/api/studio/customers/update`
+- **Quotations:** `/api/studio/quotations`, `/api/studio/quotations/create`, `/api/studio/quotations/update-status`
+- **Subscriptions & Trial:** `/api/studio/subscription`, `/api/studio/subscription/start-trial`
+- **Team & Engineers (incl. Solo/UPI):** `/api/studio/team`, `/api/studio/team/add`, `/api/studio/team/update`, `/api/studio/team/toggle-owner-engineer`
+- **Tasks:** `/api/tasks/create`, `/api/tasks/toggle`
+- **Support Tickets:** `/api/support/tickets/create`, `/api/support/my-tickets`, `/api/admin/support-tickets`, `/api/admin/support-tickets/update`
+- **Admin OS:** `/api/admin/toggle-verify`, `/api/admin/studios/set-plan`
+- **EvoTrap:** `/api/evotrap/bookings`, `/api/evotrap/booking-info`, `/api/evotrap/pick-folder`, `/api/evotrap/inspect-folder`, `/api/evotrap/lock-folder`, `/api/evotrap/register-lock`, `/api/evotrap/unlock-folder`
+
+---
+
+## 4. Design System ("Emberglass") & Conventions
+
+- **Design System:** **Emberglass** — unified across `public/styles.css` (web) and `evostudio_mobile/lib/design/emberglass.dart` + `lib/theme/app_theme.dart` (Flutter).
+- **Palette (Web CSS tokens):**
+  - Ground / Surface: `#F5F7FA` (`--bg`), `#EEF2F6` (`--bg-subtle`), `rgba(255,255,255,0.92)` (`--surface`), `#0F172A` (`--text`), `#475569` (`--text-secondary`), `#64748B` (`--text-muted`).
+  - Brand (Ember): `#DC2626` (`--brand`), `#F97316` (`--brand-light`), `#EA580C` (`--brand-accent`), gradient `linear-gradient(135deg, #F97316, #DC2626)`.
+  - Semantic: Emerald `#059669` (`--emerald`, Checked In/Settled/Open), Gold/Amber `#D97706` (`--gold`/`--amber`, EvoClub/Warnings).
+- **Typography:** `Inter` (UI/sans) + `JetBrains Mono` (numbers, KPIs, prices, codes with `tabular-nums`). Both bundled as variable fonts in Flutter (`assets/fonts/`).
+- **i18n (EN / தமிழ்):** Bilingual dictionary in `public/app.js` (`toggleLanguage()`, `headerLangToggleBtn`) and `evostudio_mobile/lib/localization/i18n.dart`.
+- **Cache Busting:** Bump query versions in `public/index.html` whenever changing JS/CSS:
+  - Currently: `styles.css?v=41`, `app.js?v=55`.
+- **Auth PIN Policy:** **6-digit PIN** required for new signup/registration/reset; **4–6 digit PIN** accepted on login for backwards compatibility.
+
+---
+
+## 5. Verification & QA Checklist (Commands)
+
+### Web / Backend (`/Users/creativekoodam/Gemapp/evostudio`)
+```bash
+# Syntax checks
+python3 -m py_compile server.py evotrap.py
+node --check public/app.js
+
+# Test suites
+python3 test_evostudio.py
+python3 test_evotrap.py
+```
+
+### Flutter Mobile (`/Users/creativekoodam/Gemapp/evostudio_mobile`)
+```bash
+# Static analysis & tests
+flutter analyze
+flutter test
+
+# Release builds
+flutter build apk --release
+flutter build appbundle --release
+
+# Device install / testing (phone or tablet, e.g. R9WN92C8N9J)
+adb devices
+adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+---
+
+## 6. Current Status & Pending Backlog
+
+- **Latest Verified Commit (before this doc):** `831b671` — *Fix studio onboarding schema, structured bank fields, and 6-digit PIN*
+- **Current Web Asset Versions:** `app.js?v=55`, `styles.css?v=41`
+- **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Pending Next Tasks (starting at Prompt #54)
+1. **Prompt #54 — Creative Koodam Onboarding & Profile Fixes:** Verify and polish real-world studio onboarding and profile editing flow (using Creative Koodam as the test studio account).
+2. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
+3. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
+4. **Post-Launch Infrastructure & Integrations:**
+   - SMS OTP provider integration (replace/augment PIN-only auth)
+   - Cashfree Easy Split vendor onboarding & live split payouts
+   - Supabase Storage for persistent uploaded studio photos/assets (replacing ephemeral local `public/uploads/`)
+   - Upgrade Render plan to **Starter** (always-on, no cold starts)
