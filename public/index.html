@@ -864,10 +864,24 @@
         </div>
       </div>
     </div>
+
+    <!-- MODAL 8: EDIT STUDIO PROFILE, PHOTOS & ROOMS -->
+    <div class="modal-backdrop" id="studioProfileModal">
+      <div class="modal" style="max-width:680px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div>
+            <h3 style="font-size:1.08rem; font-weight:800;">Edit Studio Profile, Photos &amp; Rooms</h3>
+            <p style="font-size:0.74rem; color:var(--text-secondary);">Update your public showcase details, real studio photography, and suite rates.</p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('studioProfileModal')">✕</button>
+        </div>
+        <div id="studioProfileModalBody"></div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
   <script src="seed_state.js"></script>
-  <script src="app.js?v=55"></script>
+  <script src="app.js?v=56"></script>
 </body>
 </html>

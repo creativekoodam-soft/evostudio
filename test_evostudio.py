@@ -125,6 +125,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_rate_studio(payload)
     elif endpoint == "/api/studios/upload-photo":
         h.handle_upload_studio_photo(payload)
+    elif endpoint == "/api/studios/update-profile":
+        h.handle_update_studio_profile(payload)
+    elif endpoint == "/api/studios/rooms/upsert":
+        h.handle_upsert_studio_room(payload)
     elif endpoint == "/api/studios/claim-or-create":
         h.handle_claim_or_create_studio(payload)
     elif endpoint == "/api/admin/toggle-verify":
@@ -2614,6 +2618,12 @@ def run_tests():
     assert stu_row["bank_ifsc"] == "HDFC0001204"
     assert stu_row["upi_id"] == "aaradhya@okaxis"
     assert "5678" in stu_row["bank_account_label"] and "HDFC0001204" in stu_row["bank_account_label"]
+    # Prompt #54: No fake defaults on new studio signup
+    assert stu_row["review_count"] == 0, f"Expected review_count=0, got {stu_row['review_count']}"
+    assert float(stu_row["rating"]) == 0.0, f"Expected rating=0.0, got {stu_row['rating']}"
+    assert stu_row["cover_photo"] == "", f"Expected empty cover_photo, got {stu_row['cover_photo']!r}"
+    assert stu_row["gallery_json"] == "[]", f"Expected empty gallery_json, got {stu_row['gallery_json']!r}"
+    assert stu_row["address"] == "", f"Expected empty address, got {stu_row['address']!r}"
 
     # 4. Log in with the new 6-digit PIN (200)
     new_stu_login = api_post(
@@ -2623,6 +2633,76 @@ def run_tests():
     )
     assert new_stu_login["ok"] is True
     assert new_stu_login["user"]["studio_id"] == new_stu_id
+    new_stu_token = new_stu_login["token"]
+
+    # Prompt #54: Owner updates studio profile, address, hours, and room rates (200)
+    conn_rm = server.get_db()
+    first_rm = dict(conn_rm.execute("SELECT * FROM studio_rooms WHERE studio_id = ? LIMIT 1", (new_stu_id,)).fetchone())
+    conn_rm.close()
+    upd_res = api_post(
+        "/api/studios/update-profile",
+        {
+            "studio_id": new_stu_id,
+            "name": "Aaradhya Sound Lab Pro",
+            "locality": "Kodambakkam",
+            "address": "42, Arcot Road, Kodambakkam, Chennai 600024",
+            "tagline": "Boutique Dubbing & ADR Facility",
+            "description": "Calibrated 5.1 dubbing suite with acoustic vocal booth.",
+            "equipment": ["Neumann U87 Ai", "Pro Tools HDX"],
+            "open_hour": 8,
+            "close_hour": 22,
+            "rooms": [
+                {
+                    "id": first_rm["id"],
+                    "name": "Suite A — Main Dubbing",
+                    "category": "Dubbing",
+                    "capacity": 8,
+                    "hourly_rate": 1800,
+                    "shift_4h_rate": 6500,
+                    "shift_8h_rate": 12000,
+                    "overnight_rate": 14000,
+                    "description": "Floating acoustic vocal booth",
+                }
+            ],
+        },
+        token=new_stu_token,
+        expect_status=200,
+    )
+    assert upd_res["ok"] is True
+    assert upd_res["studio"]["address"] == "42, Arcot Road, Kodambakkam, Chennai 600024"
+    assert upd_res["studio"]["name"] == "Aaradhya Sound Lab Pro"
+    conn_rm2 = server.get_db()
+    upd_rm = dict(conn_rm2.execute("SELECT * FROM studio_rooms WHERE id = ?", (first_rm["id"],)).fetchone())
+    conn_rm2.close()
+    assert upd_rm["name"] == "Suite A — Main Dubbing"
+    assert upd_rm["hourly_rate"] == 1800
+    assert upd_rm["half_day_rate"] == 6500
+    assert upd_rm["full_day_rate"] == 12000
+    assert upd_rm["overnight_rate"] == 14000
+
+    # Engineer must get 403 on /api/studios/update-profile
+    eng_add = api_post(
+        "/api/studio/team/add",
+        {
+            "name": "Profile Test Engineer",
+            "phone": "9840771188",
+            "pin": "112233",
+        },
+        token=new_stu_token,
+        expect_status=201,
+    )
+    assert eng_add["ok"] is True
+    eng_login_p54 = api_post(
+        "/api/auth/login",
+        {"phone": "9840771188", "pin": "112233", "expected_role": "studio"},
+        expect_status=200,
+    )
+    api_post(
+        "/api/studios/update-profile",
+        {"studio_id": new_stu_id, "name": "Hacked By Engineer"},
+        token=eng_login_p54["token"],
+        expect_status=403,
+    )
 
     # 5. Legacy 4-digit PIN account login still works cleanly (200)
     legacy_login = api_post(

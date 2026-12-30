@@ -1024,6 +1024,9 @@ def migrate_db(cur):
     cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas' AND plan_tier = 'free' AND trial_ends_at = '' AND plan_expires_at = '';")
 
     existing_inv_cols = {row[1] for row in cur.execute("PRAGMA table_info(invoices)").fetchall()}
+    existing_rm_cols = {row[1] for row in cur.execute("PRAGMA table_info(studio_rooms)").fetchall()}
+    if "description" not in existing_rm_cols:
+        cur.execute("ALTER TABLE studio_rooms ADD COLUMN description TEXT NOT NULL DEFAULT '';")
     new_inv_cols = [
         ("tds_rate", "REAL NOT NULL DEFAULT 0.0"),
         ("tds_amount", "INTEGER NOT NULL DEFAULT 0"),
@@ -1353,6 +1356,7 @@ def init_db():
         ]:
             cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
         cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;")
+        cur.execute("ALTER TABLE studio_rooms ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';")
         cur.execute("UPDATE studios SET plan_tier = 'pro' WHERE subscription_tier = 'pro_saas' AND plan_tier = 'free' AND trial_ends_at = '' AND plan_expires_at = '';")
         cur.execute(
             """
@@ -1541,6 +1545,7 @@ def init_db():
             overnight_rate INTEGER NOT NULL DEFAULT 0,
             photo_url TEXT NOT NULL,
             specs_json TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
             FOREIGN KEY (studio_id) REFERENCES studios(id) ON DELETE CASCADE
         );
 
@@ -2170,7 +2175,10 @@ def seed_initial_data(cur):
             json.dumps(["25 VIP Recliners", "Encrypted DCP Playback", "Dolby Atmos 7.1.4"]),
         ),
     ]
-    cur.executemany("INSERT INTO studio_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)", rooms)
+    cur.executemany(
+        "INSERT INTO studio_rooms (id, studio_id, name, category, capacity, hourly_rate, half_day_rate, full_day_rate, overnight_rate, photo_url, specs_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        rooms,
+    )
 
     initial_slots = [
         ("stu-1", "rm-101", today, 10, "booked", "bk-101", "Confirmed Booking: 'Kadaloram' Trailer Mix", "studio"),
@@ -3139,6 +3147,35 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         self.raw_body = self.rfile.read(length)
         return json.loads(self.raw_body.decode("utf-8"))
 
+    def _read_multipart_photo_body(self):
+        """Parse multipart/form-data upload into the same dict shape as JSON upload."""
+        import email.parser
+        length = int(self.headers.get("Content-Length", 0))
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        ct = self.headers.get("Content-Type", "")
+        msg_bytes = f"Content-Type: {ct}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + raw
+        msg = email.parser.BytesParser().parsebytes(msg_bytes)
+        data = {}
+        for part in msg.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            disp = part.get("Content-Disposition", "")
+            if not disp:
+                continue
+            field_name = part.get_param("name", header="content-disposition")
+            file_name = part.get_filename()
+            payload_bytes = part.get_payload(decode=True) or b""
+            if file_name:
+                data["filename"] = file_name
+                data["image_base64"] = base64.b64encode(payload_bytes).decode("ascii")
+            elif field_name:
+                data[field_name] = payload_bytes.decode("utf-8", errors="replace").strip()
+        if "is_cover" in data:
+            data["is_cover"] = str(data["is_cover"]).lower() in ("1", "true", "yes")
+        return data
+
     def get_current_user(self) -> Optional[Dict]:
         auth_header = ""
         cookie_header = ""
@@ -3336,8 +3373,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 bank_ifsc,
                 fallback_label=legacy_bank or "Bank details pending",
             )
-            default_cover = "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85"
-            cover_photo = str(p.get("cover_photo") or p.get("cover_image_url") or default_cover).strip() or default_cover
+            cover_photo = str(p.get("cover_photo") or p.get("cover_image_url") or "").strip()
+            gallery_init = json.dumps([cover_photo]) if cover_photo else "[]"
+            address_init = str(p.get("address") or "").strip()
             formatted_phone = f"+91 {phone_norm[:5]} {phone_norm[5:]}"
             cur.execute(
                 """
@@ -3350,13 +3388,13 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     is_claimed, is_verified, loyalty_partner, subscription_tier,
                     rating, review_count, open_hour, close_hour, gst_registered
                 ) VALUES (
-                    ?, ?, ?, 'Chennai', ?, ?, 'Full-stack Post Facility', 'High quality post production studio',
-                    ?, '[]', ?, '["Tamil", "English"]',
+                    ?, ?, ?, 'Chennai', ?, ?, '', '',
+                    ?, ?, ?, '["Tamil", "English"]',
                     '[]', '[]', 'Mid-Tier (₹₹)', ?,
                     ?, '', ?,
                     ?, ?, ?, ?, ?,
                     1, 1, 1, 'free',
-                    5.0, 1, 9, 21, 0
+                    0.0, 0, 9, 21, 0
                 )
                 """,
                 (
@@ -3364,8 +3402,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     studio_name,
                     slug,
                     locality,
-                    f"No. 1, Main Road, {locality}, Chennai",
+                    address_init,
                     cover_photo,
+                    gallery_init,
                     json.dumps([service]),
                     phone_norm,
                     formatted_phone,
@@ -3380,10 +3419,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             room_id = f"rm-{secrets.token_hex(3)}"
             cur.execute(
                 """
-                INSERT INTO studio_rooms (id, studio_id, name, category, capacity, hourly_rate, half_day_rate, full_day_rate, overnight_rate, photo_url, specs_json)
-                VALUES (?, ?, 'Studio Main Suite', ?, 6, ?, ?, ?, ?, 'https://images.unsplash.com/photo-1598488035139-bdbb2231ce04', '["Professional Monitoring", "Acoustically Treated"]')
+                INSERT INTO studio_rooms (id, studio_id, name, category, capacity, hourly_rate, half_day_rate, full_day_rate, overnight_rate, photo_url, specs_json, description)
+                VALUES (?, ?, 'Studio Main Suite', ?, 6, ?, ?, ?, ?, ?, '["Professional Monitoring", "Acoustically Treated"]', '')
                 """,
-                (room_id, studio_id, service, rate, rate * 4, rate * 8, rate * 9),
+                (room_id, studio_id, service, rate, rate * 4, rate * 8, rate * 9, cover_photo),
             )
             cur.execute(
                 """
@@ -3528,11 +3567,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         try:
             parsed = urllib.parse.urlparse(self.path)
-            try:
-                payload = self._read_body()
-            except Exception as e:
-                self._send_json({"ok": False, "error": f"Invalid JSON: {e}"}, 400)
-                return
+            content_type = (self.headers.get("Content-Type") or "").lower()
+            if parsed.path == "/api/studios/upload-photo" and "multipart/form-data" in content_type:
+                payload = self._read_multipart_photo_body()
+            else:
+                try:
+                    payload = self._read_body()
+                except Exception as e:
+                    self._send_json({"ok": False, "error": f"Invalid JSON: {e}"}, 400)
+                    return
 
             if parsed.path == "/api/auth/login":
                 self.handle_auth_login(payload)
@@ -3542,6 +3585,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_auth_logout()
             elif parsed.path == "/api/studios/update-tax-profile":
                 self.handle_update_tax_profile(payload)
+            elif parsed.path == "/api/studios/update-profile":
+                self.handle_update_studio_profile(payload)
+            elif parsed.path == "/api/studios/rooms/upsert":
+                self.handle_upsert_studio_room(payload)
             elif parsed.path == "/api/payments/create-order":
                 self.handle_payments_create_order(payload)
             elif parsed.path == "/api/payments/verify-order":
@@ -3709,6 +3756,238 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         state = build_state_payload(selected_date, current_user=user)
         state["updated_studio"] = updated_studio
         self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
+
+    def _require_studio_owner_or_admin(self, studio_id):
+        """Return (user, resolved_studio_id) or send 401/403 and return (None, None)."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required"}, 401)
+            return None, None
+        resolved = resolve_studio_id(studio_id or user.get("studio_id"))
+        if not resolved:
+            self._send_json({"ok": False, "error": "studio_id is required"}, 400)
+            return None, None
+        u_sid = resolve_studio_id(user.get("studio_id"))
+        is_admin = (user.get("role") == "admin")
+        is_owner = (user.get("role") == "studio" and user.get("staff_role") == "owner" and u_sid == resolved)
+        if not (is_admin or is_owner):
+            self._send_json(
+                {
+                    "ok": False,
+                    "error": "Forbidden: Only the Studio Owner or Platform Admin can update studio profile and rooms.",
+                },
+                403,
+            )
+            return None, None
+        return user, resolved
+
+    def _upsert_room_in_tx(self, cur, studio_id, rm, fallback_photo=""):
+        rm_id = str(rm.get("id") or "").strip()
+        name = str(rm.get("name") or "Studio Suite").strip() or "Studio Suite"
+        category = str(rm.get("category") or "Dubbing").strip() or "Dubbing"
+        try:
+            capacity = max(1, int(float(rm.get("capacity") or 6)))
+        except (ValueError, TypeError):
+            capacity = 6
+        try:
+            hourly = max(0, int(float(rm.get("hourly_rate") if rm.get("hourly_rate") not in (None, "") else 0)))
+        except (ValueError, TypeError):
+            hourly = 0
+        raw_half = rm.get("half_day_rate", rm.get("shift_4h_rate"))
+        raw_full = rm.get("full_day_rate", rm.get("shift_8h_rate"))
+        raw_over = rm.get("overnight_rate")
+        try:
+            half_day = max(0, int(float(raw_half))) if raw_half not in (None, "") else hourly * 4
+        except (ValueError, TypeError):
+            half_day = hourly * 4
+        try:
+            full_day = max(0, int(float(raw_full))) if raw_full not in (None, "") else hourly * 8
+        except (ValueError, TypeError):
+            full_day = hourly * 8
+        try:
+            overnight = max(0, int(float(raw_over))) if raw_over not in (None, "") else hourly * 9
+        except (ValueError, TypeError):
+            overnight = hourly * 9
+        description = str(rm.get("description") or "").strip()
+        photo_url = str(rm.get("photo_url") or fallback_photo or "").strip()
+        specs_raw = rm.get("specs")
+        if isinstance(specs_raw, list):
+            specs_list = [str(s).strip() for s in specs_raw if str(s).strip()]
+        elif isinstance(specs_raw, str):
+            specs_list = [s.strip() for s in specs_raw.split(",") if s.strip()]
+        else:
+            specs_list = None
+
+        existing_rm = None
+        if rm_id:
+            existing_rm = cur.execute(
+                "SELECT * FROM studio_rooms WHERE id = ? AND studio_id = ?",
+                (rm_id, studio_id),
+            ).fetchone()
+        if existing_rm:
+            ex = dict(existing_rm)
+            final_specs = json.dumps(specs_list) if specs_list is not None else ex.get("specs_json", "[]")
+            final_photo = photo_url if "photo_url" in rm else (ex.get("photo_url") or "")
+            final_desc = description if "description" in rm else (ex.get("description") or "")
+            cur.execute(
+                """
+                UPDATE studio_rooms
+                SET name = ?, category = ?, capacity = ?, hourly_rate = ?,
+                    half_day_rate = ?, full_day_rate = ?, overnight_rate = ?,
+                    photo_url = ?, specs_json = ?, description = ?
+                WHERE id = ? AND studio_id = ?
+                """,
+                (
+                    name, category, capacity, hourly,
+                    half_day, full_day, overnight,
+                    final_photo, final_specs, final_desc,
+                    rm_id, studio_id,
+                ),
+            )
+            return rm_id
+        new_id = rm_id or f"rm-{secrets.token_hex(3)}"
+        final_specs = json.dumps(specs_list if specs_list is not None else ["Professional Monitoring", "Acoustically Treated"])
+        cur.execute(
+            """
+            INSERT INTO studio_rooms (
+                id, studio_id, name, category, capacity,
+                hourly_rate, half_day_rate, full_day_rate, overnight_rate,
+                photo_url, specs_json, description
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id, studio_id, name, category, capacity,
+                hourly, half_day, full_day, overnight,
+                photo_url, final_specs, description,
+            ),
+        )
+        return new_id
+
+    def handle_update_studio_profile(self, p):
+        """Owner/Admin endpoint to edit studio profile, address, hours, photos, and rooms/rates."""
+        user, studio_id = self._require_studio_owner_or_admin(p.get("studio_id"))
+        if not user:
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found"}, 404)
+            return
+        ex = dict(row)
+
+        name = str(p["name"]).strip() if "name" in p and p.get("name") is not None else ex["name"]
+        if not name:
+            name = ex["name"]
+        locality = str(p["locality"]).strip() if "locality" in p and p.get("locality") is not None else ex["locality"]
+        address = str(p["address"]).strip() if "address" in p and p.get("address") is not None else ex["address"]
+        tagline = str(p["tagline"]).strip() if "tagline" in p and p.get("tagline") is not None else ex["tagline"]
+        description = str(p["description"]).strip() if "description" in p and p.get("description") is not None else ex["description"]
+
+        def _normalize_list_field(key, existing_json):
+            if key not in p or p.get(key) is None:
+                return existing_json
+            val = p.get(key)
+            if isinstance(val, list):
+                items = [str(x).strip() for x in val if str(x).strip()]
+            elif isinstance(val, str):
+                items = [x.strip() for x in val.split(",") if x.strip()]
+            else:
+                return existing_json
+            return json.dumps(items)
+
+        equipment_json = _normalize_list_field("equipment", ex.get("equipment_json", "[]"))
+        services_json = _normalize_list_field("services", ex.get("services_json", "[]"))
+
+        open_hour = int(ex.get("open_hour") if ex.get("open_hour") is not None else 9)
+        close_hour = int(ex.get("close_hour") if ex.get("close_hour") is not None else 21)
+        if "open_hour" in p and p.get("open_hour") not in (None, ""):
+            try:
+                open_hour = max(0, min(23, int(p.get("open_hour"))))
+            except (ValueError, TypeError):
+                pass
+        if "close_hour" in p and p.get("close_hour") not in (None, ""):
+            try:
+                close_hour = max(1, min(24, int(p.get("close_hour"))))
+            except (ValueError, TypeError):
+                pass
+        if close_hour <= open_hour:
+            conn.close()
+            self._send_json({"ok": False, "error": "Close hour must be later than open hour."}, 400)
+            return
+
+        cover_photo = str(p["cover_photo"]).strip() if "cover_photo" in p and p.get("cover_photo") is not None else (ex.get("cover_photo") or "")
+        gallery_json = ex.get("gallery_json") or "[]"
+        if "gallery" in p and isinstance(p.get("gallery"), list):
+            gal_list = [str(u).strip() for u in p.get("gallery") if str(u).strip()]
+            gallery_json = json.dumps(gal_list)
+            if cover_photo and cover_photo not in gal_list and "cover_photo" not in p:
+                cover_photo = gal_list[0] if gal_list else ""
+
+        cur.execute(
+            """
+            UPDATE studios
+            SET name = ?, locality = ?, address = ?, tagline = ?, description = ?,
+                equipment_json = ?, services_json = ?, open_hour = ?, close_hour = ?,
+                cover_photo = ?, gallery_json = ?
+            WHERE id = ?
+            """,
+            (
+                name, locality, address, tagline, description,
+                equipment_json, services_json, open_hour, close_hour,
+                cover_photo, gallery_json, studio_id,
+            ),
+        )
+
+        # Optional room deletion
+        remove_ids = p.get("remove_room_ids")
+        if isinstance(remove_ids, list):
+            for rid in remove_ids:
+                rid_s = str(rid).strip()
+                if rid_s:
+                    cur.execute(
+                        "DELETE FROM studio_rooms WHERE id = ? AND studio_id = ?",
+                        (rid_s, studio_id),
+                    )
+
+        # Optional rooms upsert
+        rooms_payload = p.get("rooms")
+        if isinstance(rooms_payload, list):
+            for rm in rooms_payload:
+                if isinstance(rm, dict):
+                    self._upsert_room_in_tx(cur, studio_id, rm, fallback_photo="")
+
+        conn.commit()
+        updated_studio = dict(cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone())
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["updated_studio"] = updated_studio
+        self._send_json({"ok": True, "studio": updated_studio, "state": state}, 200)
+
+    def handle_upsert_studio_room(self, p):
+        """Owner/Admin endpoint to add, update, or remove a single studio room."""
+        user, studio_id = self._require_studio_owner_or_admin(p.get("studio_id"))
+        if not user:
+            return
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT id FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found"}, 404)
+            return
+        if p.get("delete") and p.get("id"):
+            cur.execute("DELETE FROM studio_rooms WHERE id = ? AND studio_id = ?", (str(p["id"]).strip(), studio_id))
+            room_id = str(p["id"]).strip()
+        else:
+            room_id = self._upsert_room_in_tx(cur, studio_id, p, fallback_photo="")
+        conn.commit()
+        conn.close()
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        self._send_json({"ok": True, "room_id": room_id, "state": state}, 200)
 
     def _prepare_cart_checkout(self, cur, p):
         items = p.get("items") or []
@@ -8202,7 +8481,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json(
                 {
-                    "error": "Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹999/mo)."
+                    "error": "Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹1,499/mo)."
                 },
                 403,
             )
@@ -8851,7 +9130,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             conn.close()
             self._send_json(
                 {
-                    "error": "GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to issue invoices."
+                    "error": "GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹1,499/mo) to issue invoices."
                 },
                 403,
             )
@@ -9051,10 +9330,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 fallback_label=legacy_bank or "Bank details pending",
             )
             subscription_tier = p.get("subscription_tier", "pro_saas").strip()
-            cover = (
-                p.get("cover_photo", "").strip()
-                or "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85"
-            )
+            cover = (p.get("cover_photo") or "").strip()
+            gallery_init = json.dumps([cover]) if cover else "[]"
+            address_init = str(p.get("address") or "").strip()
             stu_id = f"stu-{int(datetime.now().timestamp()) % 100000}"
             created_studio_id = stu_id
             slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or stu_id
@@ -9080,11 +9358,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     slug,
                     "Chennai",
                     locality,
-                    f"{locality} Main Road, Chennai",
+                    address_init,
                     f"Verified {service} & Post-Production Facility in {locality}",
                     f"Newly onboarded {service} studio on Evostudio with real-time Cinema-Style Slot Grid.",
                     cover,
-                    json.dumps([cover]),
+                    gallery_init,
                     json.dumps([service, "Editing"]),
                     json.dumps(["Tamil", "English"]),
                     json.dumps(["Neumann U87", "Pro Tools / DaVinci Resolve", "Acoustic Treated Room"]),
@@ -9103,8 +9381,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     1,
                     1,
                     subscription_tier,
-                    5.0,
-                    1,
+                    0.0,
+                    0,
                     9,
                     21,
                     gst_registered,
@@ -9112,7 +9390,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             )
             rm_id = f"rm-{int(datetime.now().timestamp()) % 100000}"
             cur.execute(
-                "INSERT INTO studio_rooms VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO studio_rooms (id, studio_id, name, category, capacity, hourly_rate, half_day_rate, full_day_rate, overnight_rate, photo_url, specs_json, description) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     rm_id,
                     stu_id,
@@ -9125,6 +9403,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     int(hourly_rate * 7.5),
                     cover,
                     json.dumps(["Industry Standard Acoustics", "Dedicated Engineer"]),
+                    "",
                 ),
             )
 
@@ -9219,8 +9498,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),
@@ -9373,8 +9658,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),
@@ -9471,8 +9762,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),
@@ -9576,8 +9873,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),
@@ -9679,8 +9982,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),
@@ -9769,8 +10078,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         gal = json.loads(st["gallery_json"] or "[]")
-        gal.append(photo_url)
-        cover = st["cover_photo"] or photo_url
+        is_cover = str(p.get("is_cover", "")).lower() in ("1", "true", "yes")
+        if is_cover:
+            if photo_url not in gal:
+                gal.insert(0, photo_url)
+            cover = photo_url
+        else:
+            gal.append(photo_url)
+            cover = st["cover_photo"] or photo_url
         cur.execute(
             "UPDATE studios SET cover_photo = ?, gallery_json = ? WHERE id = ?",
             (cover, json.dumps(gal), studio_id),

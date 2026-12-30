@@ -5,7 +5,7 @@
 // 2. Top-Right Account & Quick Menu Sheet (works on Mobile & Desktop with 1-tap Sign Out, Cart, and Navigation — never opens Invoice sheet!)
 // 3. Studio Partner OS Multi-Date 7-Day Interactive Calendar Strip + Full Date Picker for blocking/opening slots on any date
 // 4. Creator Post-Session 90% In-App Balance Payment + 1–5 ★ Star Rating & Review System
-// 5. Zero Plan Exposure to Creators/Clients (Free Tier 1-hr/day, 10/mo rules visible only inside Studio Partner OS & Admin)
+// 5. Zero Plan Exposure to Creators/Clients (Free/Pro Plan rules visible only inside Studio Partner OS & Admin)
 // 6. Redesigned Modern SaaS Founder Admin Console with 5 Working Upper-Menu Tabs, Visual Charts, Batch Payouts & Pricing Rules
 // ============================================================================
 
@@ -569,7 +569,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
     const st = state.studios.find((s) => s.id === p.studio_id);
     if (st && st.subscription_tier === 'free') {
       throw new Error(
-        'Manual Slot Blocking is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to unlock all Studio OS controls.'
+        'Manual Slot Blocking is available in Studio OS. Upgrade to Pro SaaS (₹1,499/mo) for full billing & automation.'
       );
     }
     const targetDate = p.slot_date || state.selected_date;
@@ -738,7 +738,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
     if (bk) {
       const st = state.studios.find((s) => s.id === bk.studio_id);
       if (st && st.subscription_tier === 'free') {
-        throw new Error('Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹999/mo).');
+        throw new Error('Booking Management & No-Show Token Controls require the Pro SaaS Plan (₹1,499/mo).');
       }
       bk.status = p.status;
       if (p.status === 'no_show') {
@@ -987,7 +987,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
     const st = state.studios.find((s) => s.id === p.studio_id);
     if (st && st.subscription_tier === 'free') {
       throw new Error(
-        'GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹999/mo) to issue invoices.'
+        'GST Invoice & PDF Billing is a Pro Studio Management tool. Upgrade to Pro SaaS (₹1,499/mo) to issue invoices.'
       );
     }
     const taxable = Math.max(0, p.subtotal - p.discount_amount);
@@ -1045,7 +1045,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
     if (inv) {
       const st = state.studios.find((s) => s.id === inv.studio_id);
       if (st && st.subscription_tier === 'free') {
-        throw new Error('GST Invoice management requires the Pro SaaS Plan (₹999/mo).');
+        throw new Error('GST Invoice management requires the Pro SaaS Plan (₹1,499/mo).');
       }
     }
     let awarded = 0;
@@ -1155,7 +1155,7 @@ function localEngineDispatch(endpoint, p, dateStr) {
   if (endpoint === '/api/studios/add-photo') {
     const st = state.studios.find((s) => s.id === p.studio_id);
     if (st && st.subscription_tier === 'free') {
-      throw new Error('Gallery Photo Management requires the Pro SaaS Plan (₹999/mo).');
+      throw new Error('Gallery Photo Management requires the Pro SaaS Plan (₹1,499/mo).');
     }
     if (st && p.photo_url) {
       st.cover_photo = p.photo_url;
@@ -1649,7 +1649,7 @@ function openAccountQuickModal() {
         </div>
         <div style="margin-top:8px;">
           <span class="tag" style="background:${isFree ? '#fef3c7' : '#ecfdf5'}; color:${isFree ? '#92400e' : '#047857'}; border-color:${isFree ? '#f59e0b' : '#a7f3d0'}; font-weight:700;">
-            ${isFree ? `Free Plan (${st.monthly_bookings_count || 0}/10 Monthly Used)` : 'Pro SaaS Plan (₹999/mo)'}
+            ${isFree ? 'Free Plan (Unlimited Direct Bookings)' : 'Pro SaaS Plan (₹1,499/mo)'}
           </span>
         </div>
       </div>
@@ -2188,12 +2188,12 @@ function renderExploreDirectory() {
         return `
           <div class="bms-poster-card" onclick="openStudioShowcaseBySlug('${st.slug}')">
             <div class="bms-poster-img-wrap">
-              <img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />
+              ${st.cover_photo ? `<img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />` : renderStudioPlaceholderHtml(st.name, 'Photos coming soon', 'width:100%; height:100%;')}
               ${idx < 2 ? `<span class="bms-promoted-tag">PROMOTED</span>` : `<span class="bms-promoted-tag" style="background:#EA580C;">VERIFIED</span>`}
               <span class="bms-open-tag" style="${noSlotsToday ? 'color:#fbbf24;' : ''}">${noSlotsToday ? '● Booked Today · Next Day Open' : `● ${st.total_available_slots} slots open`}</span>
             </div>
             <div class="bms-poster-stats">
-              <span><strong style="color:var(--rose);">★</strong> <strong>${st.rating}</strong> (${st.review_count})</span>
+              <span>${formatStudioRatingHtml(st, false)}</span>
               <span>${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
             </div>
             <div class="bms-poster-name">${escapeHtml(st.name)}</div>
@@ -2223,7 +2223,7 @@ function renderExploreDirectory() {
       return `
         <article class="studio-card">
           <div class="card-media" onclick="openStudioShowcaseBySlug('${st.slug}')">
-            <img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />
+            ${st.cover_photo ? `<img src="${escapeHtml(st.cover_photo)}" alt="${escapeHtml(st.name)}" loading="lazy" />` : renderStudioPlaceholderHtml(st.name, 'Photos coming soon', 'width:100%; height:100%;')}
             <div class="media-overlay-top">
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <span class="pill-dark">${escapeHtml(st.locality)}</span>
@@ -2247,7 +2247,7 @@ function renderExploreDirectory() {
           <div class="card-body">
             <div class="card-meta-row">
               <span>${escapeHtml(st.partner_type === 'solo' ? 'Solo Technician' : 'Studio Facility')} · ${escapeHtml(st.budget_band)} · ${st.rooms.length} ${st.rooms.length === 1 ? 'Suite' : 'Suites'}</span>
-              <span><strong style="color:var(--rose);">★</strong> <strong>${st.rating}</strong> (${st.review_count} reviews)</span>
+              <span>${formatStudioRatingHtml(st, true)}</span>
             </div>
 
             <h2 class="card-title" onclick="openStudioShowcaseBySlug('${st.slug}')">
@@ -2459,11 +2459,11 @@ function renderStudioShowcasePage() {
         <div class="suite-card">
           <div class="suite-header">
             <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-              <img
-                src="${escapeHtml(rm.photo_url || st.cover_photo)}"
-                alt="${escapeHtml(rm.name)}"
-                style="width:76px; height:54px; object-fit:cover; border-radius:8px; border:1px solid var(--border);"
-              />
+              ${
+                rm.photo_url || st.cover_photo
+                  ? `<img src="${escapeHtml(rm.photo_url || st.cover_photo)}" alt="${escapeHtml(rm.name)}" style="width:76px; height:54px; object-fit:cover; border-radius:8px; border:1px solid var(--border);" />`
+                  : `<div style="width:76px; height:54px; border-radius:8px; border:1px solid var(--border); background:linear-gradient(135deg, rgba(15,23,42,0.06), rgba(234,88,12,0.1)); display:flex; align-items:center; justify-content:center; font-size:0.65rem; font-weight:700; color:var(--text-secondary);">Suite</div>`
+              }
               <div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                   <h3 style="font-size:0.98rem; font-weight:700;">${escapeHtml(rm.name)}</h3>
@@ -2569,7 +2569,7 @@ function renderStudioShowcasePage() {
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <div>
           <h2 style="font-size:1.05rem; font-weight:800;">
-            Verified Filmmaker & Creator Reviews (<span style="color:var(--rose);">★ ${st.rating}</span> · ${st.review_count} reviews)
+            Verified Filmmaker & Creator Reviews (${formatStudioRatingHtml(st, true)})
           </h2>
           <p style="font-size:0.76rem; color:var(--text-secondary);">
             Submitted by creators after completing post-production sessions at ${escapeHtml(st.name)}.
@@ -2639,11 +2639,11 @@ function renderStudioShowcasePage() {
 
     <div class="showcase-gallery">
       <div class="gallery-main">
-        <img src="${escapeHtml(g0)}" alt="${escapeHtml(st.name)} Main Stage" />
+        ${g0 ? `<img src="${escapeHtml(g0)}" alt="${escapeHtml(st.name)} Main Stage" />` : renderStudioPlaceholderHtml(st.name, 'Studio photos coming soon — owner can upload real photos in Studio OS', 'width:100%; height:100%; border-radius:14px;')}
       </div>
       <div class="gallery-side">
-        <img src="${escapeHtml(g1)}" alt="${escapeHtml(st.name)} Suite View 1" />
-        <img src="${escapeHtml(g2)}" alt="${escapeHtml(st.name)} Suite View 2" />
+        ${g1 ? `<img src="${escapeHtml(g1)}" alt="${escapeHtml(st.name)} Suite View 1" />` : renderStudioPlaceholderHtml(st.name, 'Suite view', 'width:100%; height:100%; border-radius:12px;')}
+        ${g2 ? `<img src="${escapeHtml(g2)}" alt="${escapeHtml(st.name)} Suite View 2" />` : renderStudioPlaceholderHtml(st.name, 'Acoustic room', 'width:100%; height:100%; border-radius:12px;')}
       </div>
     </div>
 
@@ -2652,16 +2652,16 @@ function renderStudioShowcasePage() {
         <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
           <span class="tag">${escapeHtml(st.locality)}, ${escapeHtml(st.city)}</span>
           <span class="tag">${escapeHtml(st.budget_band)}</span>
-          <span class="tag"><strong style="color:var(--rose);">★</strong> ${st.rating} (${st.review_count} reviews)</span>
+          <span class="tag">${formatStudioRatingHtml(st, true)}</span>
         </div>
         <h1 style="font-size:1.45rem; font-weight:800; letter-spacing:-0.025em; margin-bottom:6px;">
           ${escapeHtml(st.name)}
         </h1>
         <p style="color:var(--text-secondary); font-size:0.85rem; margin-bottom:10px;">
-          ${escapeHtml(st.description)}
+          ${escapeHtml(st.description || st.tagline || 'Independent post-production facility listed on Evostudio.')}
         </p>
         <div style="font-size:0.78rem; color:var(--text-secondary);">
-          Address: <strong style="color:var(--text);">${escapeHtml(st.address)}</strong>
+          Address: <strong style="color:var(--text);">${escapeHtml(st.address || `${st.locality}, ${st.city}`)}</strong>
         </div>
       </div>
 
@@ -4469,17 +4469,17 @@ function renderStudioOSPage() {
       <div class="card-box" style="margin-bottom:16px; background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-color:#f59e0b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div style="max-width:680px;">
           <div style="font-size:0.7rem; font-weight:800; text-transform:uppercase; color:#92400e;">
-            🔒 Free Plan Studio · ${studio.daily_bookings_count || 0}/1 Daily Booking · ${studio.monthly_bookings_count || 0}/10 Monthly Quota
+            Free Plan · 0% Booking Commission · Unlimited Direct Bookings &amp; Calendar
           </div>
           <div style="font-weight:800; font-size:0.98rem; color:#0f172a; margin-top:2px;">
-            Unlock Full Studio Management OS with Pro (₹999/month)
+            Unlock Full Studio Management OS with Pro (₹1,499/mo)
           </div>
           <div style="font-size:0.76rem; color:#78350f; margin-top:2px;">
-            Your Free Plan includes your public showcase URL and 1-hour booking/day (max 10/month). Upgrade to <strong>Pro SaaS (₹999/mo)</strong> to unlock multi-date manual slot blocking, booking confirmations, GST invoicing, and unlimited multi-hour sessions.
+            Your Free Plan includes <strong>Unlimited Direct Bookings, Calendar, Check-In PIN &amp; Counter Pay — 0% booking commission</strong>. Upgrade to <strong>Pro SaaS (₹1,499/mo)</strong> to unlock Pending Payments Ledger, Quotations, GST Invoicing, CA-ready CSV exports &amp; EvoTrap file lock.
           </div>
         </div>
         <button class="btn btn-emerald" style="padding:9px 14px; font-size:0.8rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">
-          Upgrade to Pro (₹999/mo) →
+          Upgrade to Pro (₹1,499/mo) →
         </button>
       </div>
     `
@@ -4505,7 +4505,7 @@ function renderStudioOSPage() {
             <button
               type="button"
               class="slot-cell ${cls}"
-              title="${isFreeTier ? 'Upgrade to Pro (₹999/mo) to manually block/unblock walk-in slots' : `Tap to toggle block/open for ${APP_STATE.selected_date}`}"
+              title="Tap to toggle block/open for ${APP_STATE.selected_date}"
               onclick="studioToggleSlotBlock('${studio.id}', '${rm.id}', ${sl.hour})"
             >
               ${sl.display}
@@ -4701,14 +4701,14 @@ function renderStudioOSPage() {
         <h2 style="font-size:0.96rem; font-weight:700;">${t('studio_invoices_title', 'Studio GST Invoices')}</h2>
         ${
           isFreeTier
-            ? `<button class="btn btn-ghost" style="padding:5px 10px; font-size:0.72rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Pro Only (₹999/mo)</button>`
+            ? `<button class="btn btn-ghost" style="padding:5px 10px; font-size:0.72rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Pro Only (₹1,499/mo)</button>`
             : `<button class="btn btn-emerald" style="padding:5px 10px; font-size:0.72rem;" onclick="openCreateInvoiceModal()">+ New Invoice</button>`
         }
       </div>
       ${
         isFreeTier
           ? `<div style="padding:12px; border-radius:10px; background:var(--surface-2); font-size:0.78rem; color:var(--text-secondary);">
-              GST Invoicing and WhatsApp PDF billing are exclusive to <strong>Pro SaaS (₹999/mo)</strong> studios.
+              GST Invoicing and WhatsApp PDF billing are exclusive to <strong>Pro SaaS (₹1,499/mo)</strong> studios.
             </div>`
           : studioInvoices.length === 0
           ? `<p style="font-size:0.8rem; color:var(--text-secondary);">No invoices issued yet.</p>`
@@ -4779,7 +4779,7 @@ function renderStudioOSPage() {
           <h1 style="font-size:1.15rem; font-weight:800;">${escapeHtml(studio.name)}</h1>
           <span class="tag">${escapeHtml(studio.locality)}</span>
           <span class="tag">${escapeHtml(studio.partner_type === 'solo' ? 'Solo Technician' : 'Studio Facility')}</span>
-          <span class="tag" style="color:var(--rose);">★ ${studio.rating} (${studio.review_count})</span>
+          <span class="tag">${formatStudioRatingHtml(studio, false)}</span>
           ${
             CURRENT_USER?.staff_role === 'engineer'
               ? `<span class="tag" style="background:#e0e7ff; color:#3730a3; border-color:#c7d2fe; font-weight:800;">🎧 Sound Engineer Staff</span>`
@@ -4795,10 +4795,11 @@ function renderStudioOSPage() {
         <button class="btn btn-ghost" onclick="copyStudioShareUrl('${studio.slug}')">Share URL</button>
         <button class="btn btn-ghost" style="color:#047857; font-weight:700;" onclick="shareStudioOnWhatsApp('${studio.slug}')">📲 ${t('share_studio_wa', 'WhatsApp Share')}</button>
         <button class="btn btn-ghost" onclick="openStudioTaxProfileModal('${studio.id}')">Tax &amp; GST Profile</button>
+        ${CURRENT_USER?.staff_role === 'engineer' ? '' : `<button class="btn btn-emerald" style="background:linear-gradient(135deg,#0f172a,#334155); border-color:#334155;" onclick="openStudioProfileModal('${studio.id}')">Edit Profile &amp; Photos</button>`}
         <button class="btn btn-ghost" onclick="openSupportTicketModal()">Help / Support</button>
         ${
           isFreeTier
-            ? `<button class="btn btn-emerald" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">${CURRENT_USER?.staff_role === 'engineer' ? 'Upgrade Pro (Owner Only)' : 'Upgrade Pro (₹999/mo)'}</button>`
+            ? `<button class="btn btn-emerald" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">${CURRENT_USER?.staff_role === 'engineer' ? 'Upgrade Pro (Owner Only)' : 'Upgrade Pro (₹1,499/mo)'}</button>`
             : `<button class="btn btn-emerald" onclick="openCreateInvoiceModal()">+ GST Invoice</button>`
         }
         <button class="btn btn-danger-ghost" onclick="logoutToLoginScreen()">Sign Out</button>
@@ -4821,9 +4822,9 @@ function renderStudioOSPage() {
       </div>`
       }
       <div class="card-box">
-        <div style="font-size:0.7rem; color:var(--text-secondary);">Monthly Quota</div>
+        <div style="font-size:0.7rem; color:var(--text-secondary);">Bookings (This Month)</div>
         <div style="font-size:1.3rem; font-weight:800; margin-top:2px;">
-          ${studio.monthly_bookings_count || 0}${isFreeTier ? '/10' : ' (Pro)'}
+          ${studio.monthly_bookings_count || 0}${isFreeTier ? ' (Unlimited)' : ' (Pro)'}
         </div>
       </div>
       ${
@@ -4859,11 +4860,7 @@ function renderStudioOSPage() {
                   <h2 style="font-size:0.98rem; font-weight:700;">Multi-Date Slot Calendar & 1-Tap Blocker</h2>
                   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <button class="btn btn-emerald" style="padding:5px 10px; font-size:0.74rem; font-weight:800;" onclick="openDirectBookingModal('${studio.id}')">+ Add Direct Booking</button>
-                    ${
-                      isFreeTier
-                      ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#f59e0b;">🔒 Pro Tool (₹999/mo)</span>`
-                      : `<span class="pill-open" style="font-size:0.66rem;">Tap Any Hour to Block/Open</span>`
-                    }
+                    <span class="pill-open" style="font-size:0.66rem;">Tap Any Hour to Block/Open</span>
                   </div>
                 </div>
                 <p style="font-size:0.74rem; color:var(--text-secondary); margin-bottom:10px;">
@@ -5060,7 +5057,7 @@ function renderAdminOSPage() {
         <div>
           <h2 style="font-size:1.05rem; font-weight:800;">Studio Supply, Verification & SaaS Plan Matrix</h2>
           <p style="font-size:0.76rem; color:var(--text-secondary);">
-            Manage studio verification badges, switch between Free Plan (1-hr/day, 10/mo) and Pro SaaS (₹1,499/mo), or onboard new studios.
+            Manage studio verification badges, switch between Free Plan (Unlimited Direct Bookings) and Pro SaaS (₹1,499/mo), or onboard new studios.
           </p>
         </div>
         <button class="btn btn-emerald" onclick="openOnboardStudioModal()">+ Onboard New Studio</button>
@@ -5071,11 +5068,11 @@ function renderAdminOSPage() {
           (st) => `
           <div class="row-item">
             <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:0;">
-              <img src="${escapeHtml(st.cover_photo)}" style="width:56px; height:42px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />
+              ${st.cover_photo ? `<img src="${escapeHtml(st.cover_photo)}" style="width:56px; height:42px; border-radius:8px; object-fit:cover; border:1px solid var(--border);" />` : `<div style="width:56px; height:42px; border-radius:8px; border:1px solid var(--border); background:var(--surface-2); display:flex; align-items:center; justify-content:center; font-size:0.62rem; font-weight:700; color:var(--text-secondary);">No img</div>`}
               <div>
                 <div style="font-weight:800; font-size:0.9rem;">
                   ${escapeHtml(st.name)} (${escapeHtml(st.locality)})
-                  <span style="color:var(--rose); font-size:0.78rem; margin-left:6px;">★ ${st.rating} (${st.review_count})</span>
+                  <span style="font-size:0.78rem; margin-left:6px;">${formatStudioRatingHtml(st, false)}</span>
                 </div>
                 <div style="font-size:0.74rem; color:var(--text-secondary);">
                   Phone: <strong>${escapeHtml(st.contact_phone)}</strong> · URL: evostudio.in/s/${escapeHtml(st.slug)} · ${st.rooms.length} Suites
@@ -5084,7 +5081,7 @@ function renderAdminOSPage() {
                   ${
                     st.subscription_tier === 'pro_saas'
                       ? '<span style="color:var(--brand); font-weight:700;">Pro SaaS (₹1,499/mo) · All Studio Management Tools Active · Unlimited Bookings</span>'
-                      : `<span style="color:#92400e; font-weight:700;">Free Plan · Daily: ${st.daily_bookings_count || 0}/1 · Monthly: ${st.monthly_bookings_count || 0}/10 · Studio OS Locked</span>`
+                      : `<span style="color:#92400e; font-weight:700;">Free Plan · Unlimited Direct Bookings &amp; Calendar · 0% Commission</span>`
                   }
                 </div>
               </div>
@@ -5861,7 +5858,7 @@ async function studioToggleSlotBlock(studioId, roomId, hour) {
         : `Slot ${hour}:00 re-opened on ${APP_STATE.selected_date}`
     );
   } catch (e) {
-    showToast(e.message || 'Upgrade to Pro (₹999/mo) to unlock manual slot blocking');
+    showToast(e.message || 'Upgrade to Pro (₹1,499/mo) to unlock manual slot blocking');
   }
 }
 
@@ -5881,14 +5878,14 @@ async function updateBookingStatus(bookingId, status) {
       showToast('Slots released back to open');
     }
   } catch (e) {
-    showToast(e.message || 'Upgrade to Pro (₹999/mo) to manage booking statuses');
+    showToast(e.message || 'Upgrade to Pro (₹1,499/mo) to manage booking statuses');
   }
 }
 
 function openCreateInvoiceModal(preselectBookingId) {
   const studio = APP_STATE.studios.find((s) => s.id === ACTIVE_STUDIO_ID) || APP_STATE.studios[0];
   if (studio && studio.subscription_tier === 'free') {
-    showToast('GST Invoicing is a Pro Studio OS tool. Upgrade to Pro (₹999/mo) to issue invoices.');
+    showToast('GST Invoicing is a Pro Studio OS tool. Upgrade to Pro (₹1,499/mo) to issue invoices.');
     return;
   }
   const studioBookings = APP_STATE.bookings.filter((b) => b.studio_id === studio.id);
@@ -5940,7 +5937,7 @@ async function submitStudioInvoice() {
     renderAll();
     showToast(`Invoice ${data.created_invoice_number} created (10% token deducted)`);
   } catch (e) {
-    alert(e.message || 'Upgrade to Pro (₹999/mo) to create GST invoices');
+    alert(e.message || 'Upgrade to Pro (₹1,499/mo) to create GST invoices');
   }
 }
 
@@ -5954,7 +5951,7 @@ async function markInvoicePaid(invoiceId) {
     renderAll();
     showToast(`Invoice marked Paid — credited +${data.points_just_awarded} EvoPoints to creator`);
   } catch (e) {
-    showToast(e.message || 'Upgrade to Pro (₹999/mo) to manage invoices');
+    showToast(e.message || 'Upgrade to Pro (₹1,499/mo) to manage invoices');
   }
 }
 
@@ -6429,7 +6426,7 @@ async function promptAddStudioPhoto(studioId) {
     renderAll();
     showToast('Studio cover & gallery photo updated');
   } catch (e) {
-    showToast(e.message || 'Upgrade to Pro (₹999/mo) to update gallery photos');
+    showToast(e.message || 'Upgrade to Pro (₹1,499/mo) to update gallery photos');
   }
 }
 
@@ -7973,6 +7970,395 @@ function renderStudioPlanBillingSection(studio) {
           </div>
         </div>
       </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// PROMPT #54: RATING "NEW" BADGE, NEUTRAL PHOTO PLACEHOLDERS & EDIT PROFILE MODAL
+// ============================================================================
+function formatStudioRatingHtml(st, verbose = false) {
+  const count = Number(st?.review_count || 0);
+  if (count === 0) {
+    return `<span style="display:inline-flex; align-items:center; background:rgba(245,158,11,0.14); color:#b45309; border:1px solid rgba(245,158,11,0.35); border-radius:999px; padding:1px 7px; font-size:0.68rem; font-weight:800; letter-spacing:0.02em;">New</span>`;
+  }
+  const r = Number(st?.rating || 0).toFixed(1).replace(/\.0$/, '');
+  return `<strong style="color:var(--rose);">★</strong> <strong>${r}</strong> (${count}${verbose ? ' reviews' : ''})`;
+}
+
+function renderStudioPlaceholderHtml(name, label = 'Photos coming soon', styleAttr = 'width:100%; height:100%;') {
+  const initial = escapeHtml((name || 'S').trim().charAt(0).toUpperCase() || 'S');
+  return `
+    <div style="${styleAttr} min-height:108px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; background:linear-gradient(135deg, rgba(15,23,42,0.06) 0%, rgba(234,88,12,0.09) 52%, rgba(15,23,42,0.05) 100%); border:1px solid var(--border); color:var(--text-secondary); text-align:center; padding:12px; box-sizing:border-box;">
+      <div style="width:40px; height:40px; border-radius:12px; background:rgba(255,255,255,0.82); backdrop-filter:blur(8px); border:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:1.05rem; color:var(--text);">${initial}</div>
+      <div style="font-size:0.74rem; font-weight:700; color:var(--text);">${escapeHtml(label)}</div>
+      <div style="font-size:0.66rem; color:var(--text-secondary);">${escapeHtml(name || 'Studio Facility')}</div>
+    </div>
+  `;
+}
+
+let PROFILE_MODAL_STATE = {
+  studioId: null,
+  tab: 'profile',
+  coverPhoto: '',
+  gallery: [],
+  rooms: [],
+  removeRoomIds: [],
+  form: {},
+};
+
+function openStudioProfileModal(studioId, tab = 'profile') {
+  const st = (APP_STATE.studios || []).find((s) => s.id === studioId) || (APP_STATE.studios || [])[0];
+  if (!st) return;
+  PROFILE_MODAL_STATE = {
+    studioId: st.id,
+    tab,
+    coverPhoto: st.cover_photo || '',
+    gallery: Array.isArray(st.gallery) ? [...st.gallery] : [],
+    removeRoomIds: [],
+    rooms: (st.rooms || []).map((rm) => ({
+      id: rm.id,
+      name: rm.name || 'Studio Suite',
+      category: rm.category || 'Dubbing',
+      capacity: rm.capacity || 6,
+      hourly_rate: rm.hourly_rate || 0,
+      half_day_rate: rm.half_day_rate || (rm.hourly_rate || 0) * 4,
+      full_day_rate: rm.full_day_rate || (rm.hourly_rate || 0) * 8,
+      overnight_rate: rm.overnight_rate || (rm.hourly_rate || 0) * 9,
+      description: rm.description || '',
+    })),
+    form: {
+      name: st.name || '',
+      locality: st.locality || '',
+      address: st.address || '',
+      tagline: st.tagline || '',
+      description: st.description || '',
+      equipment: Array.isArray(st.equipment) ? st.equipment.join(', ') : '',
+      open_hour: st.open_hour ?? 9,
+      close_hour: st.close_hour ?? 21,
+    },
+  };
+  renderStudioProfileModal();
+  const el = document.getElementById('studioProfileModal');
+  if (el) el.classList.add('open');
+}
+
+function syncStudioProfileDraftFromDom() {
+  const f = PROFILE_MODAL_STATE.form;
+  const map = {
+    epName: 'name',
+    epLocality: 'locality',
+    epAddress: 'address',
+    epTagline: 'tagline',
+    epDescription: 'description',
+    epEquipment: 'equipment',
+    epOpenHour: 'open_hour',
+    epCloseHour: 'close_hour',
+  };
+  Object.entries(map).forEach(([domId, key]) => {
+    const el = document.getElementById(domId);
+    if (el) f[key] = el.value;
+  });
+  PROFILE_MODAL_STATE.rooms.forEach((rm, idx) => {
+    const nm = document.getElementById(`epRmName_${idx}`);
+    const cat = document.getElementById(`epRmCat_${idx}`);
+    const cap = document.getElementById(`epRmCap_${idx}`);
+    const hr = document.getElementById(`epRmHr_${idx}`);
+    const h4 = document.getElementById(`epRm4h_${idx}`);
+    const h8 = document.getElementById(`epRm8h_${idx}`);
+    const ov = document.getElementById(`epRmOv_${idx}`);
+    const ds = document.getElementById(`epRmDesc_${idx}`);
+    if (nm) rm.name = nm.value;
+    if (cat) rm.category = cat.value;
+    if (cap) rm.capacity = Number(cap.value || 6);
+    if (hr) rm.hourly_rate = Number(hr.value || 0);
+    if (h4) rm.half_day_rate = Number(h4.value || 0);
+    if (h8) rm.full_day_rate = Number(h8.value || 0);
+    if (ov) rm.overnight_rate = Number(ov.value || 0);
+    if (ds) rm.description = ds.value;
+  });
+}
+
+function switchStudioProfileTab(tab) {
+  syncStudioProfileDraftFromDom();
+  PROFILE_MODAL_STATE.tab = tab;
+  renderStudioProfileModal();
+}
+
+function addStudioProfileRoomRow() {
+  syncStudioProfileDraftFromDom();
+  PROFILE_MODAL_STATE.rooms.push({
+    id: '',
+    name: `Suite ${PROFILE_MODAL_STATE.rooms.length + 1}`,
+    category: 'Dubbing',
+    capacity: 6,
+    hourly_rate: 1500,
+    half_day_rate: 6000,
+    full_day_rate: 12000,
+    overnight_rate: 13500,
+    description: '',
+  });
+  renderStudioProfileModal();
+}
+
+function removeStudioProfileRoomRow(idx) {
+  syncStudioProfileDraftFromDom();
+  const rm = PROFILE_MODAL_STATE.rooms[idx];
+  if (rm && rm.id) PROFILE_MODAL_STATE.removeRoomIds.push(rm.id);
+  PROFILE_MODAL_STATE.rooms.splice(idx, 1);
+  renderStudioProfileModal();
+}
+
+function setStudioCoverPhoto(url) {
+  syncStudioProfileDraftFromDom();
+  PROFILE_MODAL_STATE.coverPhoto = url;
+  if (url && !PROFILE_MODAL_STATE.gallery.includes(url)) {
+    PROFILE_MODAL_STATE.gallery.unshift(url);
+  }
+  renderStudioProfileModal();
+}
+
+function removeStudioGalleryPhoto(url) {
+  syncStudioProfileDraftFromDom();
+  PROFILE_MODAL_STATE.gallery = PROFILE_MODAL_STATE.gallery.filter((u) => u !== url);
+  if (PROFILE_MODAL_STATE.coverPhoto === url) {
+    PROFILE_MODAL_STATE.coverPhoto = PROFILE_MODAL_STATE.gallery[0] || '';
+  }
+  renderStudioProfileModal();
+}
+
+async function uploadStudioProfilePhoto(inputEl, isCover = false) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  syncStudioProfileDraftFromDom();
+  const studioId = PROFILE_MODAL_STATE.studioId;
+  const formData = new FormData();
+  formData.append('studio_id', studioId);
+  formData.append('is_cover', isCover ? '1' : '0');
+  formData.append('selected_date', APP_STATE.selected_date || '');
+  formData.append('photo', file, file.name);
+  try {
+    showToast(isCover ? 'Uploading cover photo...' : 'Uploading gallery photo...');
+    const headers = {};
+    if (AUTH_TOKEN) headers['Authorization'] = `Bearer ${AUTH_TOKEN}`;
+    const res = await fetch('/api/studios/upload-photo', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    APP_STATE = data;
+    const uploadedUrl = data.uploaded_photo_url;
+    if (uploadedUrl) {
+      if (isCover) {
+        PROFILE_MODAL_STATE.coverPhoto = uploadedUrl;
+        if (!PROFILE_MODAL_STATE.gallery.includes(uploadedUrl)) {
+          PROFILE_MODAL_STATE.gallery.unshift(uploadedUrl);
+        }
+      } else {
+        PROFILE_MODAL_STATE.gallery.push(uploadedUrl);
+        if (!PROFILE_MODAL_STATE.coverPhoto) PROFILE_MODAL_STATE.coverPhoto = uploadedUrl;
+      }
+    }
+    renderAll();
+    renderStudioProfileModal();
+    showToast(isCover ? 'Cover photo uploaded!' : 'Gallery photo uploaded!');
+  } catch (e) {
+    showToast(e.message || 'Could not upload photo');
+  } finally {
+    if (inputEl) inputEl.value = '';
+  }
+}
+
+async function submitStudioProfile() {
+  syncStudioProfileDraftFromDom();
+  const f = PROFILE_MODAL_STATE.form;
+  try {
+    const res = await apiCall('/api/studios/update-profile', {
+      studio_id: PROFILE_MODAL_STATE.studioId,
+      name: f.name,
+      locality: f.locality,
+      address: f.address,
+      tagline: f.tagline,
+      description: f.description,
+      equipment: f.equipment,
+      open_hour: Number(f.open_hour ?? 9),
+      close_hour: Number(f.close_hour ?? 21),
+      cover_photo: PROFILE_MODAL_STATE.coverPhoto,
+      gallery: PROFILE_MODAL_STATE.gallery,
+      rooms: PROFILE_MODAL_STATE.rooms,
+      remove_room_ids: PROFILE_MODAL_STATE.removeRoomIds,
+      selected_date: APP_STATE.selected_date,
+    });
+    APP_STATE = res.state || res;
+    closeModal('studioProfileModal');
+    renderAll();
+    showToast('Studio profile, photos & rooms saved!');
+  } catch (e) {
+    showToast(e.message || 'Failed to save studio profile');
+  }
+}
+
+function renderStudioProfileModal() {
+  const body = document.getElementById('studioProfileModalBody');
+  if (!body) return;
+  const { tab, form, coverPhoto, gallery, rooms } = PROFILE_MODAL_STATE;
+
+  const tabsHtml = `
+    <div style="display:flex; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--border); padding-bottom:10px; flex-wrap:wrap;">
+      <button type="button" class="btn ${tab === 'profile' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 12px; font-size:0.78rem;" onclick="switchStudioProfileTab('profile')">Profile &amp; Address</button>
+      <button type="button" class="btn ${tab === 'photos' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 12px; font-size:0.78rem;" onclick="switchStudioProfileTab('photos')">Studio Photos (${gallery.length})</button>
+      <button type="button" class="btn ${tab === 'rooms' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 12px; font-size:0.78rem;" onclick="switchStudioProfileTab('rooms')">Rooms &amp; Rates (${rooms.length})</button>
+    </div>
+  `;
+
+  let contentHtml = '';
+  if (tab === 'profile') {
+    contentHtml = `
+      <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div class="form-row">
+          <label>Studio Name</label>
+          <input type="text" id="epName" class="field" value="${escapeHtml(form.name)}" />
+        </div>
+        <div class="form-row">
+          <label>Locality / Area</label>
+          <input type="text" id="epLocality" class="field" value="${escapeHtml(form.locality)}" placeholder="e.g., Kodambakkam" />
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Full Street Address</label>
+        <input type="text" id="epAddress" class="field" value="${escapeHtml(form.address)}" placeholder="Door No., Street Name, Landmark, Chennai - 600024" />
+      </div>
+      <div class="form-row">
+        <label>Tagline</label>
+        <input type="text" id="epTagline" class="field" value="${escapeHtml(form.tagline)}" placeholder="e.g., Boutique Dubbing, ADR & Sound Design Suite" />
+      </div>
+      <div class="form-row">
+        <label>Description</label>
+        <textarea id="epDescription" class="field" rows="3" style="resize:vertical;" placeholder="Describe your acoustic rooms, console, and session workflow...">${escapeHtml(form.description)}</textarea>
+      </div>
+      <div class="form-row">
+        <label>Amenities / Installed Hardware (comma-separated)</label>
+        <input type="text" id="epEquipment" class="field" value="${escapeHtml(form.equipment)}" placeholder="Neumann U87 Ai, Pro Tools HDX, Acoustic Vocal Booth, Client Lounge" />
+      </div>
+      <div class="modal-form-grid-2" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div class="form-row">
+          <label>Open Hour (24h)</label>
+          <input type="number" id="epOpenHour" class="field" min="0" max="23" value="${escapeHtml(String(form.open_hour ?? 9))}" />
+        </div>
+        <div class="form-row">
+          <label>Close Hour (24h)</label>
+          <input type="number" id="epCloseHour" class="field" min="1" max="24" value="${escapeHtml(String(form.close_hour ?? 21))}" />
+        </div>
+      </div>
+    `;
+  } else if (tab === 'photos') {
+    contentHtml = `
+      <div style="margin-bottom:14px; padding:12px; border-radius:12px; background:var(--surface-2); border:1px solid var(--border);">
+        <div style="font-size:0.78rem; font-weight:800; margin-bottom:6px;">Cover Photo</div>
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div style="width:160px; height:96px; border-radius:10px; overflow:hidden; border:1px solid var(--border); flex-shrink:0;">
+            ${coverPhoto ? `<img src="${escapeHtml(coverPhoto)}" style="width:100%; height:100%; object-fit:cover;" />` : renderStudioPlaceholderHtml(form.name, 'No cover photo', 'width:100%; height:100%;')}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <label class="btn btn-emerald" style="cursor:pointer; font-size:0.76rem; padding:7px 12px;">
+              Upload Cover Photo
+              <input type="file" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadStudioProfilePhoto(this, true)" />
+            </label>
+            ${coverPhoto ? `<button type="button" class="btn btn-danger-ghost" style="font-size:0.72rem; padding:4px 10px;" onclick="removeStudioGalleryPhoto('${escapeHtml(coverPhoto)}')">Remove Cover</button>` : ''}
+            <span style="font-size:0.68rem; color:var(--text-secondary);">JPG, PNG, or WebP · max 5 MB</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+        <div style="font-size:0.78rem; font-weight:800;">Gallery Photos (${gallery.length})</div>
+        <label class="btn btn-ghost" style="cursor:pointer; font-size:0.74rem; padding:6px 10px;">
+          + Upload Gallery Photo
+          <input type="file" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="uploadStudioProfilePhoto(this, false)" />
+        </label>
+      </div>
+
+      ${
+        gallery.length === 0
+          ? `<div style="padding:18px; border-radius:12px; border:1px dashed var(--border); text-align:center; font-size:0.78rem; color:var(--text-secondary);">No studio photos uploaded yet. Upload your real room photos to build trust with filmmakers.</div>`
+          : `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">
+              ${gallery
+                .map(
+                  (url) => `
+                  <div style="border:1px solid ${url === coverPhoto ? 'var(--brand)' : 'var(--border)'}; border-radius:10px; overflow:hidden; background:#fff;">
+                    <img src="${escapeHtml(url)}" style="width:100%; height:90px; object-fit:cover; display:block;" />
+                    <div style="padding:6px; display:flex; gap:4px; justify-content:space-between;">
+                      ${url === coverPhoto ? `<span style="font-size:0.65rem; font-weight:800; color:var(--brand);">★ Cover</span>` : `<button type="button" class="btn btn-ghost" style="padding:2px 6px; font-size:0.64rem;" onclick="setStudioCoverPhoto('${escapeHtml(url)}')">Set Cover</button>`}
+                      <button type="button" class="btn btn-danger-ghost" style="padding:2px 6px; font-size:0.64rem;" onclick="removeStudioGalleryPhoto('${escapeHtml(url)}')">Remove</button>
+                    </div>
+                  </div>
+                `
+                )
+                .join('')}
+            </div>`
+      }
+    `;
+  } else {
+    contentHtml = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="font-size:0.76rem; color:var(--text-secondary);">Edit suite names, rates (Hourly / 4h / 8h / Overnight), and add more rooms.</div>
+        <button type="button" class="btn btn-emerald" style="padding:6px 10px; font-size:0.74rem;" onclick="addStudioProfileRoomRow()">+ Add Room</button>
+      </div>
+      <div style="max-height:360px; overflow-y:auto; display:flex; flex-direction:column; gap:10px;">
+        ${rooms
+          .map(
+            (rm, idx) => `
+            <div style="padding:12px; border-radius:12px; border:1px solid var(--border); background:var(--surface-2);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                <input type="text" id="epRmName_${idx}" class="field" value="${escapeHtml(rm.name)}" placeholder="Room Name" style="font-weight:700;" />
+                <button type="button" class="btn btn-danger-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="removeStudioProfileRoomRow(${idx})">Remove</button>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                <div>
+                  <label style="font-size:0.68rem; color:var(--text-secondary);">Category</label>
+                  <input type="text" id="epRmCat_${idx}" class="field" value="${escapeHtml(rm.category)}" />
+                </div>
+                <div>
+                  <label style="font-size:0.68rem; color:var(--text-secondary);">Capacity (people)</label>
+                  <input type="number" id="epRmCap_${idx}" class="field" min="1" value="${escapeHtml(String(rm.capacity || 6))}" />
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-bottom:8px;">
+                <div>
+                  <label style="font-size:0.66rem; color:var(--text-secondary);">Hourly (₹)</label>
+                  <input type="number" id="epRmHr_${idx}" class="field" min="0" value="${escapeHtml(String(rm.hourly_rate || 0))}" />
+                </div>
+                <div>
+                  <label style="font-size:0.66rem; color:var(--text-secondary);">4h Shift (₹)</label>
+                  <input type="number" id="epRm4h_${idx}" class="field" min="0" value="${escapeHtml(String(rm.half_day_rate || 0))}" />
+                </div>
+                <div>
+                  <label style="font-size:0.66rem; color:var(--text-secondary);">8h Shift (₹)</label>
+                  <input type="number" id="epRm8h_${idx}" class="field" min="0" value="${escapeHtml(String(rm.full_day_rate || 0))}" />
+                </div>
+                <div>
+                  <label style="font-size:0.66rem; color:var(--text-secondary);">Overnight (₹)</label>
+                  <input type="number" id="epRmOv_${idx}" class="field" min="0" value="${escapeHtml(String(rm.overnight_rate || 0))}" />
+                </div>
+              </div>
+              <input type="text" id="epRmDesc_${idx}" class="field" value="${escapeHtml(rm.description || '')}" placeholder="Room description (optional)" />
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  body.innerHTML = `
+    ${tabsHtml}
+    ${contentHtml}
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
+      <button type="button" class="btn btn-ghost" onclick="closeModal('studioProfileModal')">Cancel</button>
+      <button type="button" class="btn btn-emerald" onclick="submitStudioProfile()">Save Studio Profile</button>
     </div>
   `;
 }

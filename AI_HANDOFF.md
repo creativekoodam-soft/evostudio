@@ -169,13 +169,21 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 
 ## 6. Current Status & Pending Backlog
 
-- **Latest Verified Commit (before this doc):** `831b671` — *Fix studio onboarding schema, structured bank fields, and 6-digit PIN*
-- **Current Web Asset Versions:** `app.js?v=55`, `styles.css?v=41`
+- **Latest Verified Commit (before this doc):** `088a4a8` — *Add universal AI_HANDOFF.md project briefing and recovery doc*
+- **Current Web Asset Versions:** `app.js?v=56`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
 
-### Pending Next Tasks (starting at Prompt #54)
-1. **Prompt #54 — Creative Koodam Onboarding & Profile Fixes:** Verify and polish real-world studio onboarding and profile editing flow (using Creative Koodam as the test studio account).
-2. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
+### Completed in Prompt #54 (Creative Koodam Onboarding & Profile Fixes)
+- Removed fake signup defaults in `handle_auth_register` & `handle_claim_or_create_studio`: empty `cover_photo`/`gallery_json` (`""` / `"[]"`), `rating = 0.0`, `review_count = 0`, empty `address` (no fake `"No. 1, Main Road"`).
+- Added `POST /api/studios/update-profile` & `POST /api/studios/rooms/upsert` (Owner/Admin only; `403` for Engineers/Creators/cross-studio) and `studio_rooms.description` migration.
+- Added `multipart/form-data` + `is_cover` support to `POST /api/studios/upload-photo` (keeping base64 JSON Flutter compatibility intact).
+- Added **Edit Profile & Photos** Emberglass modal in Web Studio Partner OS (`Profile & Address`, `Studio Photos`, `Rooms & Rates`), sleek neutral placeholder banners for photo-less studios, and **`New`** rating badge when `review_count === 0`.
+- Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
+- Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
+
+### Pending Next Tasks (starting at Prompt #55)
+1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
+2. **Mobile `New` Badge & Photo Placeholder Sync:** Update Flutter cards in `evostudio_mobile` to render `New` when `review_count == 0` and clean placeholder when `cover_photo` is empty.
 3. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 4. **Post-Launch Infrastructure & Integrations:**
    - SMS OTP provider integration (replace/augment PIN-only auth)
