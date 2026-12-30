@@ -89,6 +89,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_studio_team_toggle_owner_engineer(payload)
     elif endpoint == "/api/admin/studios/set-plan":
         h.handle_admin_set_plan(payload)
+    elif endpoint == "/api/admin/studios/set-cashfree-vendor":
+        h.handle_admin_set_cashfree_vendor(payload)
+    elif endpoint == "/api/admin/studios/sync-cashfree-vendor":
+        h.handle_admin_sync_cashfree_vendor(payload)
     elif endpoint == "/api/evotrap/register-lock":
         h.handle_evotrap_register_lock(payload)
     elif endpoint == "/api/public/create-pay-order":
@@ -2870,6 +2874,156 @@ def run_tests():
     )
     assert legacy_login["ok"] is True
     print("ALL STUDIO ONBOARDING (STRUCTURED BANK, UPI, 6-DIGIT PIN & LEGACY 4-DIGIT LOGIN) TESTS PASSED!")
+
+    # =========================================================================
+    # CASHFREE EASY SPLIT (cashfree_vendor_id + order_splits) TESTS
+    # =========================================================================
+    es_admin_token = api_post(
+        "/api/auth/login",
+        {"phone": "9840000000", "pin": "9999", "expected_role": "admin"},
+        expect_status=200,
+    )["token"]
+    es_creator_token = legacy_login["token"]
+    es_stu1_token = stu1_owner_token
+
+    # 1. RBAC: unauth -> 401, creator & studio owner -> 403
+    api_post(
+        "/api/admin/studios/set-cashfree-vendor",
+        {"studio_id": "stu-1", "cashfree_vendor_id": "cf_vnd_x", "cashfree_vendor_status": "active"},
+        expect_status=401,
+    )
+    api_post(
+        "/api/admin/studios/set-cashfree-vendor",
+        {"studio_id": "stu-1", "cashfree_vendor_id": "cf_vnd_x", "cashfree_vendor_status": "active"},
+        token=es_creator_token,
+        expect_status=403,
+    )
+    api_post(
+        "/api/admin/studios/set-cashfree-vendor",
+        {"studio_id": "stu-1", "cashfree_vendor_id": "cf_vnd_x", "cashfree_vendor_status": "active"},
+        token=es_stu1_token,
+        expect_status=403,
+    )
+
+    # 2. Admin links active vendor on stu-1
+    link_res = api_post(
+        "/api/admin/studios/set-cashfree-vendor",
+        {"studio_id": "stu-1", "cashfree_vendor_id": "cf_vnd_stu1_test", "cashfree_vendor_status": "active"},
+        token=es_admin_token,
+        expect_status=200,
+    )
+    assert link_res["ok"] is True
+    assert link_res["cashfree_vendor_id"] == "cf_vnd_stu1_test"
+    assert link_res["cashfree_vendor_status"] == "active"
+
+    # 3. Verify privacy: Creators & public state NEVER see cashfree_vendor_id or bank_account_number
+    pub_state = server.build_state_payload(current_user=None)
+    pub_stu1 = next(s for s in pub_state["studios"] if s["id"] == "stu-1")
+    assert "cashfree_vendor_id" not in pub_stu1
+    assert "cashfree_vendor_status" not in pub_stu1
+    assert "bank_account_number" not in pub_stu1
+
+    creator_state = api_get_state(token=es_creator_token)
+    creator_stu1 = next(s for s in creator_state["studios"] if s["id"] == "stu-1")
+    assert "cashfree_vendor_id" not in creator_stu1
+    assert "cashfree_vendor_status" not in creator_stu1
+    assert "bank_account_number" not in creator_stu1
+
+    stu_state = api_get_state(token=es_stu1_token)
+    stu_stu1 = next(s for s in stu_state["studios"] if s["id"] == "stu-1")
+    assert stu_stu1.get("cashfree_vendor_status") == "active"
+    assert "cashfree_vendor_id" not in stu_stu1
+
+    adm_state = api_get_state(token=es_admin_token)
+    adm_stu1 = next(s for s in adm_state["studios"] if s["id"] == "stu-1")
+    assert adm_stu1.get("cashfree_vendor_id") == "cf_vnd_stu1_test"
+    assert adm_stu1.get("cashfree_vendor_status") == "active"
+
+    # 4. Verify mocked Cashfree order payload includes order_splits when active, omits when not_linked
+    os.environ["CASHFREE_APP_ID"] = "cf_test_app_id"
+    os.environ["CASHFREE_SECRET_KEY"] = "cf_test_secret_key"
+    os.environ["CASHFREE_ENV"] = "sandbox"
+
+    es_cf_orders = []
+
+    def fake_es_cf_api(method, path, body=None):
+        es_cf_orders.append((method, path, body))
+        if method == "POST" and path == "/orders":
+            return {
+                "cf_order_id": f"cf_es_{len(es_cf_orders)}",
+                "order_id": body["order_id"],
+                "payment_session_id": f"sess_es_{len(es_cf_orders)}",
+                "order_status": "ACTIVE",
+            }
+        raise AssertionError(f"Unexpected Easy Split Cashfree call: {method} {path}")
+
+    es_date = (datetime.now() + timedelta(days=40)).strftime("%Y-%m-%d")
+    es_stu1_room_id = creator_stu1["rooms"][0]["id"]
+    es_cart_payload = {
+        "purpose": "token",
+        "creator_name": "Vignesh",
+        "creator_phone": "9840122334",
+        "creator_project": "Easy Split Test",
+        "selected_date": es_date,
+        "items": [
+            {
+                "studio_id": "stu-1",
+                "room_id": es_stu1_room_id,
+                "slot_date": es_date,
+                "slot_hours": [10, 11],
+                "booking_mode": "hourly",
+            }
+        ],
+    }
+
+    with patch.object(server, "cashfree_api_request", side_effect=fake_es_cf_api):
+        # Active vendor -> order_splits MUST be attached with percentage 100
+        api_post("/api/payments/create-order", es_cart_payload, token=es_creator_token, expect_status=200)
+        assert len(es_cf_orders) == 1
+        assert es_cf_orders[0][2].get("order_splits") == [
+            {"vendor_id": "cf_vnd_stu1_test", "percentage": 100}
+        ]
+
+        # Also check public pay link order creation with active vendor
+        es_bk_id = "bk-es-pub-1"
+        conn_es = server.get_db()
+        conn_es.execute(
+            """
+            INSERT OR REPLACE INTO bookings (
+                id, booking_code, studio_id, room_id, room_name, creator_name, creator_phone,
+                creator_project, booking_date, slot_hours_json, booking_type,
+                estimated_amount, token_amount, discount_amount, advance_paid,
+                status, payment_status, created_at
+            ) VALUES (?, 'EVO-ES1', 'stu-1', ?, 'Dolby Suite', 'Vignesh', '9840122334',
+                'Easy Split Pub', ?, '[14,15]', 'hourly', 5000, 0, 0, 0, 'confirmed', 'unpaid', '2026-12-30 10:00')
+            """,
+            (es_bk_id, es_stu1_room_id, es_date),
+        )
+        conn_es.commit()
+        conn_es.close()
+        es_pub_tok = server.generate_pay_link_token(es_bk_id, "stu-1")
+        api_post("/api/public/create-pay-order", {"token": es_pub_tok}, expect_status=200)
+        assert len(es_cf_orders) == 2
+        assert es_cf_orders[1][2].get("order_splits") == [
+            {"vendor_id": "cf_vnd_stu1_test", "percentage": 100}
+        ]
+
+        # Unlink vendor -> order_splits MUST be omitted
+        api_post(
+            "/api/admin/studios/set-cashfree-vendor",
+            {"studio_id": "stu-1", "cashfree_vendor_id": "", "cashfree_vendor_status": "not_linked"},
+            token=es_admin_token,
+            expect_status=200,
+        )
+        api_post("/api/payments/create-order", es_cart_payload, token=es_creator_token, expect_status=200)
+        assert len(es_cf_orders) == 3
+        assert "order_splits" not in es_cf_orders[2][2]
+
+        api_post("/api/public/create-pay-order", {"token": es_pub_tok}, expect_status=200)
+        assert len(es_cf_orders) == 4
+        assert "order_splits" not in es_cf_orders[3][2]
+
+    print("ALL CASHFREE EASY SPLIT (order_splits, RBAC & PRIVACY) TESTS PASSED!")
 
     for k, v in saved_env.items():
         if v is None:

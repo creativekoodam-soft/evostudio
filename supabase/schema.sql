@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS studios (
   partner_type TEXT NOT NULL DEFAULT 'studio',
   upi_id TEXT NOT NULL DEFAULT '',
   allow_remote_sessions INTEGER NOT NULL DEFAULT 0,
+  cashfree_vendor_id TEXT NOT NULL DEFAULT '',
+  cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked' CHECK (cashfree_vendor_status IN ('not_linked', 'pending', 'active')),
   owner_id TEXT
 );
 

@@ -132,7 +132,7 @@ gh auth switch --user creativekoodam-soft && git push
 - **Typography:** `Inter` (UI/sans) + `JetBrains Mono` (numbers, KPIs, prices, codes with `tabular-nums`). Both bundled as variable fonts in Flutter (`assets/fonts/`).
 - **i18n (EN / தமிழ்):** Bilingual dictionary in `public/app.js` (`toggleLanguage()`, `headerLangToggleBtn`) and `evostudio_mobile/lib/localization/i18n.dart`.
 - **Cache Busting:** Bump query versions in `public/index.html` whenever changing JS/CSS:
-  - Currently: `styles.css?v=41`, `app.js?v=55`.
+  - Currently: `styles.css?v=41`, `app.js?v=58`.
 - **Auth PIN Policy:** **6-digit PIN** required for new signup/registration/reset; **4–6 digit PIN** accepted on login for backwards compatibility.
 
 ---
@@ -170,8 +170,20 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 ## 6. Current Status & Pending Backlog
 
 - **Latest Verified Commit (before this doc):** `e51dba9` — *Remove fake signup defaults, add Edit Profile & Photos modal, unify ₹1,499/mo copy (app.js?v=56)*
-- **Current Web Asset Versions:** `app.js?v=57`, `styles.css?v=41`
+- **Current Web Asset Versions:** `app.js?v=58`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Completed in Prompt #56 (Cashfree Easy Split Vendor Onboarding & `order_splits`)
+- Added idempotent `studios` columns in `server.py` (SQLite + PostgreSQL migrations & CREATE TABLE) and `supabase/schema.sql`: `cashfree_vendor_id TEXT NOT NULL DEFAULT ''` and `cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked'` (`'not_linked'` | `'pending'` | `'active'`).
+- Added Founder Admin endpoints:
+  - `POST /api/admin/studios/set-cashfree-vendor` (links/updates/unlinks a studio's `cashfree_vendor_id` & `cashfree_vendor_status`; `401` unauth, `403` non-admin).
+  - `POST /api/admin/studios/sync-cashfree-vendor` (calls Cashfree `POST /easy-split/vendors` using studio bank holder, account number, IFSC / UPI, email, and phone when Easy Split credentials are configured).
+- Hardened `build_state_payload` so Creators and public marketplace payloads **never** receive `cashfree_vendor_id`, `cashfree_vendor_status`, `bank_account_number`, `bank_ifsc`, `bank_holder_name`, or `bank_name` (Studio owners see only `cashfree_vendor_status`; Founder Admin sees both `cashfree_vendor_id` and `cashfree_vendor_status`).
+- Added `build_cashfree_order_splits(...)` and attached `"order_splits": [{"vendor_id": ..., "percentage": 100}]` (or per-vendor `amount` for multi-studio carts) in `handle_payments_create_order` and `handle_public_create_pay_order` when the studio's `cashfree_vendor_id` is non-empty and `cashfree_vendor_status == 'active'`. Omitted cleanly when unlinked/pending.
+- Updated `/admin.html` Studios list with a compact **Easy Split Vendor** badge (`Active: <vendor_id>`, `Pending: <vendor_id>`, or `Not Linked`) + quick **Link Vendor ID** button (`adminLinkCashfreeVendor`).
+- Updated Studio Partner OS (`Tax & GST Profile` modal & `Plan & Billing` section) with a read-only **Direct Payout Status** badge (`Easy Split Active` vs `Direct UPI / Standard Payout`).
+- Bumped `app.js?v=58` in both `public/index.html` and `public/admin.html`.
+- Added unit tests in `test_evostudio.py` covering `order_splits` attachment when active, omission when not linked, `403` for non-admins, and privacy filtering for Creators/public state.
 
 ### Completed in Prompt #55 (Self-Service Account & Studio Deletion + Mobile Polish)
 - Added `POST /api/account/delete` (Creator & Studio Owner only; `403` for Engineers & Founder Admin) with PIN + `"DELETE"` confirmation and atomic FK-safe cascade delete helpers (`_cascade_delete_studio`, `_cascade_delete_creator`) compatible with both SQLite and PostgreSQL.
@@ -189,11 +201,11 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #56)
+### Pending Next Tasks (starting at Prompt #57)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**
    - SMS OTP provider integration (replace/augment PIN-only auth)
-   - Cashfree Easy Split vendor onboarding & live split payouts
+   - Cashfree Easy Split live vendor activation & settlement verification in production dashboard
    - Supabase Storage for persistent uploaded studio photos/assets (replacing ephemeral local `public/uploads/`)
    - Upgrade Render plan to **Starter** (always-on, no cold starts)

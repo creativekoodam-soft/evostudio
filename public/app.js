@@ -5099,9 +5099,21 @@ function renderAdminOSPage() {
                       : `<span style="color:#92400e; font-weight:700;">Free Plan · Unlimited Direct Bookings &amp; Calendar · 0% Commission</span>`
                   }
                 </div>
+                <div style="font-size:0.72rem; margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  ${
+                    st.cashfree_vendor_id && st.cashfree_vendor_status === 'active'
+                      ? `<span class="tag" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">Easy Split Active: ${escapeHtml(st.cashfree_vendor_id)}</span>`
+                      : st.cashfree_vendor_id && st.cashfree_vendor_status === 'pending'
+                      ? `<span class="tag" style="background:#fef3c7; color:#92400e; border-color:#fde68a; font-weight:700;">Easy Split Pending: ${escapeHtml(st.cashfree_vendor_id)}</span>`
+                      : `<span class="tag" style="background:#f3f4f6; color:#4b5563; border-color:#e5e7eb; font-weight:600;">Easy Split: Not Linked</span>`
+                  }
+                </div>
               </div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="adminLinkCashfreeVendor('${st.id}', '${escapeHtml(st.cashfree_vendor_id || '').replace(/'/g, "\\'")}', '${escapeHtml(st.cashfree_vendor_status || 'not_linked')}')">
+                Link Vendor ID
+              </button>
               <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="adminToggleVerifyStudio('${st.id}')">
                 ${st.is_verified ? '✓ Verified' : 'Verify Studio'}
               </button>
@@ -6072,6 +6084,18 @@ function openStudioTaxProfileModal(studioId) {
   body.innerHTML = `
     <div style="font-size:0.84rem; color:var(--text-secondary); margin-bottom:14px;">
       Manage legal tax registration, partner mode, and optional direct UPI details for <strong>${escapeHtml(st.name)}</strong>.
+    </div>
+
+    <div class="form-row" style="padding:10px 12px; border-radius:8px; background:${st.cashfree_vendor_status === 'active' ? '#ecfdf5' : '#f8fafc'}; border:1px solid ${st.cashfree_vendor_status === 'active' ? '#a7f3d0' : 'var(--border)'}; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <div>
+        <div style="font-size:0.72rem; font-weight:700; text-transform:uppercase; color:var(--text-secondary);">Direct Payout Status</div>
+        <div style="font-size:0.8rem; font-weight:800; color:${st.cashfree_vendor_status === 'active' ? '#047857' : 'var(--text-primary)'};">
+          ${st.cashfree_vendor_status === 'active' ? 'Easy Split Active' : 'Direct UPI / Standard Payout'}
+        </div>
+      </div>
+      <span class="tag" style="font-weight:700; background:${st.cashfree_vendor_status === 'active' ? '#d1fae5' : '#e2e8f0'}; color:${st.cashfree_vendor_status === 'active' ? '#065f46' : '#334155'}; border-color:transparent;">
+        ${st.cashfree_vendor_status === 'active' ? '0% Fee Auto-Split' : 'Standard'}
+      </span>
     </div>
 
     <div class="form-row">
@@ -7922,6 +7946,48 @@ async function adminSetStudioPlan(studioId, planTier, planStatus) {
   }
 }
 
+async function adminLinkCashfreeVendor(studioId, currentVendorId, currentStatus) {
+  const vendorInput = window.prompt(
+    'Enter Cashfree Easy Split Vendor ID (leave blank to unlink):',
+    currentVendorId || ''
+  );
+  if (vendorInput === null) return;
+  const cashfree_vendor_id = vendorInput.trim();
+  let cashfree_vendor_status = 'not_linked';
+  if (cashfree_vendor_id) {
+    const statusInput = window.prompt(
+      'Vendor status: type "active" or "pending"',
+      currentStatus === 'pending' ? 'pending' : 'active'
+    );
+    if (statusInput === null) return;
+    cashfree_vendor_status = statusInput.trim().toLowerCase() === 'pending' ? 'pending' : 'active';
+  }
+  try {
+    const res = await fetch('/api/admin/studios/set-cashfree-vendor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studio_id: studioId,
+        cashfree_vendor_id,
+        cashfree_vendor_status,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to update Easy Split vendor.');
+      return;
+    }
+    await refreshState();
+    showToast(
+      cashfree_vendor_id
+        ? `Easy Split Vendor linked: ${cashfree_vendor_id} (${cashfree_vendor_status})`
+        : 'Easy Split Vendor unlinked.'
+    );
+  } catch (err) {
+    showToast(`Network error: ${err.message}`);
+  }
+}
+
 function renderStudioPlanBillingSection(studio) {
   if (!STUDIO_SUBSCRIPTION_DATA || STUDIO_SUBSCRIPTION_DATA.subscription?.studio_id !== studio.id) {
     setTimeout(() => fetchStudioSubscription(true), 0);
@@ -7944,6 +8010,12 @@ function renderStudioPlanBillingSection(studio) {
         <div style="font-size:0.8rem; color:#78350f;">
           Current Plan: <strong style="text-transform:uppercase;">${escapeHtml(sub.plan_tier)} (${escapeHtml(sub.plan_status)})</strong>
           ${sub.plan_status === 'trialing' ? ` · <strong>${sub.trial_days_left} days left</strong> (ends ${escapeHtml(sub.trial_ends_at)})` : ''}
+        </div>
+        <div style="margin-top:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:0.74rem; color:#78350f; font-weight:700;">Direct Payout Status:</span>
+          <span class="tag" style="font-weight:700; background:${studio.cashfree_vendor_status === 'active' ? '#ecfdf5' : '#ffffff'}; color:${studio.cashfree_vendor_status === 'active' ? '#047857' : '#334155'}; border-color:${studio.cashfree_vendor_status === 'active' ? '#a7f3d0' : '#fcd34d'};">
+            ${studio.cashfree_vendor_status === 'active' ? 'Easy Split Active' : 'Direct UPI / Standard Payout'}
+          </span>
         </div>
       </div>
 

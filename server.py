@@ -119,6 +119,38 @@ def cashfree_api_request(method: str, path: str, body: Optional[Dict[str, Any]] 
         raise RuntimeError(f"Cashfree API request failed: {e}")
 
 
+def build_cashfree_order_splits(studio_row=None, prepared_items=None) -> Optional[List[Dict[str, Any]]]:
+    """Return Cashfree Easy Split `order_splits` for active linked studio vendor(s) (0% commission)."""
+    if studio_row is not None:
+        sd = dict(studio_row)
+        vid = str(sd.get("cashfree_vendor_id") or "").strip()
+        vstatus = str(sd.get("cashfree_vendor_status") or "not_linked").strip().lower()
+        if vid and vstatus == "active":
+            return [{"vendor_id": vid, "percentage": 100}]
+        return None
+
+    if prepared_items:
+        vendor_amounts: Dict[str, int] = {}
+        for it in prepared_items:
+            st = it.get("studio")
+            if not st:
+                return None
+            sd = dict(st)
+            vid = str(sd.get("cashfree_vendor_id") or "").strip()
+            vstatus = str(sd.get("cashfree_vendor_status") or "not_linked").strip().lower()
+            if not (vid and vstatus == "active"):
+                return None
+            vendor_amounts[vid] = vendor_amounts.get(vid, 0) + int(it.get("token_amount") or 0)
+        if not vendor_amounts:
+            return None
+        if len(vendor_amounts) == 1:
+            only_vid = next(iter(vendor_amounts.keys()))
+            return [{"vendor_id": only_vid, "percentage": 100}]
+        return [{"vendor_id": vid, "amount": float(amt)} for vid, amt in vendor_amounts.items() if amt > 0]
+
+    return None
+
+
 def normalize_phone(phone: str) -> str:
     digits = re.sub(r"\D", "", phone or "")
     if len(digits) >= 10:
@@ -1016,6 +1048,8 @@ def migrate_db(cur):
         ("partner_type", "TEXT NOT NULL DEFAULT 'studio'"),
         ("upi_id", "TEXT NOT NULL DEFAULT ''"),
         ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
+        ("cashfree_vendor_id", "TEXT NOT NULL DEFAULT ''"),
+        ("cashfree_vendor_status", "TEXT NOT NULL DEFAULT 'not_linked'"),
     ]:
         if col_name not in existing_stu_cols:
             cur.execute(f"ALTER TABLE studios ADD COLUMN {col_name} {col_type};")
@@ -1353,6 +1387,8 @@ def init_db():
             ("partner_type", "TEXT NOT NULL DEFAULT 'studio'"),
             ("upi_id", "TEXT NOT NULL DEFAULT ''"),
             ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
+            ("cashfree_vendor_id", "TEXT NOT NULL DEFAULT ''"),
+            ("cashfree_vendor_status", "TEXT NOT NULL DEFAULT 'not_linked'"),
         ]:
             cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
         cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;")
@@ -1530,7 +1566,9 @@ def init_db():
             owner_works_as_engineer INTEGER NOT NULL DEFAULT 0,
             partner_type TEXT NOT NULL DEFAULT 'studio',
             upi_id TEXT NOT NULL DEFAULT '',
-            allow_remote_sessions INTEGER NOT NULL DEFAULT 0
+            allow_remote_sessions INTEGER NOT NULL DEFAULT 0,
+            cashfree_vendor_id TEXT NOT NULL DEFAULT '',
+            cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked'
         );
 
         CREATE TABLE IF NOT EXISTS studio_rooms (
@@ -2854,6 +2892,9 @@ def build_state_payload(date_str=None, role=None, current_user=None):
         if is_owning_or_admin:
             sd["has_pro"] = studio_has_pro(sd)
             sd["owner_works_as_engineer"] = bool(int(sd.get("owner_works_as_engineer") or 0))
+            sd["cashfree_vendor_status"] = str(sd.get("cashfree_vendor_status") or "not_linked")
+            if current_user.get("role") != "admin":
+                sd.pop("cashfree_vendor_id", None)
         else:
             sd.pop("plan_tier", None)
             sd.pop("plan_status", None)
@@ -2862,6 +2903,12 @@ def build_state_payload(date_str=None, role=None, current_user=None):
             sd.pop("plan_expires_at", None)
             sd.pop("has_pro", None)
             sd.pop("owner_works_as_engineer", None)
+            sd.pop("cashfree_vendor_id", None)
+            sd.pop("cashfree_vendor_status", None)
+            sd.pop("bank_account_number", None)
+            sd.pop("bank_ifsc", None)
+            sd.pop("bank_holder_name", None)
+            sd.pop("bank_name", None)
         sd["rooms"] = rooms_by_studio.get(sd["id"], [])
         sd["total_available_slots"] = sum(r["available_slots_count"] for r in sd["rooms"])
         sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
@@ -3621,6 +3668,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_team_toggle_owner_engineer(payload)
             elif parsed.path == "/api/admin/studios/set-plan":
                 self.handle_admin_set_plan(payload)
+            elif parsed.path == "/api/admin/studios/set-cashfree-vendor":
+                self.handle_admin_set_cashfree_vendor(payload)
+            elif parsed.path == "/api/admin/studios/sync-cashfree-vendor":
+                self.handle_admin_sync_cashfree_vendor(payload)
             elif parsed.path == "/api/admin/studios/delete":
                 self.handle_admin_delete_studio(payload)
             elif parsed.path == "/api/account/delete":
@@ -5148,6 +5199,13 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                         **({"booking_id": str(booking_id)} if booking_id else {}),
                     },
                 }
+                order_splits = (
+                    build_cashfree_order_splits(prepared_items=prepared.get("items"))
+                    if purpose == "token"
+                    else build_cashfree_order_splits(studio_row=prepared.get("studio"))
+                )
+                if order_splits:
+                    cf_body["order_splits"] = order_splits
                 cf_resp = cashfree_api_request("POST", "/orders", cf_body)
                 cf_order_id = str(cf_resp.get("cf_order_id") or "")
                 payment_session_id = str(cf_resp.get("payment_session_id") or "")
@@ -7808,6 +7866,148 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         self._send_json({"ok": True, "subscription": self._build_subscription_payload(updated)}, 200)
 
+    def handle_admin_set_cashfree_vendor(self, p):
+        """POST /api/admin/studios/set-cashfree-vendor — Founder Admin only Easy Split vendor link."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id"))
+        vendor_id = str(p.get("cashfree_vendor_id") or "").strip()
+        raw_status = str(p.get("cashfree_vendor_status") or ("active" if vendor_id else "not_linked")).strip().lower()
+        if not studio_id:
+            self._send_json({"ok": False, "error": "Missing studio_id."}, 400)
+            return
+        if raw_status not in ("not_linked", "pending", "active"):
+            self._send_json({"ok": False, "error": "Invalid cashfree_vendor_status."}, 400)
+            return
+        if raw_status == "active" and not vendor_id:
+            self._send_json({"ok": False, "error": "cashfree_vendor_id is required when status is 'active'."}, 400)
+            return
+        if not vendor_id:
+            raw_status = "not_linked"
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT id, name FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        cur.execute(
+            "UPDATE studios SET cashfree_vendor_id = ?, cashfree_vendor_status = ? WHERE id = ?",
+            (vendor_id, raw_status, studio_id),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "studio_id": studio_id,
+                "cashfree_vendor_id": vendor_id,
+                "cashfree_vendor_status": raw_status,
+            },
+            200,
+        )
+
+    def handle_admin_sync_cashfree_vendor(self, p):
+        """POST /api/admin/studios/sync-cashfree-vendor — Create/register vendor in Cashfree Easy Split."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin credentials required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id"))
+        if not studio_id:
+            self._send_json({"ok": False, "error": "Missing studio_id."}, 400)
+            return
+
+        cfg = get_cashfree_config()
+        if not (cfg["app_id"] and cfg["secret_key"]):
+            self._send_json({"ok": False, "error": "Cashfree API credentials not configured on server."}, 503)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        st_row = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+
+        sd = dict(st_row)
+        vendor_id = str(p.get("cashfree_vendor_id") or sd.get("cashfree_vendor_id") or f"EVO_{re.sub(r'[^A-Za-z0-9]', '', studio_id)[:20]}").strip()
+        email = str(p.get("email") or f"{vendor_id.lower()}@evostudio.in").strip()
+        phone = normalize_phone(p.get("phone") or sd.get("contact_phone") or "")
+        bank_holder = str(p.get("bank_holder_name") or sd.get("bank_holder_name") or sd.get("name") or "").strip()
+        bank_acc = re.sub(r"\s+", "", str(p.get("bank_account_number") or sd.get("bank_account_number") or "").strip())
+        bank_ifsc = str(p.get("bank_ifsc") or sd.get("bank_ifsc") or "").strip().upper()
+        upi_id = str(p.get("upi_id") or sd.get("upi_id") or "").strip()
+
+        if not phone or (not (bank_acc and bank_ifsc) and not upi_id):
+            conn.close()
+            self._send_json(
+                {"ok": False, "error": "Studio requires phone and either bank account + IFSC or UPI ID to sync vendor."},
+                400,
+            )
+            return
+
+        vendor_payload: Dict[str, Any] = {
+            "vendor_id": vendor_id,
+            "status": "ACTIVE",
+            "name": (sd.get("name") or bank_holder)[:100],
+            "email": email,
+            "phone": phone,
+            "verify_account": bool(p.get("verify_account", False)),
+            "dashboard_access": False,
+            "schedule_option": 1,
+        }
+        if bank_acc and bank_ifsc:
+            vendor_payload["bank"] = {
+                "account_number": bank_acc,
+                "account_holder": bank_holder or sd.get("name") or "Studio Partner",
+                "ifsc": bank_ifsc,
+            }
+        if upi_id:
+            vendor_payload["upi"] = {
+                "vpa": upi_id,
+                "account_holder": bank_holder or sd.get("name") or "Studio Partner",
+            }
+
+        try:
+            cf_resp = cashfree_api_request("POST", "/easy-split/vendors", vendor_payload)
+        except Exception as e:
+            conn.close()
+            self._send_json({"ok": False, "error": str(e)}, 502)
+            return
+
+        cf_status_raw = str(cf_resp.get("status") or "ACTIVE").strip().lower()
+        new_status = "active" if cf_status_raw == "active" else "pending"
+        cur.execute(
+            "UPDATE studios SET cashfree_vendor_id = ?, cashfree_vendor_status = ? WHERE id = ?",
+            (vendor_id, new_status, studio_id),
+        )
+        conn.commit()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "studio_id": studio_id,
+                "cashfree_vendor_id": vendor_id,
+                "cashfree_vendor_status": new_status,
+                "cashfree_response": cf_resp,
+            },
+            200,
+        )
+
     def handle_support_create_ticket(self, p):
         """POST /api/support/tickets/create — Logged-in Creator, Studio Owner, or Engineer."""
         user = self.get_current_user()
@@ -8123,6 +8323,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                         "booking_id": str(bk["id"]),
                     },
                 }
+                order_splits = build_cashfree_order_splits(studio_row=prepared.get("studio"))
+                if order_splits:
+                    cf_body["order_splits"] = order_splits
                 cf_resp = cashfree_api_request("POST", "/orders", cf_body)
                 cf_order_id = str(cf_resp.get("cf_order_id") or "")
                 payment_session_id = str(cf_resp.get("payment_session_id") or "")
