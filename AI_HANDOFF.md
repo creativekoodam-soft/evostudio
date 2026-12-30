@@ -173,6 +173,15 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - **Current Web Asset Versions:** `app.js?v=59`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
 
+### Completed in Prompt #58 (Security Hardening — Rate Limiting, Headers, Cookies & Upload Magic Bytes)
+- Added thread-safe in-memory `SlidingWindowRateLimiter` in `server.py` (with `EVOSTUDIO_DISABLE_RATE_LIMIT=1` toggle for non-security unit tests):
+  - Brute-force protection keyed by `(normalized_phone, client_ip)` on `POST /api/auth/login` and `POST /api/account/delete`: allows up to **5 failed attempts / 15-min window**; 6th attempt returns **`HTTP 429`** (`retry_after_seconds` + `Retry-After` header). Resets immediately on successful login (and deletion).
+  - Lighter per-IP rate limit (**10 requests / 15-min window**) on `POST /api/auth/register` and `POST /api/bookings/dispute` (`HTTP 429` + `Retry-After`).
+- Hardened `EvostudioHandler.end_headers()` to emit on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self), geolocation=(self), microphone=()`, and `Strict-Transport-Security: max-age=31536000; includeSubDomains` when `EVOSTUDIO_ENV == 'production'`.
+- Added `build_session_cookie(...)` so session `Set-Cookie` headers consistently include `HttpOnly; Path=/; SameSite=Lax` plus `; Secure` in production (`EVOSTUDIO_ENV == 'production'`). Verified all PIN hash and HMAC signature comparisons use `hmac.compare_digest`.
+- Hardened `save_base64_upload` and `handle_upload_studio_photo` with `UploadValidationError` and `detect_image_magic(...)`: enforces decoded size **`<= 5 MB`** (`HTTP 413` if exceeded) and strict magic-byte verification allowing only genuine **JPEG** (`\xff\xd8\xff`), **PNG** (`\x89PNG\r\n\x1a\n`), or **WebP** (`RIFF....WEBP`) matching the file extension (`HTTP 400` otherwise).
+- Added Prompt #58 regression tests in `test_evostudio.py` covering login lockout/reset/isolation, register spam limit, security headers & prod cookie flags, SVG/HTML-as-image `HTTP 400`, >5 MB `HTTP 413`, and genuine image uploads.
+
 ### Completed in Prompt #57 (Booking Disputes w/ Proof, Studio GPS No-Show Verification, Optional PAN & On-Site Attendee)
 - Added idempotent columns across `server.py` (SQLite + PostgreSQL migrations & CREATE TABLE) and `supabase/schema.sql`:
   - `studios`: `latitude REAL`, `longitude REAL`, `pan_number TEXT NOT NULL DEFAULT ''` (Owner & Admin only; stripped from Creator/public payloads).
@@ -220,7 +229,7 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #58)
+### Pending Next Tasks (starting at Prompt #59)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**

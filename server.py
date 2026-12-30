@@ -27,6 +27,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -72,6 +73,77 @@ CASHFREE_WEBHOOK_SECRET = os.environ.get("CASHFREE_WEBHOOK_SECRET") or (
 CASHFREE_APP_ID = (os.environ.get("CASHFREE_APP_ID") or os.environ.get("CASHFREE_CLIENT_ID") or "").strip()
 CASHFREE_SECRET_KEY = (os.environ.get("CASHFREE_SECRET_KEY") or os.environ.get("CASHFREE_CLIENT_SECRET") or "").strip()
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "" if IS_PRODUCTION else "*").strip()
+
+
+def is_production_env() -> bool:
+    """Return True when runtime environment is production (reads env dynamically for tests)."""
+    return os.environ.get("EVOSTUDIO_ENV", EVOSTUDIO_ENV).strip().lower() == "production"
+
+
+def build_session_cookie(token: str, max_age: int = 604800) -> str:
+    """Build hardened session Set-Cookie header with HttpOnly, Path, SameSite, and Secure in prod."""
+    cookie = f"evostudio_session={token}; HttpOnly; Path=/; SameSite=Lax; Max-Age={int(max_age)}"
+    if is_production_env():
+        cookie += "; Secure"
+    return cookie
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._buckets: Dict[Any, List[float]] = {}
+
+    def _prune(self, key: Any, window_seconds: float, now: float) -> List[float]:
+        cutoff = now - window_seconds
+        entries = self._buckets.get(key)
+        if not entries:
+            return []
+        fresh = [ts for ts in entries if ts > cutoff]
+        if fresh:
+            self._buckets[key] = fresh
+        else:
+            self._buckets.pop(key, None)
+        return fresh
+
+    def check(self, key: Any, max_attempts: int, window_seconds: float):
+        """Return (is_blocked, retry_after_seconds) without recording a new attempt."""
+        now = time.monotonic()
+        with self._lock:
+            fresh = self._prune(key, window_seconds, now)
+            if len(fresh) >= max_attempts:
+                retry_after = max(1, int(math.ceil((fresh[0] + window_seconds) - now)))
+                return True, retry_after
+            return False, 0
+
+    def record(self, key: Any, window_seconds: float):
+        """Record an attempt timestamp for key."""
+        now = time.monotonic()
+        with self._lock:
+            fresh = self._prune(key, window_seconds, now)
+            fresh.append(now)
+            self._buckets[key] = fresh
+
+    def reset(self, key: Any):
+        with self._lock:
+            self._buckets.pop(key, None)
+
+    def clear_all(self):
+        with self._lock:
+            self._buckets.clear()
+
+
+AUTH_RATE_LIMITER = SlidingWindowRateLimiter()
+LIGHT_RATE_LIMITER = SlidingWindowRateLimiter()
+AUTH_RATE_LIMIT_MAX_FAILS = 5
+AUTH_RATE_LIMIT_WINDOW_SEC = 15 * 60
+LIGHT_RATE_LIMIT_MAX_REQS = 10
+LIGHT_RATE_LIMIT_WINDOW_SEC = 15 * 60
+
+
+def is_rate_limit_disabled() -> bool:
+    return os.environ.get("EVOSTUDIO_DISABLE_RATE_LIMIT", "").strip() == "1"
 
 
 def get_cashfree_config():
@@ -180,23 +252,56 @@ def is_valid_pan(pan: str) -> bool:
     return bool(re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan))
 
 
+class UploadValidationError(ValueError):
+    """Raised when an uploaded image fails size or magic-byte validation."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def detect_image_magic(raw_bytes: bytes) -> Optional[str]:
+    """Inspect magic bytes and return 'jpeg', 'png', or 'webp' if genuine, else None."""
+    if len(raw_bytes) >= 3 and raw_bytes[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if len(raw_bytes) >= 8 and raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def save_base64_upload(prefix: str, filename: str, image_base64: str) -> str:
-    """Save a validated base64 image (.jpg/.jpeg/.png/.webp, <= 5 MB) to public/uploads/ and return its URL."""
+    """Save a validated base64 image (.jpg/.jpeg/.png/.webp, <= 5 MB, verified magic bytes) to public/uploads/."""
     base_name = os.path.basename(filename or "proof.jpg")
     stem, ext = os.path.splitext(base_name)
     ext_lower = ext.lower()
-    if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-        raise ValueError("Unsupported image format. Allowed: .jpg, .png, .webp")
+    allowed_ext_map = {
+        ".jpg": "jpeg",
+        ".jpeg": "jpeg",
+        ".png": "png",
+        ".webp": "webp",
+    }
+    if ext_lower not in allowed_ext_map:
+        raise UploadValidationError("Unsupported image format. Allowed: .jpg, .jpeg, .png, .webp", status_code=400)
     b64 = (image_base64 or "").strip()
     if "," in b64 and b64.startswith("data:"):
         b64 = b64.split(",", 1)[1].strip()
     try:
         raw_bytes = base64.b64decode(b64, validate=True)
     except Exception:
-        raise ValueError("Invalid base64 image payload.")
+        raise UploadValidationError("Invalid base64 image payload.", status_code=400)
     max_bytes = 5 * 1024 * 1024
-    if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-        raise ValueError("Image size must be between 1 byte and 5 MB.")
+    if len(raw_bytes) == 0:
+        raise UploadValidationError("Image payload is empty.", status_code=400)
+    if len(raw_bytes) > max_bytes:
+        raise UploadValidationError("Image size exceeds the 5 MB limit.", status_code=413)
+    detected = detect_image_magic(raw_bytes)
+    if not detected or detected != allowed_ext_map[ext_lower]:
+        raise UploadValidationError(
+            "Invalid image content: file signature does not match a genuine JPEG, PNG, or WebP image.",
+            status_code=400,
+        )
     clean_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix or "img")[:32]
     clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
     safe_filename = f"{clean_prefix}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
@@ -3354,6 +3459,23 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return None
         return user_dict
 
+    def _get_client_ip(self) -> str:
+        if hasattr(self, "headers") and self.headers:
+            xff = str(self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                return xff.split(",")[0].strip() or "127.0.0.1"
+        addr = getattr(self, "client_address", None)
+        if isinstance(addr, (tuple, list)) and len(addr) >= 1 and addr[0]:
+            return str(addr[0])
+        return "127.0.0.1"
+
+    def _send_rate_limited(self, retry_after: int, message: str):
+        self._send_json(
+            {"ok": False, "error": message, "retry_after_seconds": int(retry_after)},
+            429,
+            headers={"Retry-After": str(int(retry_after))},
+        )
+
     def handle_auth_login(self, p):
         phone_raw = p.get("phone", "")
         pin = str(p.get("pin", "")).strip()
@@ -3368,6 +3490,18 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         phone_norm = normalize_phone(phone_raw)
+        rl_key = (phone_norm, self._get_client_ip())
+        if not is_rate_limit_disabled():
+            blocked, retry_after = AUTH_RATE_LIMITER.check(
+                rl_key, AUTH_RATE_LIMIT_MAX_FAILS, AUTH_RATE_LIMIT_WINDOW_SEC
+            )
+            if blocked:
+                self._send_rate_limited(
+                    retry_after,
+                    "Too many failed PIN attempts. Please wait 15 minutes and try again.",
+                )
+                return
+
         conn = get_db()
         cur = conn.cursor()
         user_row = cur.execute(
@@ -3377,11 +3511,15 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
 
         if not user_row:
+            if not is_rate_limit_disabled():
+                AUTH_RATE_LIMITER.record(rl_key, AUTH_RATE_LIMIT_WINDOW_SEC)
             self._send_json({"ok": False, "error": "Invalid mobile number or PIN. Please check your credentials."}, 401)
             return
 
         user = dict(user_row)
         if not verify_pin(pin, user["pin_hash"]):
+            if not is_rate_limit_disabled():
+                AUTH_RATE_LIMITER.record(rl_key, AUTH_RATE_LIMIT_WINDOW_SEC)
             self._send_json({"ok": False, "error": "Invalid mobile number or PIN. Please check your credentials."}, 401)
             return
 
@@ -3398,6 +3536,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 403,
             )
             return
+
+        # Reset failure counter immediately on successful login
+        AUTH_RATE_LIMITER.reset(rl_key)
 
         token = create_session_token(
             user["id"],
@@ -3416,10 +3557,23 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             "tier": user.get("tier"),
             "points": user.get("points"),
         }
-        cookie_val = f"evostudio_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+        cookie_val = build_session_cookie(token)
         self._send_json({"ok": True, "token": token, "user": safe_user}, 200, headers={"Set-Cookie": cookie_val})
 
     def handle_auth_register(self, p):
+        if not is_rate_limit_disabled():
+            reg_key = ("register", self._get_client_ip())
+            blocked, retry_after = LIGHT_RATE_LIMITER.check(
+                reg_key, LIGHT_RATE_LIMIT_MAX_REQS, LIGHT_RATE_LIMIT_WINDOW_SEC
+            )
+            if blocked:
+                self._send_rate_limited(
+                    retry_after,
+                    "Too many registration attempts. Please wait 15 minutes and try again.",
+                )
+                return
+            LIGHT_RATE_LIMITER.record(reg_key, LIGHT_RATE_LIMIT_WINDOW_SEC)
+
         name = p.get("name", "").strip()
         phone_raw = p.get("phone", "")
         pin = str(p.get("pin", "")).strip()
@@ -3588,11 +3742,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             "tier": "Silver" if role == "creator" else "free",
             "points": 250 if role == "creator" else 0,
         }
-        cookie_val = f"evostudio_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+        cookie_val = build_session_cookie(token)
         self._send_json({"ok": True, "token": token, "user": safe_user}, 200, headers={"Set-Cookie": cookie_val})
 
     def handle_auth_logout(self):
-        cookie_val = "evostudio_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+        cookie_val = build_session_cookie("", max_age=0)
         self._send_json({"ok": True, "message": "Signed out successfully"}, 200, headers={"Set-Cookie": cookie_val})
 
     def handle_auth_me(self):
@@ -3634,6 +3788,12 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         )
 
     def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(self), geolocation=(self), microphone=()")
+        if is_production_env():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         parsed = urllib.parse.urlparse(getattr(self, "path", "") or "")
         path_lower = parsed.path.lower()
         if path_lower in ("", "/") or path_lower.endswith((".html", ".js", ".css")):
@@ -4311,6 +4471,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"ok": False, "error": "Current PIN is required to confirm account deletion."}, 400)
             return
 
+        phone_norm = normalize_phone(user.get("phone") or "")
+        rl_key = (phone_norm, self._get_client_ip())
+        if not is_rate_limit_disabled():
+            blocked, retry_after = AUTH_RATE_LIMITER.check(
+                rl_key, AUTH_RATE_LIMIT_MAX_FAILS, AUTH_RATE_LIMIT_WINDOW_SEC
+            )
+            if blocked:
+                self._send_rate_limited(
+                    retry_after,
+                    "Too many failed PIN attempts. Please wait 15 minutes and try again.",
+                )
+                return
+
         conn = get_db()
         cur = conn.cursor()
         user_row = cur.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
@@ -4320,9 +4493,13 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
 
         if not verify_pin(pin, user_row["pin_hash"]):
+            if not is_rate_limit_disabled():
+                AUTH_RATE_LIMITER.record(rl_key, AUTH_RATE_LIMIT_WINDOW_SEC)
             conn.close()
             self._send_json({"ok": False, "error": "Incorrect PIN. Account deletion aborted."}, 401)
             return
+
+        AUTH_RATE_LIMITER.reset(rl_key)
 
         try:
             if role == "studio":
@@ -4344,7 +4521,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             return
         conn.close()
 
-        cookie_val = "evostudio_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+        cookie_val = build_session_cookie("", max_age=0)
         self._send_json(
             {"ok": True, "deleted": True, "summary": summary},
             200,
@@ -9021,6 +9198,19 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
 
     def handle_booking_dispute(self, p):
         """POST /api/bookings/dispute — Booking-locked dispute with optional proof photo."""
+        if not is_rate_limit_disabled():
+            dsp_key = ("dispute", self._get_client_ip())
+            blocked, retry_after = LIGHT_RATE_LIMITER.check(
+                dsp_key, LIGHT_RATE_LIMIT_MAX_REQS, LIGHT_RATE_LIMIT_WINDOW_SEC
+            )
+            if blocked:
+                self._send_rate_limited(
+                    retry_after,
+                    "Too many dispute submissions. Please wait 15 minutes and try again.",
+                )
+                return
+            LIGHT_RATE_LIMITER.record(dsp_key, LIGHT_RATE_LIMIT_WINDOW_SEC)
+
         user = self.get_current_user()
         if not user:
             self._send_json({"ok": False, "error": "Authentication required."}, 401)
@@ -9069,6 +9259,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         if proof_b64:
             try:
                 proof_url = save_base64_upload(f"dispute_{booking_id}", proof_filename, proof_b64)
+            except UploadValidationError as uve:
+                conn.close()
+                self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
+                return
             except ValueError as ve:
                 conn.close()
                 self._send_json({"ok": False, "error": str(ve)}, 400)
@@ -10147,36 +10341,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
@@ -10307,36 +10479,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
@@ -10411,36 +10561,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
@@ -10522,36 +10650,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
@@ -10631,36 +10737,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()
@@ -10727,36 +10811,14 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "studio_id, filename, and image_base64 are required."}, 400)
             return
 
-        base_name = os.path.basename(filename)
-        stem, ext = os.path.splitext(base_name)
-        ext_lower = ext.lower()
-        if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
-            self._send_json({"error": "Unsupported image format. Allowed: .jpg, .png, .webp"}, 400)
-            return
-
-        if "," in image_base64 and image_base64.startswith("data:"):
-            image_base64 = image_base64.split(",", 1)[1].strip()
-
         try:
-            raw_bytes = base64.b64decode(image_base64, validate=True)
-        except Exception:
-            self._send_json({"error": "Invalid base64 image payload."}, 400)
+            photo_url = save_base64_upload(studio_id, filename, image_base64)
+        except UploadValidationError as uve:
+            self._send_json({"ok": False, "error": str(uve)}, uve.status_code)
             return
-
-        max_bytes = 5 * 1024 * 1024
-        if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
-            self._send_json({"error": "Image size must be between 1 byte and 5 MB."}, 400)
+        except ValueError as ve:
+            self._send_json({"ok": False, "error": str(ve)}, 400)
             return
-
-        clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
-        safe_filename = f"{studio_id}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
-        uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
-        os.makedirs(uploads_dir, exist_ok=True)
-        file_path = os.path.join(uploads_dir, safe_filename)
-        with open(file_path, "wb") as f:
-            f.write(raw_bytes)
-
-        photo_url = f"/uploads/{safe_filename}"
         conn = get_db()
         cur = conn.cursor()
         st = cur.execute("SELECT cover_photo, gallery_json FROM studios WHERE id = ?", (studio_id,)).fetchone()

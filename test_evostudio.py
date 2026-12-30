@@ -25,11 +25,13 @@ class MockHandler(server.EvostudioHandler):
     def __init__(self, headers=None):
         self.response_status = 200
         self.response_data = None
+        self.response_headers = {}
         self.headers = headers or {}
 
     def _send_json(self, data, status=200, headers=None):
         self.response_status = status
         self.response_data = data
+        self.response_headers = headers or {}
 
     def _send_csv(self, csv_text, filename, status=200):
         self.response_status = status
@@ -3181,6 +3183,172 @@ def run_tests():
     assert int(ns_far_bk["noshow_distance_m"]) > 2000
 
     print("ALL PROMPT #57 (DISPUTES, GPS NO-SHOW, PAN & ATTENDEE) TESTS PASSED!")
+
+    # --- Prompt #58: Security Hardening Regression Tests ---
+    prev_disable_rl = os.environ.pop("EVOSTUDIO_DISABLE_RATE_LIMIT", None)
+    prev_evostudio_env = os.environ.get("EVOSTUDIO_ENV")
+    try:
+        server.AUTH_RATE_LIMITER.clear_all()
+        server.LIGHT_RATE_LIMITER.clear_all()
+
+        # 1. Brute-force rate limiting on POST /api/auth/login (5 fails -> 6th returns 429 + Retry-After)
+        victim_phone = "9840199999"
+        other_phone = "9840188888"
+        rl_headers = {"X-Forwarded-For": "10.99.0.1"}
+
+        for attempt in range(5):
+            h_fail = MockHandler(headers=rl_headers)
+            h_fail.handle_auth_login({"phone": victim_phone, "pin": "000000"})
+            assert h_fail.response_status == 401, f"Attempt {attempt + 1} expected 401, got {h_fail.response_status}"
+
+        h_blocked = MockHandler(headers=rl_headers)
+        h_blocked.handle_auth_login({"phone": victim_phone, "pin": "000000"})
+        assert h_blocked.response_status == 429, f"6th attempt expected 429, got {h_blocked.response_status}"
+        assert h_blocked.response_data.get("ok") is False
+        assert int(h_blocked.response_data.get("retry_after_seconds", 0)) > 0
+        assert "Retry-After" in h_blocked.response_headers
+        assert int(h_blocked.response_headers["Retry-After"]) > 0
+
+        # A different phone from the same IP is NOT blocked
+        h_other = MockHandler(headers=rl_headers)
+        h_other.handle_auth_login({"phone": other_phone, "pin": "000000"})
+        assert h_other.response_status == 401, f"Different phone should not be rate-limited, got {h_other.response_status}"
+
+        # Reset counter immediately on successful login
+        reset_headers = {"X-Forwarded-For": "10.99.0.2"}
+        # Register a dedicated account for reset test
+        reg_rl = MockHandler(headers=reset_headers)
+        reg_rl.handle_auth_register({
+            "name": "RL Reset User",
+            "phone": "9840177771",
+            "pin": "654321",
+            "role": "creator",
+        })
+        assert reg_rl.response_status == 200
+        for _ in range(3):
+            h_f = MockHandler(headers=reset_headers)
+            h_f.handle_auth_login({"phone": "9840177771", "pin": "111111"})
+            assert h_f.response_status == 401
+        h_ok = MockHandler(headers=reset_headers)
+        h_ok.handle_auth_login({"phone": "9840177771", "pin": "654321"})
+        assert h_ok.response_status == 200
+        # Counter was reset, so 5 more failures are allowed before 429
+        for _ in range(5):
+            h_f2 = MockHandler(headers=reset_headers)
+            h_f2.handle_auth_login({"phone": "9840177771", "pin": "111111"})
+            assert h_f2.response_status == 401
+        h_blk2 = MockHandler(headers=reset_headers)
+        h_blk2.handle_auth_login({"phone": "9840177771", "pin": "111111"})
+        assert h_blk2.response_status == 429
+
+        # Light rate limit on POST /api/auth/register (max 10 / 15 min per IP)
+        spam_headers = {"X-Forwarded-For": "10.99.0.3"}
+        for i in range(10):
+            h_reg_spam = MockHandler(headers=spam_headers)
+            h_reg_spam.handle_auth_register({})  # 400 validation error, still counted
+            assert h_reg_spam.response_status != 429
+        h_reg_blk = MockHandler(headers=spam_headers)
+        h_reg_blk.handle_auth_register({})
+        assert h_reg_blk.response_status == 429
+        assert "Retry-After" in h_reg_blk.response_headers
+
+        # 2. Strict HTTP security headers & production cookie flags
+        class HeaderCaptureHandler(server.EvostudioHandler):
+            def __init__(self, path="/"):
+                self.path = path
+                self.captured_headers = {}
+
+            def send_header(self, keyword, value):
+                self.captured_headers[keyword] = value
+
+            def end_headers(self):
+                # Call EvostudioHandler.end_headers while stubbing SimpleHTTPRequestHandler.end_headers
+                orig_super = server.SimpleHTTPRequestHandler.end_headers
+                server.SimpleHTTPRequestHandler.end_headers = lambda _self: None
+                try:
+                    super().end_headers()
+                finally:
+                    server.SimpleHTTPRequestHandler.end_headers = orig_super
+
+        os.environ["EVOSTUDIO_ENV"] = "development"
+        hc_dev = HeaderCaptureHandler("/")
+        hc_dev.end_headers()
+        assert hc_dev.captured_headers.get("X-Content-Type-Options") == "nosniff"
+        assert hc_dev.captured_headers.get("X-Frame-Options") == "SAMEORIGIN"
+        assert hc_dev.captured_headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+        assert hc_dev.captured_headers.get("Permissions-Policy") == "camera=(self), geolocation=(self), microphone=()"
+        assert "Strict-Transport-Security" not in hc_dev.captured_headers
+        dev_cookie = server.build_session_cookie("tok123")
+        assert "HttpOnly" in dev_cookie and "Path=/" in dev_cookie and "SameSite=Lax" in dev_cookie
+        assert "; Secure" not in dev_cookie
+
+        os.environ["EVOSTUDIO_ENV"] = "production"
+        hc_prod = HeaderCaptureHandler("/")
+        hc_prod.end_headers()
+        assert hc_prod.captured_headers.get("Strict-Transport-Security") == "max-age=31536000; includeSubDomains"
+        prod_cookie = server.build_session_cookie("tok123")
+        assert "HttpOnly" in prod_cookie and "Path=/" in prod_cookie and "SameSite=Lax" in prod_cookie
+        assert "; Secure" in prod_cookie
+
+        # 3. Strict image upload validation (magic bytes + <= 5 MB -> 413)
+        svg_payload = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").decode("ascii")
+        api_post(
+            "/api/studios/upload-photo",
+            {"studio_id": "stu-1", "filename": "evil.png", "image_base64": svg_payload},
+            token=stu1_owner_token,
+            expect_status=400,
+        )
+
+        html_payload = base64.b64encode(b"<html><body><script>alert(1)</script></body></html>").decode("ascii")
+        api_post(
+            "/api/studios/upload-photo",
+            {"studio_id": "stu-1", "filename": "spoof.jpg", "image_base64": html_payload},
+            token=stu1_owner_token,
+            expect_status=400,
+        )
+
+        # >5 MB payload returns HTTP 413
+        oversize_png = b"\x89PNG\r\n\x1a\n" + (b"\x00" * (5 * 1024 * 1024))
+        oversize_b64 = base64.b64encode(oversize_png).decode("ascii")
+        api_post(
+            "/api/studios/upload-photo",
+            {"studio_id": "stu-1", "filename": "huge.png", "image_base64": oversize_b64},
+            token=stu1_owner_token,
+            expect_status=413,
+        )
+
+        # Genuine minimal PNG succeeds with HTTP 200 (and clean up uploaded file)
+        tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+        tiny_png_b64 = base64.b64encode(tiny_png).decode("ascii")
+        ok_up = api_post(
+            "/api/studios/upload-photo",
+            {"studio_id": "stu-1", "filename": "valid_sec.png", "image_base64": tiny_png_b64},
+            token=stu1_owner_token,
+            expect_status=200,
+        )
+        uploaded_rel = ok_up.get("uploaded_photo_url", "")
+        if uploaded_rel.startswith("/uploads/"):
+            uploaded_abs = os.path.join(server.PUBLIC_DIR, uploaded_rel.lstrip("/"))
+            if os.path.exists(uploaded_abs):
+                os.remove(uploaded_abs)
+
+        assert server.detect_image_magic(b"\xff\xd8\xff\xe0\x00\x10JFIF") == "jpeg"
+        assert server.detect_image_magic(b"\x89PNG\r\n\x1a\n\x00\x00") == "png"
+        assert server.detect_image_magic(b"RIFF\x12\x00\x00\x00WEBP") == "webp"
+        assert server.detect_image_magic(b"<svg></svg>") is None
+
+        print("ALL PROMPT #58 (SECURITY HARDENING) TESTS PASSED!")
+    finally:
+        server.AUTH_RATE_LIMITER.clear_all()
+        server.LIGHT_RATE_LIMITER.clear_all()
+        if prev_disable_rl is not None:
+            os.environ["EVOSTUDIO_DISABLE_RATE_LIMIT"] = prev_disable_rl
+        else:
+            os.environ.pop("EVOSTUDIO_DISABLE_RATE_LIMIT", None)
+        if prev_evostudio_env is not None:
+            os.environ["EVOSTUDIO_ENV"] = prev_evostudio_env
+        else:
+            os.environ.pop("EVOSTUDIO_ENV", None)
 
     for k, v in saved_env.items():
         if v is None:
