@@ -6150,6 +6150,10 @@ function openPrintableInvoice(invoiceId) {
   const gstinDisplay = inv.studio_gstin ? escapeHtml(inv.studio_gstin) : (isBillOfSupply ? 'Unregistered Under GST Act' : '33AABCE1122K1Z5');
 
   document.getElementById('invoicePrintContent').innerHTML = `
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
+      <img src="logo-horizontal.svg" alt="Evostudio" style="height:34px; width:auto; object-fit:contain;" />
+      <div style="font-size:0.7rem; font-weight:700; letter-spacing:0.06em; color:var(--text-secondary); text-transform:uppercase;">Powered by Evostudio</div>
+    </div>
     <div style="border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:16px; display:flex; justify-content:space-between;">
       <div>
         <div style="font-size:1.15rem; font-weight:700;">${escapeHtml(inv.studio_name)}</div>
@@ -7821,6 +7825,10 @@ function openPrintableQuotation(quotationId) {
       .right { text-align: right; font-variant-numeric: tabular-nums; }
       .tot { font-size: 16px; font-weight: 800; }
     </style></head><body>
+    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+      <img src="${window.location.origin}/logo-horizontal.svg" alt="Evostudio" style="height:34px; width:auto; object-fit:contain;" />
+      <div style="font-size:10px; font-weight:700; letter-spacing:0.06em; color:#6e6257; text-transform:uppercase;">Powered by Evostudio</div>
+    </div>
     <h1>${escapeHtml(studio.name)}</h1>
     <div>${escapeHtml(studio.address || '')}${studio.gstin ? ` · GSTIN: ${escapeHtml(studio.gstin)}` : ''}</div>
     <hr style="margin:16px 0;" />

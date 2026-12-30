@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evostudio — Sprocket Film Frame Brand Kit</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .surface-dark { background: #0c0c0e; color: #f6f5f3; }
+    .surface-light { background: #faf7f4; color: #161414; }
+    .surface-brand { background: linear-gradient(155deg, #F0812F 0%, #E03A2E 52%, #AC2A1E 100%); color: #ffffff; }
+    .mono-filter { filter: grayscale(100%) contrast(1.2); }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 sm:p-6">
+  <div class="max-w-5xl mx-auto space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border)]">
+      <div>
+        <div class="text-xs font-semibold uppercase tracking-widest text-[var(--muted-foreground)] mb-1">
+          Selected Direction · Final Refinement
+        </div>
+        <h1 class="text-2xl font-bold tracking-tight">Sprocket Film Frame — Brand Kit</h1>
+        <p class="text-sm text-[var(--muted-foreground)] mt-1">
+          Built with true transparent SVG masks so the sprocket holes &amp; negative-space <strong>"E"</strong> work seamlessly on any photo, dark UI, or magazine page.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 text-xs font-medium">
+          <button type="button" data-surface="dark" class="surf-btn px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)]">Dark</button>
+          <button type="button" data-surface="light" class="surf-btn px-2.5 py-1 rounded-md text-[var(--muted-foreground)]">Light</button>
+          <button type="button" data-surface="brand" class="surf-btn px-2.5 py-1 rounded-md text-[var(--muted-foreground)]">Brand</button>
+        </div>
+        <button type="button" id="monoToggle" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--muted-foreground)]">
+          Mono
+        </button>
+      </div>
+    </div>
+
+    <!-- 3 Refinements -->
+    <div id="variants" class="grid grid-cols-1 md:grid-cols-3 gap-5"></div>
+
+    <!-- Scaling Test -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">Optical Scale Test (Classic Rounded)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Verifying legibility from magazine print down to 16px browser favicon.</p>
+        </div>
+        <button type="button" onclick="downloadVariant('classic')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs font-medium hover:bg-[var(--secondary)]">
+          Download Mark SVG
+        </button>
+      </div>
+      <div id="scaleRow" class="rounded-lg p-6 flex flex-wrap items-end justify-around gap-6"></div>
+    </div>
+
+    <!-- Horizontal Lockup -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">Horizontal Magazine &amp; Navbar Lockup</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Ready for evostudio.in header, press kits, and print mastheads.</p>
+        </div>
+        <button type="button" onclick="downloadHorizontal()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs font-medium hover:bg-[var(--secondary)]">
+          Download Lockup SVG
+        </button>
+      </div>
+      <div id="lockupBox" class="rounded-lg px-6 py-10 flex flex-wrap items-center justify-center gap-4"></div>
+    </div>
+  </div>
+
+  <script>
+    const VARIANTS = [
+      {
+        id: 'classic',
+        name: 'A · Classic Rounded',
+        note: 'Balanced modern app feel — soft 14px frame radius, clean 4px "E" inner cuts.',
+        frameRx: 14,
+        cutRx: 4,
+        holeRx: 2.5,
+        bgSquare: false
+      },
+      {
+        id: 'editorial',
+        name: 'B · Sharp Editorial',
+        note: 'Crisp architectural 5px corners — Criterion / A24 cinema print authority.',
+        frameRx: 5,
+        cutRx: 1.5,
+        holeRx: 1,
+        bgSquare: false
+      },
+      {
+        id: 'app-icon',
+        name: 'C · Full App Icon',
+        note: 'Edge-to-edge Emberglass squircle with white sprocket mark for iOS & Android.',
+        frameRx: 12,
+        cutRx: 3.5,
+        holeRx: 2.5,
+        bgSquare: true
+      }
+    ];
+
+    let currentSurface = 'dark';
+    let isMono = false;
+
+    function buildSvg(v, mode, size = 96, uid = '') {
+      const gradId = `g_${v.id}_${uid}`;
+      const maskId = `m_${v.id}_${uid}`;
+      const markFill = (mode === 'brand' || v.bgSquare) ? '#FFFFFF' : `url(#${gradId})`;
+
+      if (v.bgSquare) {
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}">
+          <defs>
+            <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#F0812F"/>
+              <stop offset="52%" stop-color="#E03A2E"/>
+              <stop offset="100%" stop-color="#AC2A1E"/>
+            </linearGradient>
+            <mask id="${maskId}">
+              <rect x="0" y="0" width="120" height="120" fill="white"/>
+              <rect x="34" y="30" width="8" height="10" rx="${v.holeRx}" fill="black"/>
+              <rect x="34" y="47" width="8" height="10" rx="${v.holeRx}" fill="black"/>
+              <rect x="34" y="64" width="8" height="10" rx="${v.holeRx}" fill="black"/>
+              <rect x="34" y="81" width="8" height="10" rx="${v.holeRx}" fill="black"/>
+              <rect x="54" y="37" width="40" height="15" rx="${v.cutRx}" fill="black"/>
+              <rect x="54" y="68" width="40" height="15" rx="${v.cutRx}" fill="black"/>
+            </mask>
+          </defs>
+          <rect x="8" y="8" width="104" height="104" rx="26" fill="url(#${gradId})"/>
+          <rect x="26" y="22" width="68" height="76" rx="${v.frameRx}" fill="#FFFFFF" mask="url(#${maskId})"/>
+        </svg>`;
+      }
+
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="${size}" height="${size}">
+        <defs>
+          <linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#F0812F"/>
+            <stop offset="52%" stop-color="#E03A2E"/>
+            <stop offset="100%" stop-color="#AC2A1E"/>
+          </linearGradient>
+          <mask id="${maskId}">
+            <rect x="0" y="0" width="120" height="120" fill="white"/>
+            <rect x="28" y="26" width="9" height="12" rx="${v.holeRx}" fill="black"/>
+            <rect x="28" y="45" width="9" height="12" rx="${v.holeRx}" fill="black"/>
+            <rect x="28" y="64" width="9" height="12" rx="${v.holeRx}" fill="black"/>
+            <rect x="28" y="83" width="9" height="12" rx="${v.holeRx}" fill="black"/>
+            <rect x="52" y="34" width="48" height="17" rx="${v.cutRx}" fill="black"/>
+            <rect x="52" y="69" width="48" height="17" rx="${v.cutRx}" fill="black"/>
+          </mask>
+        </defs>
+        <rect x="20" y="16" width="80" height="88" rx="${v.frameRx}" fill="${markFill}" mask="url(#${maskId})"/>
+      </svg>`;
+    }
+
+    function downloadVariant(id) {
+      const v = VARIANTS.find(x => x.id === id);
+      if (!v) return;
+      const svg = buildSvg(v, 'dark', 512, 'dl');
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `evostudio-sprocket-${id}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadHorizontal() {
+      const textColor = currentSurface === 'light' ? '#161414' : '#FFFFFF';
+      const subColor = currentSurface === 'light' ? '#6B6560' : 'rgba(255,255,255,0.72)';
+      const markFill = currentSurface === 'brand' ? '#FFFFFF' : 'url(#evoEmberH)';
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="880" height="240">
+        <defs>
+          <linearGradient id="evoEmberH" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#F0812F"/>
+            <stop offset="52%" stop-color="#E03A2E"/>
+            <stop offset="100%" stop-color="#AC2A1E"/>
+          </linearGradient>
+          <mask id="sprocketMaskH">
+            <rect x="0" y="0" width="120" height="120" fill="white"/>
+            <rect x="28" y="26" width="9" height="12" rx="2.5" fill="black"/>
+            <rect x="28" y="45" width="9" height="12" rx="2.5" fill="black"/>
+            <rect x="28" y="64" width="9" height="12" rx="2.5" fill="black"/>
+            <rect x="28" y="83" width="9" height="12" rx="2.5" fill="black"/>
+            <rect x="52" y="34" width="48" height="17" rx="4" fill="black"/>
+            <rect x="52" y="69" width="48" height="17" rx="4" fill="black"/>
+          </mask>
+        </defs>
+        <rect x="20" y="16" width="80" height="88" rx="14" fill="${markFill}" mask="url(#sprocketMaskH)"/>
+        <text x="122" y="70" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="44" font-weight="800" letter-spacing="2.2" fill="${textColor}">EVOSTUDIO</text>
+        <text x="124" y="92" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" letter-spacing="2.6" fill="${subColor}">POST-PRODUCTION MARKETPLACE</text>
+      </svg>`;
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `evostudio-sprocket-lockup-${currentSurface}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function render() {
+      const surfaceClass = currentSurface === 'dark' ? 'surface-dark' : (currentSurface === 'light' ? 'surface-light' : 'surface-brand');
+      const monoClass = isMono ? 'mono-filter' : '';
+
+      document.getElementById('variants').innerHTML = VARIANTS.map((v, i) => `
+        <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden flex flex-col">
+          <div class="${surfaceClass} ${monoClass} py-10 flex items-center justify-center">
+            ${buildSvg(v, currentSurface, 108, 'v' + i)}
+          </div>
+          <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-semibold">${v.name}</h3>
+              <p class="text-xs text-[var(--muted-foreground)] mt-1 leading-relaxed">${v.note}</p>
+            </div>
+            <button type="button" onclick="downloadVariant('${v.id}')" class="w-full py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs font-medium hover:bg-[var(--secondary)]">
+              Download SVG
+            </button>
+          </div>
+        </div>
+      `).join('');
+
+      const scaleRow = document.getElementById('scaleRow');
+      scaleRow.className = `rounded-lg p-6 flex flex-wrap items-end justify-around gap-6 ${surfaceClass} ${monoClass}`;
+      scaleRow.innerHTML = [96, 64, 40, 24, 16].map((sz, i) => `
+        <div class="flex flex-col items-center gap-2">
+          ${buildSvg(VARIANTS[0], currentSurface, sz, 's' + i)}
+          <span class="text-xs font-mono opacity-70">${sz}px</span>
+        </div>
+      `).join('');
+
+      const lockupBox = document.getElementById('lockupBox');
+      lockupBox.className = `rounded-lg px-6 py-10 flex flex-wrap items-center justify-center gap-4 ${surfaceClass} ${monoClass}`;
+      lockupBox.innerHTML = `
+        ${buildSvg(VARIANTS[0], currentSurface, 72, 'lk')}
+        <div>
+          <div style="font-size:2rem; font-weight:800; letter-spacing:0.06em; line-height:1;">EVOSTUDIO</div>
+          <div style="font-size:0.75rem; font-weight:600; letter-spacing:0.22em; opacity:0.75; margin-top:4px;">POST-PRODUCTION MARKETPLACE</div>
+        </div>
+      `;
+    }
+
+    document.querySelectorAll('.surf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentSurface = btn.dataset.surface;
+        document.querySelectorAll('.surf-btn').forEach(b => {
+          b.className = 'surf-btn px-2.5 py-1 rounded-md text-[var(--muted-foreground)]';
+        });
+        btn.className = 'surf-btn px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)]';
+        render();
+      });
+    });
+
+    document.getElementById('monoToggle').addEventListener('click', (e) => {
+      isMono = !isMono;
+      e.target.className = isMono
+        ? 'px-3 py-1.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium'
+        : 'px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--muted-foreground)]';
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

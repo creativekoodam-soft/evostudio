@@ -138,7 +138,7 @@ gh auth switch --user creativekoodam-soft && git push
 - **Typography:** `Inter` (UI/sans) + `JetBrains Mono` (numbers, KPIs, prices, codes with `tabular-nums`). Both bundled as variable fonts in Flutter (`assets/fonts/`).
 - **i18n (EN / தமிழ்):** Bilingual dictionary in `public/app.js` (`toggleLanguage()`, `headerLangToggleBtn`) and `evostudio_mobile/lib/localization/i18n.dart`.
 - **Cache Busting:** Bump query versions in `public/index.html` whenever changing JS/CSS:
-  - Currently: `styles.css?v=41`, `app.js?v=60`.
+  - Currently: `styles.css?v=41`, `app.js?v=61`.
 - **Auth PIN Policy:** **6-digit PIN** required for new signup/registration/reset; **4–6 digit PIN** accepted on login for backwards compatibility.
 
 ---
@@ -176,8 +176,24 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 ## 6. Current Status & Pending Backlog
 
 - **Latest Verified Commit (before this doc):** `e51dba9` — *Remove fake signup defaults, add Edit Profile & Photos modal, unify ₹1,499/mo copy (app.js?v=56)*
-- **Current Web Asset Versions:** `app.js?v=60`, `styles.css?v=41`
+- **Current Web Asset Versions:** `app.js?v=61`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Completed in Prompt #62 (Official Evostudio Sprocket Logo Rollout & Cinema Splash Animation)
+- **Web Logo Rollout (`/Users/creativekoodam/Gemapp/evostudio`):**
+  - Installed `brand/evostudio_sprocket_mark.svg` as `public/icon.svg` and `brand/evostudio_sprocket_horizontal.svg` as `public/logo-horizontal.svg`.
+  - Updated favicons, header brand marks, login card logos, and `.brand-logo-svg` sizing (`object-fit: contain`, zero clipping) across `public/index.html`, `public/admin.html`, `public/evotrap.html`, `public/pay.html`, `public/legal.html`, and `public/styles.css`.
+  - Added official Sprocket horizontal lockup header (`logo-horizontal.svg`) to printable GST Invoices and Quotations in `public/app.js` and bumped `app.js?v=61` in `public/index.html` and `public/admin.html`.
+- **Flutter Mobile Icons & Brand Mark (`/Users/creativekoodam/Gemapp/evostudio_mobile`):**
+  - Generated crisp SDF anti-aliased PNG assets from `brand/evostudio_sprocket_mark.svg`:
+    - Android launcher icons across `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png` on cinema-dark `#0C0C0E` with subtle warm Ember glow.
+    - Play Store icon at `brand/play_store_icon_512.png` (`512x512`, opaque background, safe padding).
+    - Transparent in-app marks `assets/images/evostudio_sprocket_mark.png` and `assets/images/evostudio_sprocket_mark_white.png` registered in `pubspec.yaml`.
+  - Replaced the legacy equaliser bars in `EmberLogo` (`lib/design/emberglass.dart`) with the official Sprocket mark so `login_screen.dart`, `creator_home_screen.dart`, and `studio_os_screen.dart` all display the new logo.
+- **Cinema Sprocket Splash Animation (`lib/screens/splash_screen.dart`):**
+  - Redesigned `SplashScreen` around a smooth 1.65s single-controller animation: Sprocket mark fades and scales in (`Curves.easeOutBack`) with a crisp cinema-reel quarter-turn locking cleanly upright over a warm Ember radial glow.
+  - **Evostudio** wordmark + `"Chennai Post-Production OS"` subtitle slides/fades in beneath, transitioning via `FadeTransition` into `LoginScreen` / authenticated home with existing token auto-login intact.
+  - Updated `test/widget_test.dart`; verified `flutter analyze`, `flutter test`, and rebuilt signed `app-release.aab` & `app-release.apk`.
 
 ### Completed in Prompt #61 (Play Store Closed Testing Prep — `applicationId` & Release Signing Config)
 - Audited `/Users/creativekoodam/Gemapp/evostudio_mobile/android/app/build.gradle.kts`, `AndroidManifest.xml`, and `pubspec.yaml` (`version: 1.0.0+1`).
