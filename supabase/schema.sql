@@ -455,6 +455,25 @@ CREATE TABLE IF NOT EXISTS support_tickets (
   updated_at TEXT NOT NULL
 );
 
+-- 19. SUBSCRIPTION INVOICES (Evolution Entertainment SaaS Billing)
+CREATE TABLE IF NOT EXISTS subscription_invoices (
+  id TEXT PRIMARY KEY,
+  invoice_code TEXT NOT NULL,
+  studio_id TEXT NOT NULL,
+  studio_name TEXT NOT NULL,
+  studio_gstin TEXT DEFAULT '',
+  billing_cycle TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  gst_percentage INTEGER NOT NULL DEFAULT 0,
+  gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+  total_paise INTEGER NOT NULL,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  cashfree_order_id TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'paid',
+  created_at TEXT NOT NULL
+);
+
 -- Supabase-only Row-Level Security Policies (skipped automatically on plain PostgreSQL without auth.uid())
 DO $$ BEGIN
   IF EXISTS (

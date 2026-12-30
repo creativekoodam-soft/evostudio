@@ -83,6 +83,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_studio_quotations_update_status(payload)
     elif endpoint == "/api/studio/subscription/start-trial":
         h.handle_studio_subscription_start_trial(payload)
+    elif endpoint == "/api/studio/subscription/create-order":
+        h.handle_studio_subscription_create_order(payload)
     elif endpoint == "/api/studio/team/add":
         h.handle_studio_team_add(payload)
     elif endpoint == "/api/studio/team/update":
@@ -3424,6 +3426,119 @@ def run_tests():
             assert parsed_log["error"] == "simulated db boom"
 
             print("ALL PROMPT #59 (SUPABASE STORAGE, HEALTH & STRUCTURED 500 LOGGING) TESTS PASSED!")
+
+            # --- Prompt #60: Self-Serve Pro Subscription Checkout & Invoices ---
+            saved_cf_env = {
+                k: os.environ.get(k)
+                for k in ("CASHFREE_APP_ID", "CASHFREE_SECRET_KEY", "EVOSTUDIO_ALLOW_MOCK_PAY", "PLATFORM_GSTIN", "PLATFORM_LEGAL_NAME")
+            }
+            orig_cf_req = server.cashfree_api_request
+            try:
+                os.environ["CASHFREE_APP_ID"] = "cf_test_sub_app"
+                os.environ["CASHFREE_SECRET_KEY"] = "cf_test_sub_secret"
+                os.environ.pop("PLATFORM_GSTIN", None)
+                os.environ.pop("PLATFORM_LEGAL_NAME", None)
+
+                cf_captured = []
+
+                def _mock_cf_sub(method, path, body=None):
+                    cf_captured.append({"method": method, "path": path, "body": body})
+                    if method == "POST" and path == "/orders":
+                        return {
+                            "cf_order_id": f"cf_sub_{len(cf_captured)}",
+                            "payment_session_id": f"session_sub_{len(cf_captured)}",
+                        }
+                    if method == "GET" and path.startswith("/orders/"):
+                        return {"order_status": "PAID", "order_id": path.split("/orders/", 1)[1]}
+                    return {}
+
+                server.cashfree_api_request = _mock_cf_sub
+
+                # 1. RBAC: Engineer & Creator get 403
+                api_post(
+                    "/api/studio/subscription/create-order",
+                    {"studio_id": "stu-1", "billing_cycle": "monthly"},
+                    token=stu1_eng_token,
+                    expect_status=403,
+                )
+                api_post(
+                    "/api/studio/subscription/create-order",
+                    {"studio_id": "stu-1", "billing_cycle": "monthly"},
+                    token=creator_token,
+                    expect_status=403,
+                )
+
+                # 2. Owner creates monthly (₹1,499) & annual (₹14,990) orders with NO order_splits
+                ord_m = api_post(
+                    "/api/studio/subscription/create-order",
+                    {"studio_id": "stu-1", "billing_cycle": "monthly"},
+                    token=stu1_owner_token,
+                    expect_status=200,
+                )
+                assert ord_m["amount_inr"] == 1499
+                assert ord_m["gst_percentage"] == 0
+                assert "order_splits" not in (cf_captured[-1]["body"] or {}), "Subscription order MUST NOT have order_splits"
+
+                ord_a = api_post(
+                    "/api/studio/subscription/create-order",
+                    {"studio_id": "stu-1", "billing_cycle": "annual"},
+                    token=stu1_owner_token,
+                    expect_status=200,
+                )
+                assert ord_a["amount_inr"] == 14990
+                assert "order_splits" not in (cf_captured[-1]["body"] or {}), "Annual subscription order MUST NOT have order_splits"
+
+                # 3. Verify monthly order -> activates Pro, sets plan_expires_at, creates 1 SUB-... invoice
+                v1 = api_post(
+                    "/api/payments/verify-order",
+                    {"order_id": ord_m["order_id"]},
+                    token=stu1_owner_token,
+                    expect_status=200,
+                )
+                assert v1["subscription"]["plan_tier"] == "pro"
+                assert v1["subscription"]["plan_status"] == "active"
+                first_expiry = v1["subscription"]["plan_expires_at"]
+                assert first_expiry
+                assert v1["subscription_invoice"]["invoice_code"].startswith("SUB-")
+
+                # 4. Repeat verify-order -> idempotent, NO duplicate invoice, NO double extension
+                api_post(
+                    "/api/payments/verify-order",
+                    {"order_id": ord_m["order_id"]},
+                    token=stu1_owner_token,
+                    expect_status=200,
+                )
+                conn_sub = server.get_db()
+                inv_cnt = conn_sub.execute(
+                    "SELECT COUNT(*) FROM subscription_invoices WHERE cashfree_order_id = ?",
+                    (ord_m["order_id"],),
+                ).fetchone()[0]
+                exp_after = conn_sub.execute("SELECT plan_expires_at FROM studios WHERE id = 'stu-1'").fetchone()[0]
+                conn_sub.close()
+                assert inv_cnt == 1, f"Expected 1 subscription invoice, got {inv_cnt}"
+                assert exp_after == first_expiry, f"Expiry changed on repeat verify: {first_expiry} vs {exp_after}"
+
+                # 5. GET /api/studio/subscription exposes subscription_invoices to Owner only
+                import urllib.parse as _up
+                h_sub_owner = MockHandler(headers={"Authorization": f"Bearer {stu1_owner_token}"})
+                h_sub_owner.handle_studio_subscription(_up.urlparse("/api/studio/subscription?studio_id=stu-1"))
+                assert h_sub_owner.response_status == 200
+                assert len(h_sub_owner.response_data.get("subscription_invoices", [])) >= 1
+                assert h_sub_owner.response_data["platform_billing"]["legal_name"] == "Evolution Entertainment"
+
+                h_sub_eng = MockHandler(headers={"Authorization": f"Bearer {stu1_eng_token}"})
+                h_sub_eng.handle_studio_subscription(_up.urlparse("/api/studio/subscription?studio_id=stu-1"))
+                assert h_sub_eng.response_status == 200
+                assert "subscription_invoices" not in h_sub_eng.response_data
+
+                print("ALL PROMPT #60 (PRO SUBSCRIPTION CHECKOUT & INVOICES) TESTS PASSED!")
+            finally:
+                server.cashfree_api_request = orig_cf_req
+                for k, v in saved_cf_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
         finally:
             _urllib_req.urlopen = orig_urlopen
             if saved_sb_url is not None:

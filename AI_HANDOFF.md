@@ -72,6 +72,9 @@ gh auth switch --user creativekoodam-soft && git push
 | `SUPABASE_URL` | Optional Supabase project URL for persistent media storage |
 | `SUPABASE_SERVICE_ROLE_KEY` | Optional Supabase service role key for Storage uploads (secret) |
 | `SUPABASE_STORAGE_BUCKET` | Optional Storage bucket name (default: `evostudio-media`) |
+| `PLATFORM_LEGAL_NAME` | Optional SaaS invoice issuer name (default: `Evolution Entertainment`) |
+| `PLATFORM_ADDRESS` | Optional SaaS invoice issuer address (default: `Chennai, Tamil Nadu, India`) |
+| `PLATFORM_GSTIN` | Optional platform GSTIN (empty = Non-GST Bill of Supply; set = 18% GST w/ SAC `998314`) |
 | `HOST` / `PORT` | Server bind address & port (default Render injects `PORT`) |
 
 ---
@@ -135,7 +138,7 @@ gh auth switch --user creativekoodam-soft && git push
 - **Typography:** `Inter` (UI/sans) + `JetBrains Mono` (numbers, KPIs, prices, codes with `tabular-nums`). Both bundled as variable fonts in Flutter (`assets/fonts/`).
 - **i18n (EN / தமிழ்):** Bilingual dictionary in `public/app.js` (`toggleLanguage()`, `headerLangToggleBtn`) and `evostudio_mobile/lib/localization/i18n.dart`.
 - **Cache Busting:** Bump query versions in `public/index.html` whenever changing JS/CSS:
-  - Currently: `styles.css?v=41`, `app.js?v=59`.
+  - Currently: `styles.css?v=41`, `app.js?v=60`.
 - **Auth PIN Policy:** **6-digit PIN** required for new signup/registration/reset; **4–6 digit PIN** accepted on login for backwards compatibility.
 
 ---
@@ -173,8 +176,18 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 ## 6. Current Status & Pending Backlog
 
 - **Latest Verified Commit (before this doc):** `e51dba9` — *Remove fake signup defaults, add Edit Profile & Photos modal, unify ₹1,499/mo copy (app.js?v=56)*
-- **Current Web Asset Versions:** `app.js?v=59`, `styles.css?v=41`
+- **Current Web Asset Versions:** `app.js?v=60`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Completed in Prompt #60 (Self-Serve Pro Subscription Checkout & Evolution Entertainment Invoices)
+- Added `subscription_invoices` table idempotently in `server.py` (SQLite `migrate_db()` & Postgres `init_db()`) and `supabase/schema.sql`.
+- Added dynamic platform billing helpers (`get_platform_billing_config()`, `compute_subscription_pricing()`) reading optional `PLATFORM_LEGAL_NAME` (default `Evolution Entertainment`), `PLATFORM_ADDRESS`, and `PLATFORM_GSTIN` (empty → Non-GST *Bill of Supply*; set → 18% GST via `round_gst_paise` with SAC `998314`).
+- Added Owner-only `POST /api/studio/subscription/create-order` (`monthly` → `149900` paise / `₹1,499`, `annual` → `1499000` paise / `₹14,990`; `403` for Engineers/Creators). Creates a Cashfree order with **NO `order_splits`** (100% revenue to Evolution Entertainment).
+- Updated `_fulfill_payment_order` (called idempotently by both `/api/payments/verify-order` and `/api/payments/webhook`) with `_execute_subscription_fulfillment`: activates `plan_tier = 'pro'`, `plan_status = 'active'`, `billing_cycle`, extends `plan_expires_at` by `30` or `365` days, and issues a single `SUB-YYYY-NNN` row in `subscription_invoices`.
+- Updated `GET /api/studio/subscription` to return `platform_billing` and Owner-only `subscription_invoices` (hidden from Engineers/Creators).
+- Web Studio Partner OS (`app.js?v=60`, `public/index.html`, `public/admin.html`): wired **Upgrade Monthly (`₹1,499/mo`)** & **Upgrade Annual (`₹14,990/yr · Save 2 Months`)** buttons through Cashfree Web SDK v3 modal → `/api/payments/verify-order`, plus **Subscription Billing History** with a **Print / PDF Invoice** Emberglass invoice window issued by **Evolution Entertainment**.
+- Flutter Mobile (`evostudio_mobile`): added `createSubscriptionOrder` in `api_client.dart`, `CashfreeCheckoutHelper.paySubscription` in `cashfree_checkout_helper.dart`, wired **Upgrade Monthly / Annual** and **Subscription Invoices** with **Print / Save PDF** (`pdf` + `printing`) in `studio_os_screen.dart`.
+- Added Prompt #60 tests in `test_evostudio.py` covering Owner monthly/annual order creation without `order_splits`, Engineer/Creator `403`, idempotent `verify-order` activation & single `SUB-...` invoice creation, and Owner-only invoice visibility.
 
 ### Completed in Prompt #59 (Supabase Storage Adapter, Health & Structured 500 Logging)
 - Added zero-dependency stdlib (`urllib.request`) **Supabase Storage** adapter in `server.py`:
@@ -241,7 +254,7 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #60)
+### Pending Next Tasks (starting at Prompt #61)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**

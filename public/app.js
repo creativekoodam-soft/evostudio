@@ -8242,15 +8242,59 @@ function renderStudioPlanBillingSection(studio) {
                 : ''
             }
             ${
-              isOwner && !sub.has_pro
-                ? `<button type="button" class="btn btn-ghost" style="padding:8px 14px; font-size:0.78rem;" onclick="showToast('Cashfree Pro Subscription checkout activating soon — contact support or use 30-day free trial!')">Upgrade to Pro (₹1,499/mo)</button>`
-                : sub.has_pro
-                ? `<span class="pill-open">✓ Pro Active</span>`
+              isOwner
+                ? `<button type="button" class="btn btn-primary" style="padding:8px 14px; font-size:0.78rem;" onclick="startProSubscriptionCheckout('${studio.id}', 'monthly')">Upgrade Monthly (₹1,499/mo)</button>
+                   <button type="button" class="btn btn-emerald" style="padding:8px 14px; font-size:0.78rem;" onclick="startProSubscriptionCheckout('${studio.id}', 'annual')">Upgrade Annual (₹14,990/yr · Save 2 Months)</button>`
+                : ''
+            }
+            ${
+              sub.has_pro
+                ? `<span class="pill-open" style="align-self:center;">✓ Pro Active${sub.plan_expires_at ? ` · Until ${escapeHtml(sub.plan_expires_at)}` : ''}</span>`
                 : ''
             }
           </div>
         </div>
       </div>
+      ${
+        isOwner
+          ? (() => {
+              const subInvs = Array.isArray(STUDIO_SUBSCRIPTION_DATA?.subscription_invoices)
+                ? STUDIO_SUBSCRIPTION_DATA.subscription_invoices
+                : [];
+              return `
+        <div class="card-box" style="margin-top:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <div style="font-size:0.7rem; font-weight:800; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">Evolution Entertainment · SAC 998314</div>
+              <div style="font-weight:800; font-size:0.95rem; margin-top:2px;">Subscription Billing History</div>
+            </div>
+            <span class="tag">${subInvs.length} Invoice${subInvs.length === 1 ? '' : 's'}</span>
+          </div>
+          ${
+            subInvs.length === 0
+              ? `<div style="font-size:0.8rem; color:var(--text-secondary); padding:10px 0;">No paid subscription invoices yet. Upgrade to Pro above to generate your first Evolution Entertainment invoice.</div>`
+              : `<div style="display:flex; flex-direction:column; gap:8px;">
+                  ${subInvs
+                    .map(
+                      (inv) => `
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,0.7);">
+                      <div>
+                        <div style="font-weight:800; font-size:0.84rem;" class="mono-num">${escapeHtml(inv.invoice_code)} · ${escapeHtml(inv.billing_cycle === 'annual' ? 'Pro Annual' : 'Pro Monthly')}</div>
+                        <div style="font-size:0.73rem; color:var(--text-secondary);">Period: ${escapeHtml(inv.period_start)} to ${escapeHtml(inv.period_end)} · ${inv.gst_percentage > 0 ? `Tax Invoice (${inv.gst_percentage}% GST)` : 'Bill of Supply (Non-GST)'}</div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:10px;">
+                        <strong class="mono-num" style="font-size:0.9rem;">₹${Number((inv.total_paise || 0) / 100).toLocaleString('en-IN')}</strong>
+                        <button type="button" class="btn btn-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="printSubscriptionInvoice('${escapeHtml(inv.id)}')">Print / PDF Invoice</button>
+                      </div>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>`;
+            })()
+          : ''
+      }
       ${
         isOwner
           ? `
@@ -8272,6 +8316,159 @@ function renderStudioPlanBillingSection(studio) {
       }
     </div>
   `;
+}
+
+async function startProSubscriptionCheckout(studioId, billingCycle) {
+  try {
+    showToast(`Preparing ${billingCycle === 'annual' ? 'Annual' : 'Monthly'} Pro checkout...`);
+    const orderRes = await apiCall('/api/studio/subscription/create-order', {
+      studio_id: studioId,
+      billing_cycle: billingCycle,
+    });
+    const { order_id, payment_session_id, cf_env } = orderRes;
+    if (!order_id || !payment_session_id) {
+      throw new Error('Invalid subscription order response from server.');
+    }
+
+    if (String(payment_session_id).startsWith('session_mock_')) {
+      await apiCall('/api/payments/verify-order', { order_id });
+    } else {
+      if (typeof Cashfree !== 'function') {
+        throw new Error('Cashfree Web SDK failed to load. Please refresh and try again.');
+      }
+      const cashfree = Cashfree({ mode: cf_env === 'production' ? 'production' : 'sandbox' });
+      const result = await cashfree.checkout({
+        paymentSessionId: payment_session_id,
+        redirectTarget: '_modal',
+      });
+      if (result && result.error) {
+        throw new Error(result.error.message || 'Payment cancelled or failed.');
+      }
+      await apiCall('/api/payments/verify-order', { order_id });
+    }
+
+    await fetchStudioSubscription(true);
+    await loadState();
+    showToast('Evostudio Pro activated! Invoice issued under Evolution Entertainment.');
+  } catch (err) {
+    showToast(err.message || 'Subscription checkout failed.');
+  }
+}
+
+function printSubscriptionInvoice(invoiceId) {
+  const list = Array.isArray(STUDIO_SUBSCRIPTION_DATA?.subscription_invoices)
+    ? STUDIO_SUBSCRIPTION_DATA.subscription_invoices
+    : [];
+  const inv = list.find((x) => x.id === invoiceId);
+  if (!inv) {
+    showToast('Subscription invoice not found.');
+    return;
+  }
+  const pb = STUDIO_SUBSCRIPTION_DATA?.platform_billing || {
+    legal_name: 'Evolution Entertainment',
+    address: 'Chennai, Tamil Nadu, India',
+    gstin: '',
+    sac_code: '998314',
+    is_gst_registered: false,
+  };
+  const isTax = Number(inv.gst_percentage || 0) > 0;
+  const docTitle = isTax ? 'TAX INVOICE' : 'BILL OF SUPPLY';
+  const fmtInr = (paise) => `₹${Number((paise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(inv.invoice_code)} — ${escapeHtml(pb.legal_name)}</title>
+  <style>
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 32px; }
+    .inv-card { max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 32px; box-shadow: 0 10px 30px rgba(15,23,42,0.06); }
+    .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #dc2626; padding-bottom: 18px; margin-bottom: 22px; }
+    .brand { font-size: 1.4rem; font-weight: 900; color: #dc2626; letter-spacing: -0.02em; }
+    .kicker { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; font-size: 0.85rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
+    th { background: #f8fafc; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; }
+    .right { text-align: right; font-variant-numeric: tabular-nums; }
+    .total-row td { font-weight: 900; font-size: 1rem; border-top: 2px solid #0f172a; border-bottom: none; }
+    .foot { margin-top: 28px; font-size: 0.76rem; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 14px; display: flex; justify-content: space-between; }
+    @media print { body { background: #fff; padding: 0; } .inv-card { border: none; box-shadow: none; } .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="inv-card">
+    <div class="top">
+      <div>
+        <div class="brand">evostudio</div>
+        <div style="font-weight:800; font-size:0.95rem; margin-top:4px;">${escapeHtml(pb.legal_name)}</div>
+        <div style="font-size:0.8rem; color:#475569;">${escapeHtml(pb.address)}</div>
+        ${pb.gstin ? `<div style="font-size:0.78rem; color:#334155; margin-top:2px;">GSTIN: <strong>${escapeHtml(pb.gstin)}</strong></div>` : `<div style="font-size:0.75rem; color:#64748b; margin-top:2px;">Non-GST Bill of Supply</div>`}
+      </div>
+      <div style="text-align:right;">
+        <div class="kicker">${docTitle}</div>
+        <div style="font-size:1.15rem; font-weight:900; margin-top:4px;">${escapeHtml(inv.invoice_code)}</div>
+        <div style="font-size:0.78rem; color:#475569; margin-top:4px;">Issued: ${escapeHtml((inv.created_at || '').slice(0, 10))}</div>
+        <div style="font-size:0.74rem; color:#059669; font-weight:800; margin-top:4px;">STATUS: PAID</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div>
+        <div class="kicker">Billed To</div>
+        <div style="font-weight:800; margin-top:4px;">${escapeHtml(inv.studio_name)}</div>
+        ${inv.studio_gstin ? `<div style="color:#334155;">GSTIN: ${escapeHtml(inv.studio_gstin)}</div>` : `<div style="color:#64748b;">GSTIN: Not Provided</div>`}
+      </div>
+      <div style="text-align:right;">
+        <div class="kicker">Service Details</div>
+        <div style="margin-top:4px;">SAC Code: <strong>${escapeHtml(pb.sac_code || '998314')}</strong></div>
+        <div>Period: <strong>${escapeHtml(inv.period_start)}</strong> to <strong>${escapeHtml(inv.period_end)}</strong></div>
+        <div style="font-size:0.75rem; color:#64748b;">Order: ${escapeHtml(inv.cashfree_order_id || '-')}</div>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th>SAC</th>
+          <th>Billing Cycle</th>
+          <th class="right">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Evostudio Pro Studio OS Subscription</td>
+          <td>${escapeHtml(pb.sac_code || '998314')}</td>
+          <td>${escapeHtml(inv.billing_cycle === 'annual' ? 'Annual (365 days)' : 'Monthly (30 days)')}</td>
+          <td class="right">${fmtInr(inv.amount_paise)}</td>
+        </tr>
+        ${
+          isTax
+            ? `<tr>
+                <td colspan="3" class="right">GST (${inv.gst_percentage}%)</td>
+                <td class="right">${fmtInr(inv.gst_amount_paise)}</td>
+              </tr>`
+            : ''
+        }
+        <tr class="total-row">
+          <td colspan="3" class="right">Total Paid</td>
+          <td class="right">${fmtInr(inv.total_paise)}</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="foot">
+      <span>Computer-generated invoice issued by ${escapeHtml(pb.legal_name)}.</span>
+      <button class="no-print" onclick="window.print()" style="padding:6px 14px; border-radius:8px; background:#dc2626; color:#fff; border:none; font-weight:700; cursor:pointer;">Print / Save PDF</button>
+    </div>
+  </div>
+</body>
+</html>`;
+  const w = window.open('', '_blank', 'width=820,height=760');
+  if (!w) {
+    showToast('Please allow popups to print the invoice.');
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
 }
 
 // ============================================================================

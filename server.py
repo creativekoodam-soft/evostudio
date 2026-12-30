@@ -981,6 +981,47 @@ def get_db():
 
 PRO_MONTHLY_PAISE = 149900
 PRO_ANNUAL_PAISE = 1499000
+PLATFORM_SUBSCRIPTION_SAC = "998314"
+
+
+def get_platform_billing_config() -> Dict[str, Any]:
+    """Read optional platform legal/tax billing metadata dynamically."""
+    legal_name = os.environ.get("PLATFORM_LEGAL_NAME", "Evolution Entertainment").strip() or "Evolution Entertainment"
+    address = os.environ.get("PLATFORM_ADDRESS", "Chennai, Tamil Nadu, India").strip() or "Chennai, Tamil Nadu, India"
+    gstin = os.environ.get("PLATFORM_GSTIN", "").strip().upper()
+    return {
+        "legal_name": legal_name,
+        "address": address,
+        "gstin": gstin,
+        "sac_code": PLATFORM_SUBSCRIPTION_SAC,
+        "is_gst_registered": bool(gstin),
+    }
+
+
+def compute_subscription_pricing(billing_cycle: str) -> Dict[str, Any]:
+    """Server-authoritative pricing for Evostudio Pro subscriptions (100% Evolution Entertainment)."""
+    cycle = str(billing_cycle or "monthly").strip().lower()
+    if cycle not in ("monthly", "annual"):
+        raise ValueError("billing_cycle must be 'monthly' or 'annual'.")
+    amount_paise = PRO_ANNUAL_PAISE if cycle == "annual" else PRO_MONTHLY_PAISE
+    days = 365 if cycle == "annual" else 30
+    pb = get_platform_billing_config()
+    if pb["is_gst_registered"]:
+        gst_pct = 18
+        gst_amount_paise = round_gst_paise(amount_paise, is_gst_reg=True)
+    else:
+        gst_pct = 0
+        gst_amount_paise = 0
+    total_paise = amount_paise + gst_amount_paise
+    return {
+        "billing_cycle": cycle,
+        "days": days,
+        "amount_paise": amount_paise,
+        "gst_percentage": gst_pct,
+        "gst_amount_paise": gst_amount_paise,
+        "total_paise": total_paise,
+        "amount_inr": int(round(total_paise / 100.0)),
+    }
 
 
 def studio_has_pro(studio_row) -> bool:
@@ -1561,6 +1602,27 @@ def migrate_db(cur):
     ]:
         if col_name not in existing_st_cols:
             cur.execute(f"ALTER TABLE support_tickets ADD COLUMN {col_name} {col_type};")
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS subscription_invoices (
+            id TEXT PRIMARY KEY,
+            invoice_code TEXT NOT NULL,
+            studio_id TEXT NOT NULL,
+            studio_name TEXT NOT NULL,
+            studio_gstin TEXT DEFAULT '',
+            billing_cycle TEXT NOT NULL,
+            amount_paise INTEGER NOT NULL,
+            gst_percentage INTEGER NOT NULL DEFAULT 0,
+            gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+            total_paise INTEGER NOT NULL,
+            period_start TEXT NOT NULL,
+            period_end TEXT NOT NULL,
+            cashfree_order_id TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'paid',
+            created_at TEXT NOT NULL
+        );
+        """
+    )
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1738,6 +1800,27 @@ def init_db():
         )
         cur.execute("ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS booking_id TEXT NOT NULL DEFAULT '';")
         cur.execute("ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS proof_image_url TEXT NOT NULL DEFAULT '';")
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS subscription_invoices (
+                id TEXT PRIMARY KEY,
+                invoice_code TEXT NOT NULL,
+                studio_id TEXT NOT NULL,
+                studio_name TEXT NOT NULL,
+                studio_gstin TEXT DEFAULT '',
+                billing_cycle TEXT NOT NULL,
+                amount_paise INTEGER NOT NULL,
+                gst_percentage INTEGER NOT NULL DEFAULT 0,
+                gst_amount_paise INTEGER NOT NULL DEFAULT 0,
+                total_paise INTEGER NOT NULL,
+                period_start TEXT NOT NULL,
+                period_end TEXT NOT NULL,
+                cashfree_order_id TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'paid',
+                created_at TEXT NOT NULL
+            );
+            """
+        )
         backfill_booking_tracking_and_payments(cur)
         conn.commit()
 
@@ -3987,6 +4070,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_quotations_update_status(payload)
             elif parsed.path == "/api/studio/subscription/start-trial":
                 self.handle_studio_subscription_start_trial(payload)
+            elif parsed.path == "/api/studio/subscription/create-order":
+                self.handle_studio_subscription_create_order(payload)
             elif parsed.path == "/api/studio/team/add":
                 self.handle_studio_team_add(payload)
             elif parsed.path == "/api/studio/team/update":
@@ -5470,6 +5555,11 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 return err, status_code
             result = self._execute_balance_payment(cur, prepared)
             fulfilled_booking_id = order_row["booking_id"] or result.get("paid_booking_id")
+        elif purpose == "subscription":
+            result, status_code = self._execute_subscription_fulfillment(cur, order_row, order_payload)
+            if status_code != 200:
+                return result, status_code
+            fulfilled_booking_id = None
         else:
             return {"ok": False, "error": f"Unknown payment order purpose: {purpose}"}, 400
 
@@ -7840,6 +7930,110 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             },
         }
 
+    def _execute_subscription_fulfillment(self, cur, order_row, order_payload):
+        """Idempotently activate/extend Pro subscription and issue Evolution Entertainment invoice."""
+        order_id = order_row["order_id"]
+        studio_id = resolve_studio_id(order_payload.get("studio_id"))
+        if not studio_id:
+            return {"ok": False, "error": "Missing studio_id in subscription payment order."}, 400
+
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            return {"ok": False, "error": "Studio not found for subscription activation."}, 404
+        sd = dict(studio)
+
+        existing_inv = cur.execute(
+            "SELECT * FROM subscription_invoices WHERE cashfree_order_id = ?",
+            (order_id,),
+        ).fetchone()
+        if existing_inv:
+            return {
+                "already_paid": True,
+                "order_id": order_id,
+                "subscription": self._build_subscription_payload(studio),
+                "subscription_invoice": dict(existing_inv),
+            }, 200
+
+        billing_cycle = str(order_payload.get("billing_cycle") or "monthly").strip().lower()
+        if billing_cycle not in ("monthly", "annual"):
+            billing_cycle = "monthly"
+        days = 365 if billing_cycle == "annual" else 30
+
+        today_dt = datetime.strptime(datetime.now().strftime("%Y-%m-%d"), "%Y-%m-%d")
+        base_dt = today_dt
+        cur_exp = str(sd.get("plan_expires_at") or "").strip()
+        if cur_exp:
+            try:
+                exp_dt = datetime.strptime(cur_exp[:10], "%Y-%m-%d")
+                if exp_dt > today_dt:
+                    base_dt = exp_dt
+            except ValueError:
+                pass
+        period_start = base_dt.strftime("%Y-%m-%d")
+        period_end = (base_dt + timedelta(days=days)).strftime("%Y-%m-%d")
+
+        cur.execute(
+            """
+            UPDATE studios
+            SET plan_tier = 'pro',
+                plan_status = 'active',
+                billing_cycle = ?,
+                plan_expires_at = ?,
+                subscription_tier = 'pro_saas'
+            WHERE id = ?
+            """,
+            (billing_cycle, period_end, studio_id),
+        )
+
+        year_str = datetime.now().strftime("%Y")
+        cnt_row = cur.execute(
+            "SELECT COUNT(*) FROM subscription_invoices WHERE invoice_code LIKE ?",
+            (f"SUB-{year_str}-%",),
+        ).fetchone()
+        seq = int(cnt_row[0] if cnt_row else 0) + 1
+        invoice_code = f"SUB-{year_str}-{seq:03d}"
+        inv_id = f"subinv-{secrets.token_hex(4)}"
+        now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        pricing = compute_subscription_pricing(billing_cycle)
+        amount_paise = int(order_payload.get("amount_paise") or pricing["amount_paise"])
+        gst_pct = int(order_payload.get("gst_percentage") if order_payload.get("gst_percentage") is not None else pricing["gst_percentage"])
+        gst_amount_paise = int(order_payload.get("gst_amount_paise") if order_payload.get("gst_amount_paise") is not None else pricing["gst_amount_paise"])
+        total_paise = int(order_payload.get("total_paise") or (amount_paise + gst_amount_paise))
+
+        cur.execute(
+            """
+            INSERT INTO subscription_invoices (
+                id, invoice_code, studio_id, studio_name, studio_gstin,
+                billing_cycle, amount_paise, gst_percentage, gst_amount_paise,
+                total_paise, period_start, period_end, cashfree_order_id, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)
+            """,
+            (
+                inv_id,
+                invoice_code,
+                studio_id,
+                str(sd.get("name") or order_payload.get("studio_name") or ""),
+                str(sd.get("gstin") or order_payload.get("studio_gstin") or ""),
+                billing_cycle,
+                amount_paise,
+                gst_pct,
+                gst_amount_paise,
+                total_paise,
+                period_start,
+                period_end,
+                order_id,
+                now_iso,
+            ),
+        )
+        updated_studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        inv_row = cur.execute("SELECT * FROM subscription_invoices WHERE id = ?", (inv_id,)).fetchone()
+        return {
+            "order_id": order_id,
+            "subscription": self._build_subscription_payload(updated_studio),
+            "subscription_invoice": dict(inv_row) if inv_row else None,
+        }, 200
+
     def handle_studio_subscription(self, parsed):
         """GET /api/studio/subscription — Owner/Engineer plan, trial & entitlements view."""
         user = self.get_current_user()
@@ -7858,15 +8052,138 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "Forbidden: Cross-studio access denied."}, 403)
                 return
 
+        is_owner = (user.get("role") == "admin") or ((user.get("staff_role") or "owner").strip().lower() == "owner")
         conn = get_db()
         cur = conn.cursor()
         studio = cur.execute("SELECT * FROM studios WHERE id = ?", (req_studio_id,)).fetchone()
-        conn.close()
         if not studio:
+            conn.close()
             self._send_json({"ok": False, "error": "Studio not found."}, 404)
             return
 
-        self._send_json({"ok": True, "subscription": self._build_subscription_payload(studio)}, 200)
+        resp = {
+            "ok": True,
+            "subscription": self._build_subscription_payload(studio),
+            "platform_billing": get_platform_billing_config(),
+        }
+        if is_owner:
+            inv_rows = cur.execute(
+                "SELECT * FROM subscription_invoices WHERE studio_id = ? ORDER BY created_at DESC, id DESC",
+                (req_studio_id,),
+            ).fetchall()
+            resp["subscription_invoices"] = [dict(r) for r in inv_rows]
+        conn.close()
+        self._send_json(resp, 200)
+
+    def handle_studio_subscription_create_order(self, p):
+        """POST /api/studio/subscription/create-order — Owner-only Pro subscription Cashfree order (NO order_splits)."""
+        user, studio_id = self._require_studio_owner(p.get("studio_id"))
+        if not user:
+            return
+
+        billing_cycle = str(p.get("billing_cycle") or "monthly").strip().lower()
+        if billing_cycle not in ("monthly", "annual"):
+            self._send_json({"ok": False, "error": "billing_cycle must be 'monthly' or 'annual'."}, 400)
+            return
+
+        cfg = get_cashfree_config()
+        has_creds = bool(cfg["app_id"] and cfg["secret_key"])
+        if not has_creds and not cfg["allow_mock"]:
+            self._send_json({"ok": False, "error": "Cashfree API credentials not configured on server."}, 503)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        studio = cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not studio:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        sd = dict(studio)
+
+        pricing = compute_subscription_pricing(billing_cycle)
+        amount_inr = int(pricing["amount_inr"])
+        order_id = f"EVO_SUB_{int(time.time())}_{secrets.token_hex(4)}"
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        user_phone = normalize_phone(user.get("phone") or sd.get("whatsapp_number") or "") or "9840122334"
+
+        order_payload = {
+            "studio_id": studio_id,
+            "studio_name": str(sd.get("name") or ""),
+            "studio_gstin": str(sd.get("gstin") or ""),
+            "billing_cycle": billing_cycle,
+            "amount_paise": pricing["amount_paise"],
+            "gst_percentage": pricing["gst_percentage"],
+            "gst_amount_paise": pricing["gst_amount_paise"],
+            "total_paise": pricing["total_paise"],
+        }
+
+        cur.execute(
+            """
+            INSERT INTO payment_orders (
+                order_id, purpose, user_phone, booking_id, payload_json,
+                amount_inr, cf_order_id, payment_session_id, status, created_at, paid_at
+            ) VALUES (?, 'subscription', ?, NULL, ?, ?, NULL, NULL, 'pending', ?, NULL)
+            """,
+            (order_id, user_phone, json.dumps(order_payload), amount_inr, now_str),
+        )
+        conn.commit()
+
+        if has_creds:
+            try:
+                # Subscription revenue goes 100% to Evolution Entertainment — NEVER attach order_splits!
+                cf_body = {
+                    "order_id": order_id,
+                    "order_amount": float(amount_inr),
+                    "order_currency": "INR",
+                    "customer_details": {
+                        "customer_id": str(user.get("id") or f"studio_{studio_id}"),
+                        "customer_name": (user.get("name") or sd.get("name") or "Evostudio Partner")[:100],
+                        "customer_phone": user_phone,
+                    },
+                    "order_tags": {
+                        "purpose": "subscription",
+                        "studio_id": str(studio_id),
+                        "billing_cycle": billing_cycle,
+                    },
+                }
+                cf_resp = cashfree_api_request("POST", "/orders", cf_body)
+                cf_order_id = str(cf_resp.get("cf_order_id") or "")
+                payment_session_id = str(cf_resp.get("payment_session_id") or "")
+                if not payment_session_id:
+                    raise RuntimeError("Cashfree did not return a payment_session_id")
+            except Exception as e:
+                cur.execute("UPDATE payment_orders SET status = 'failed' WHERE order_id = ?", (order_id,))
+                conn.commit()
+                conn.close()
+                self._send_json({"ok": False, "error": str(e)}, 502)
+                return
+        else:
+            cf_order_id = f"cf_mock_{secrets.token_hex(6)}"
+            payment_session_id = f"session_mock_{secrets.token_hex(12)}"
+
+        cur.execute(
+            "UPDATE payment_orders SET cf_order_id = ?, payment_session_id = ? WHERE order_id = ?",
+            (cf_order_id, payment_session_id, order_id),
+        )
+        conn.commit()
+        conn.close()
+
+        self._send_json(
+            {
+                "ok": True,
+                "order_id": order_id,
+                "cf_order_id": cf_order_id,
+                "payment_session_id": payment_session_id,
+                "cf_env": cfg["cf_env"],
+                "amount_inr": amount_inr,
+                "billing_cycle": billing_cycle,
+                "gst_percentage": pricing["gst_percentage"],
+                "gst_amount_paise": pricing["gst_amount_paise"],
+                "total_paise": pricing["total_paise"],
+            },
+            200,
+        )
 
     def handle_studio_subscription_start_trial(self, p):
         """POST /api/studio/subscription/start-trial — Owner-only one-time 30-day Pro trial."""
