@@ -69,6 +69,9 @@ gh auth switch --user creativekoodam-soft && git push
 | `EVOSTUDIO_SEED_DEMO` | `0` for empty-slate production, `1` for demo seed |
 | `ADMIN_PHONE` / `ADMIN_PIN` / `ADMIN_NAME` | Bootstrap admin credentials when `EVOSTUDIO_SEED_DEMO=0` |
 | `EVOSTUDIO_ALLOW_MOCK_PAY` | Keep unset/`0` in production |
+| `SUPABASE_URL` | Optional Supabase project URL for persistent media storage |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional Supabase service role key for Storage uploads (secret) |
+| `SUPABASE_STORAGE_BUCKET` | Optional Storage bucket name (default: `evostudio-media`) |
 | `HOST` / `PORT` | Server bind address & port (default Render injects `PORT`) |
 
 ---
@@ -173,6 +176,15 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - **Current Web Asset Versions:** `app.js?v=59`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
 
+### Completed in Prompt #59 (Supabase Storage Adapter, Health & Structured 500 Logging)
+- Added zero-dependency stdlib (`urllib.request`) **Supabase Storage** adapter in `server.py`:
+  - Helpers `get_supabase_storage_config()`, `supabase_storage_enabled()`, and `upload_bytes_to_supabase_storage(raw_bytes, object_path, content_type)` reading `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` (default: `evostudio-media`).
+  - Uploads via `POST {SUPABASE_URL}/storage/v1/object/{bucket}/{object_path}` with `Authorization`, `apikey`, `Content-Type`, and `x-upsert: true`, returning the permanent public URL `{SUPABASE_URL}/storage/v1/object/public/{bucket}/{object_path}`.
+  - Updated `save_base64_upload` (shared by studio photo uploads & booking dispute proof uploads) to keep all Prompt #58 validation (magic bytes JPEG/PNG/WebP + `<= 5 MB`) and upload to Supabase Storage when configured, falling back cleanly to local `public/uploads/` otherwise.
+- Added `"storage": "supabase" | "local"` to `GET /api/health` (without exposing keys or secrets).
+- Added `_log_unhandled_error(method, exc)` in `EvostudioHandler` and wired it into `do_GET`/`do_POST` exception catchers to emit a single-line structured JSON error log (`level`, `request_id`, `method`, `path`, `error`) to `sys.stderr` and include `request_id` in the HTTP 500 JSON response.
+- Added Prompt #59 unit tests in `test_evostudio.py` covering mocked Supabase upload & `/api/health` `"storage": "supabase"`, local fallback & `"storage": "local"`, and structured JSON 500 logging; updated the existing exact `/api/health` assertion.
+
 ### Completed in Prompt #58 (Security Hardening — Rate Limiting, Headers, Cookies & Upload Magic Bytes)
 - Added thread-safe in-memory `SlidingWindowRateLimiter` in `server.py` (with `EVOSTUDIO_DISABLE_RATE_LIMIT=1` toggle for non-security unit tests):
   - Brute-force protection keyed by `(normalized_phone, client_ip)` on `POST /api/auth/login` and `POST /api/account/delete`: allows up to **5 failed attempts / 15-min window**; 6th attempt returns **`HTTP 429`** (`retry_after_seconds` + `Retry-After` header). Resets immediately on successful login (and deletion).
@@ -229,7 +241,7 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #59)
+### Pending Next Tasks (starting at Prompt #60)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**

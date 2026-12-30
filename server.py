@@ -271,8 +271,55 @@ def detect_image_magic(raw_bytes: bytes) -> Optional[str]:
     return None
 
 
+def get_supabase_storage_config() -> Dict[str, str]:
+    """Read optional Supabase Storage config from environment dynamically."""
+    url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    bucket = os.environ.get("SUPABASE_STORAGE_BUCKET", "evostudio-media").strip() or "evostudio-media"
+    return {"url": url, "service_role_key": key, "bucket": bucket}
+
+
+def supabase_storage_enabled() -> bool:
+    cfg = get_supabase_storage_config()
+    return bool(cfg["url"] and cfg["service_role_key"])
+
+
+def upload_bytes_to_supabase_storage(raw_bytes: bytes, object_path: str, content_type: str) -> str:
+    """Upload raw image bytes to Supabase Storage via stdlib urllib and return its public URL."""
+    cfg = get_supabase_storage_config()
+    url = cfg["url"]
+    key = cfg["service_role_key"]
+    bucket = cfg["bucket"]
+    if not url or not key:
+        raise RuntimeError("Supabase Storage is not configured (missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY).")
+    clean_path = str(object_path or "").lstrip("/")
+    if not clean_path:
+        raise ValueError("object_path is required for Supabase Storage upload.")
+    upload_url = f"{url}/storage/v1/object/{bucket}/{clean_path}"
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "apikey": key,
+        "Content-Type": content_type or "application/octet-stream",
+        "x-upsert": "true",
+    }
+    req = urllib.request.Request(upload_url, data=raw_bytes, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            resp.read()
+    except urllib.error.HTTPError as e:
+        err_raw = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Supabase Storage upload failed ({e.code}): {err_raw[:240]}")
+    except Exception as e:
+        raise RuntimeError(f"Supabase Storage upload request failed: {e}")
+    return f"{url}/storage/v1/object/public/{bucket}/{clean_path}"
+
+
 def save_base64_upload(prefix: str, filename: str, image_base64: str) -> str:
-    """Save a validated base64 image (.jpg/.jpeg/.png/.webp, <= 5 MB, verified magic bytes) to public/uploads/."""
+    """Save a validated base64 image (.jpg/.jpeg/.png/.webp, <= 5 MB, verified magic bytes).
+
+    Uploads to Supabase Storage when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set;
+    otherwise falls back to local public/uploads/.
+    """
     base_name = os.path.basename(filename or "proof.jpg")
     stem, ext = os.path.splitext(base_name)
     ext_lower = ext.lower()
@@ -302,9 +349,18 @@ def save_base64_upload(prefix: str, filename: str, image_base64: str) -> str:
             "Invalid image content: file signature does not match a genuine JPEG, PNG, or WebP image.",
             status_code=400,
         )
+    content_type_map = {
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+    }
     clean_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix or "img")[:32]
     clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
     safe_filename = f"{clean_prefix}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+
+    if supabase_storage_enabled():
+        return upload_bytes_to_supabase_storage(raw_bytes, safe_filename, content_type_map[detected])
+
     uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
     os.makedirs(uploads_dir, exist_ok=True)
     file_path = os.path.join(uploads_dir, safe_filename)
@@ -3767,6 +3823,22 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         }
         self._send_json({"ok": True, "authenticated": True, "user": safe_user}, 200)
 
+    def _log_unhandled_error(self, method: str, exc: Exception) -> str:
+        """Emit a single-line structured JSON error log to stderr and return a trace request_id."""
+        request_id = f"req-{secrets.token_hex(4)}"
+        raw_path = getattr(self, "path", "") or ""
+        parsed_path = urllib.parse.urlparse(raw_path).path
+        log_entry = {
+            "level": "error",
+            "request_id": request_id,
+            "method": method,
+            "path": parsed_path,
+            "error": str(exc),
+        }
+        print(json.dumps(log_entry), file=sys.stderr, flush=True)
+        traceback.print_exc(file=sys.stderr)
+        return request_id
+
     def handle_health(self):
         db_ok = True
         try:
@@ -3783,6 +3855,7 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 "db": "connected" if db_ok else "disconnected",
                 "backend": DB_BACKEND,
                 "env": EVOSTUDIO_ENV,
+                "storage": "supabase" if supabase_storage_enabled() else "local",
             },
             status,
         )
@@ -3859,9 +3932,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 return
             return super().do_GET()
         except Exception as exc:
-            traceback.print_exc(file=sys.stderr)
+            request_id = self._log_unhandled_error("GET", exc)
             try:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
+                self._send_json({"ok": False, "error": str(exc), "request_id": request_id}, 500)
             except Exception:
                 pass
 
@@ -3989,9 +4062,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             else:
                 self._send_json({"ok": False, "error": f"Unknown POST endpoint: {parsed.path}"}, 404)
         except Exception as exc:
-            traceback.print_exc(file=sys.stderr)
+            request_id = self._log_unhandled_error("POST", exc)
             try:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
+                self._send_json({"ok": False, "error": str(exc), "request_id": request_id}, 500)
             except Exception:
                 pass
             self._send_json({"error": "Endpoint not found"}, 404)

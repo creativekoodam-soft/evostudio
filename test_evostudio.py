@@ -915,6 +915,7 @@ def run_tests():
         "db": "connected",
         "backend": "sqlite",
         "env": server.EVOSTUDIO_ENV,
+        "storage": "supabase" if server.supabase_storage_enabled() else "local",
     }, f"Unexpected /api/health payload: {health_handler.response_data}"
 
     robots_path = os.path.join(server.PUBLIC_DIR, "robots.txt")
@@ -3338,6 +3339,105 @@ def run_tests():
         assert server.detect_image_magic(b"<svg></svg>") is None
 
         print("ALL PROMPT #58 (SECURITY HARDENING) TESTS PASSED!")
+
+        # --- Prompt #59: Supabase Storage Adapter, Health & Structured 500 Logging ---
+        import io as _io
+        import urllib.request as _urllib_req
+
+        saved_sb_url = os.environ.pop("SUPABASE_URL", None)
+        saved_sb_key = os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
+        saved_sb_bucket = os.environ.pop("SUPABASE_STORAGE_BUCKET", None)
+        orig_urlopen = _urllib_req.urlopen
+        try:
+            # 1. Without Supabase env vars: /api/health reports "local" and local fallback works
+            h_health_local = MockHandler()
+            h_health_local.handle_health()
+            assert h_health_local.response_status == 200
+            assert h_health_local.response_data.get("storage") == "local"
+
+            local_url = server.save_base64_upload("sb_test", "local_fallback.png", tiny_png_b64)
+            assert local_url.startswith("/uploads/sb_test_")
+            local_abs = os.path.join(server.PUBLIC_DIR, local_url.lstrip("/"))
+            assert os.path.exists(local_abs)
+            os.remove(local_abs)
+
+            # 2. With Supabase env vars + mocked HTTP upload: permanent public URL & /api/health -> "supabase"
+            os.environ["SUPABASE_URL"] = "https://mockproj.supabase.co"
+            os.environ["SUPABASE_SERVICE_ROLE_KEY"] = "test-service-role-key-not-real"
+            os.environ.pop("SUPABASE_STORAGE_BUCKET", None)  # default: evostudio-media
+
+            captured_reqs = []
+
+            class _MockResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return b'{"Key":"evostudio-media/ok"}'
+
+            def _mock_urlopen(req, timeout=20):
+                captured_reqs.append(req)
+                return _MockResp()
+
+            _urllib_req.urlopen = _mock_urlopen
+
+            h_health_sb = MockHandler()
+            h_health_sb.handle_health()
+            assert h_health_sb.response_status == 200
+            assert h_health_sb.response_data.get("storage") == "supabase"
+            # Ensure no secrets leak in /api/health
+            assert "test-service-role-key-not-real" not in json.dumps(h_health_sb.response_data)
+
+            sb_url = server.save_base64_upload("stu_sb", "studio_cover.png", tiny_png_b64)
+            assert sb_url.startswith("https://mockproj.supabase.co/storage/v1/object/public/evostudio-media/stu_sb_"), (
+                f"Unexpected Supabase URL: {sb_url}"
+            )
+            assert len(captured_reqs) == 1
+            req0 = captured_reqs[0]
+            assert req0.get_method() == "POST"
+            assert req0.full_url.startswith("https://mockproj.supabase.co/storage/v1/object/evostudio-media/stu_sb_")
+            hdrs_lower = {k.lower(): v for k, v in req0.header_items()}
+            assert hdrs_lower.get("authorization") == "Bearer test-service-role-key-not-real"
+            assert hdrs_lower.get("apikey") == "test-service-role-key-not-real"
+            assert hdrs_lower.get("content-type") == "image/png"
+            assert hdrs_lower.get("x-upsert") == "true"
+
+            # 3. Structured single-line JSON error logging with request_id
+            import sys as _sys
+            old_stderr = _sys.stderr
+            buf_err = _io.StringIO()
+            _sys.stderr = buf_err
+            try:
+                h_err = MockHandler()
+                h_err.path = "/api/bookings/dispute?x=1"
+                rid = h_err._log_unhandled_error("POST", RuntimeError("simulated db boom"))
+            finally:
+                _sys.stderr = old_stderr
+            first_line = buf_err.getvalue().splitlines()[0]
+            parsed_log = json.loads(first_line)
+            assert parsed_log["request_id"] == rid
+            assert parsed_log["method"] == "POST"
+            assert parsed_log["path"] == "/api/bookings/dispute"
+            assert parsed_log["error"] == "simulated db boom"
+
+            print("ALL PROMPT #59 (SUPABASE STORAGE, HEALTH & STRUCTURED 500 LOGGING) TESTS PASSED!")
+        finally:
+            _urllib_req.urlopen = orig_urlopen
+            if saved_sb_url is not None:
+                os.environ["SUPABASE_URL"] = saved_sb_url
+            else:
+                os.environ.pop("SUPABASE_URL", None)
+            if saved_sb_key is not None:
+                os.environ["SUPABASE_SERVICE_ROLE_KEY"] = saved_sb_key
+            else:
+                os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
+            if saved_sb_bucket is not None:
+                os.environ["SUPABASE_STORAGE_BUCKET"] = saved_sb_bucket
+            else:
+                os.environ.pop("SUPABASE_STORAGE_BUCKET", None)
     finally:
         server.AUTH_RATE_LIMITER.clear_all()
         server.LIGHT_RATE_LIMITER.clear_all()
