@@ -878,10 +878,24 @@
         <div id="studioProfileModalBody"></div>
       </div>
     </div>
+
+    <!-- MODAL 9: PERMANENT ACCOUNT / STUDIO DELETION -->
+    <div class="modal-backdrop" id="deleteAccountModal">
+      <div class="modal" style="max-width:520px; border:1.5px solid #ef4444;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div>
+            <h3 id="delAcctTitle" style="font-size:1.08rem; font-weight:800; color:#b91c1c;">Delete Account Permanently</h3>
+            <p style="font-size:0.74rem; color:#7f1d1d;">This action is permanent and cannot be undone.</p>
+          </div>
+          <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeModal('deleteAccountModal')">✕</button>
+        </div>
+        <div id="delAcctBody"></div>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
   <script src="seed_state.js"></script>
-  <script src="app.js?v=56"></script>
+  <script src="app.js?v=57"></script>
 </body>
 </html>

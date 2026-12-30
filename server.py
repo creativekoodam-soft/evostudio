@@ -3621,6 +3621,10 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_studio_team_toggle_owner_engineer(payload)
             elif parsed.path == "/api/admin/studios/set-plan":
                 self.handle_admin_set_plan(payload)
+            elif parsed.path == "/api/admin/studios/delete":
+                self.handle_admin_delete_studio(payload)
+            elif parsed.path == "/api/account/delete":
+                self.handle_account_delete(payload)
             elif parsed.path == "/api/support/tickets/create":
                 self.handle_support_create_ticket(payload)
             elif parsed.path == "/api/admin/support-tickets/update":
@@ -3988,6 +3992,221 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         conn.close()
         state = build_state_payload(p.get("selected_date"), current_user=user)
         self._send_json({"ok": True, "room_id": room_id, "state": state}, 200)
+
+    def _table_exists(self, cur, table_name):
+        if DB_BACKEND == "postgres":
+            row = cur.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ?",
+                (table_name,),
+            ).fetchone()
+            return bool(row)
+        row = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table_name,),
+        ).fetchone()
+        return bool(row)
+
+    def _delete_by_booking_ids(self, cur, booking_ids):
+        if not booking_ids:
+            return
+        placeholders = ",".join(["?"] * len(booking_ids))
+        params = tuple(booking_ids)
+        for tbl in (
+            "payment_orders",
+            "deliverables",
+            "payment_reminders",
+            "booking_payments",
+            "token_payouts",
+            "invoices",
+            "studio_reviews",
+            "room_slots",
+        ):
+            if tbl == "deliverables" and not self._table_exists(cur, tbl):
+                continue
+            cur.execute(f"DELETE FROM {tbl} WHERE booking_id IN ({placeholders})", params)
+
+    def _cascade_delete_studio(self, cur, studio_id):
+        b_rows = cur.execute("SELECT id FROM bookings WHERE studio_id = ?", (studio_id,)).fetchall()
+        booking_ids = [r["id"] for r in b_rows]
+        self._delete_by_booking_ids(cur, booking_ids)
+
+        for tbl in (
+            "payment_reminders",
+            "token_payouts",
+            "invoices",
+            "studio_reviews",
+            "room_slots",
+            "studio_quotations",
+            "studio_customers",
+            "bookings",
+            "studio_tasks",
+            "support_tickets",
+            "engineers",
+            "studio_rooms",
+        ):
+            cur.execute(f"DELETE FROM {tbl} WHERE studio_id = ?", (studio_id,))
+
+        cur.execute("DELETE FROM studios WHERE id = ?", (studio_id,))
+        cur.execute("DELETE FROM users WHERE studio_id = ?", (studio_id,))
+        return {"bookings_deleted": len(booking_ids)}
+
+    def _cascade_delete_creator(self, cur, user_id, phone_norm, user_name=""):
+        p10 = normalize_phone(phone_norm)
+
+        def _matching_ids(table, id_col, phone_col):
+            if not p10:
+                return []
+            rows = cur.execute(f"SELECT {id_col}, {phone_col} FROM {table}").fetchall()
+            return [r[id_col] for r in rows if normalize_phone(r[phone_col] or "") == p10]
+
+        booking_ids = _matching_ids("bookings", "id", "creator_phone")
+        self._delete_by_booking_ids(cur, booking_ids)
+
+        if p10:
+            for tbl, col in (
+                ("payment_orders", "user_phone"),
+                ("invoices", "client_phone"),
+                ("bookings", "creator_phone"),
+                ("loyalty_ledger", "creator_phone"),
+                ("creator_wallet", "phone"),
+                ("support_tickets", "user_phone"),
+            ):
+                rows = cur.execute(f"SELECT rowid, {col} FROM {tbl}").fetchall() if DB_BACKEND != "postgres" else None
+                if DB_BACKEND != "postgres":
+                    rids = [r[0] for r in rows if normalize_phone(r[1] or "") == p10]
+                    if rids:
+                        ph = ",".join(["?"] * len(rids))
+                        cur.execute(f"DELETE FROM {tbl} WHERE rowid IN ({ph})", tuple(rids))
+                else:
+                    pk_map = {
+                        "payment_orders": "order_id",
+                        "invoices": "id",
+                        "bookings": "id",
+                        "loyalty_ledger": "id",
+                        "creator_wallet": "phone",
+                        "support_tickets": "id",
+                    }
+                    pk = pk_map[tbl]
+                    p_rows = cur.execute(f"SELECT {pk}, {col} FROM {tbl}").fetchall()
+                    p_ids = [r[pk] for r in p_rows if normalize_phone(r[col] or "") == p10]
+                    if p_ids:
+                        ph = ",".join(["?"] * len(p_ids))
+                        cur.execute(f"DELETE FROM {tbl} WHERE {pk} IN ({ph})", tuple(p_ids))
+
+        if user_name:
+            cur.execute("DELETE FROM studio_reviews WHERE LOWER(TRIM(creator_name)) = LOWER(TRIM(?))", (user_name,))
+
+        cur.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return {"bookings_deleted": len(booking_ids)}
+
+    def handle_account_delete(self, p):
+        """Self-service permanent account & data deletion (Creator or Studio Owner)."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        role = user.get("role")
+        if role == "admin":
+            self._send_json(
+                {"ok": False, "error": "Forbidden: Founder Admin accounts cannot self-delete via this route."},
+                403,
+            )
+            return
+        if role == "studio" and user.get("staff_role") == "engineer":
+            self._send_json(
+                {"ok": False, "error": "Forbidden: Only the Studio Owner can permanently delete a studio account."},
+                403,
+            )
+            return
+
+        confirm_text = str(p.get("confirm_text") or "").strip().upper()
+        pin = str(p.get("pin") or "").strip()
+        if confirm_text != "DELETE":
+            self._send_json({"ok": False, "error": "Please type DELETE to confirm permanent account deletion."}, 400)
+            return
+        if not pin:
+            self._send_json({"ok": False, "error": "Current PIN is required to confirm account deletion."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        user_row = cur.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if not user_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Account not found."}, 404)
+            return
+
+        if not verify_pin(pin, user_row["pin_hash"]):
+            conn.close()
+            self._send_json({"ok": False, "error": "Incorrect PIN. Account deletion aborted."}, 401)
+            return
+
+        try:
+            if role == "studio":
+                studio_id = resolve_studio_id(user_row["studio_id"])
+                if not studio_id:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "No studio linked to this account."}, 400)
+                    return
+                summary = self._cascade_delete_studio(cur, studio_id)
+            else:
+                summary = self._cascade_delete_creator(
+                    cur, user_row["id"], user_row["phone"], user_row["name"] or ""
+                )
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            conn.close()
+            self._send_json({"ok": False, "error": f"Deletion failed: {exc}"}, 500)
+            return
+        conn.close()
+
+        cookie_val = "evostudio_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+        self._send_json(
+            {"ok": True, "deleted": True, "summary": summary},
+            200,
+            headers={"Set-Cookie": cookie_val},
+        )
+
+    def handle_admin_delete_studio(self, p):
+        """Founder Admin endpoint to permanently delete a studio and all its related data."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+        if user.get("role") != "admin":
+            self._send_json({"ok": False, "error": "Forbidden: Founder Admin privileges required."}, 403)
+            return
+
+        studio_id = resolve_studio_id(p.get("studio_id"))
+        if not studio_id:
+            self._send_json({"ok": False, "error": "studio_id is required."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        st = cur.execute("SELECT id, name FROM studios WHERE id = ?", (studio_id,)).fetchone()
+        if not st:
+            conn.close()
+            self._send_json({"ok": False, "error": "Studio not found."}, 404)
+            return
+        try:
+            summary = self._cascade_delete_studio(cur, studio_id)
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            conn.close()
+            self._send_json({"ok": False, "error": f"Deletion failed: {exc}"}, 500)
+            return
+        conn.close()
+
+        state = build_state_payload(p.get("selected_date"), current_user=user)
+        state["ok"] = True
+        state["deleted"] = True
+        state["deleted_studio_id"] = studio_id
+        state["summary"] = summary
+        self._send_json(state, 200)
 
     def _prepare_cart_checkout(self, cur, p):
         items = p.get("items") or []

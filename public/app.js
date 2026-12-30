@@ -4394,7 +4394,7 @@ function renderCreatorProfilePage() {
                   (st) => `
               <div class="row-item">
                 <div style="display:flex; align-items:center; gap:10px;">
-                  <img src="${escapeHtml(st.cover_photo)}" style="width:44px; height:36px; border-radius:6px; object-fit:cover;" />
+                  ${st.cover_photo ? `<img src="${escapeHtml(st.cover_photo)}" style="width:44px; height:36px; border-radius:6px; object-fit:cover;" />` : `<div style="width:44px; height:36px; border-radius:6px; background:var(--surface-2); border:1px solid var(--border); display:flex; align-items:center; justify-content:center; font-size:0.62rem; font-weight:700; color:var(--text-secondary);">No img</div>`}
                   <div>
                     <div style="font-weight:700; font-size:0.84rem;">${escapeHtml(st.name)}</div>
                     <div style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(st.locality)} · ${st.total_available_slots} slots open</div>
@@ -4406,6 +4406,21 @@ function renderCreatorProfilePage() {
                 )
                 .join('')
         }
+      </div>
+    </div>
+
+    <div class="card-box" style="margin-top:18px; border-color:#fca5a5; background:linear-gradient(135deg, #fff5f5 0%, #fef2f2 100%);">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div>
+          <div style="font-size:0.7rem; font-weight:800; color:#b91c1c; text-transform:uppercase; letter-spacing:0.04em;">Danger Zone</div>
+          <div style="font-weight:800; font-size:0.96rem; color:#7f1d1d; margin-top:2px;">Delete Account Permanently</div>
+          <div style="font-size:0.76rem; color:#991b1b; margin-top:2px;">
+            Permanently remove your creator profile, bookings, EvoPoints, reviews, and support tickets. This cannot be undone.
+          </div>
+        </div>
+        <button type="button" class="btn" style="background:#dc2626; color:#fff; border:1px solid #b91c1c; font-weight:800;" onclick="openDeleteAccountModal('creator')">
+          Delete Account
+        </button>
       </div>
     </div>
   `;
@@ -5093,6 +5108,7 @@ function renderAdminOSPage() {
               <button class="btn ${st.has_pro === false || st.subscription_tier === 'free' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'free', 'active')">Free</button>
               <button class="btn ${st.plan_status === 'trialing' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'pro', 'trialing')">Pro Trial (30d)</button>
               <button class="btn ${st.has_pro && st.plan_status !== 'trialing' ? 'btn-emerald' : 'btn-ghost'}" style="padding:6px 10px; font-size:0.74rem;" onclick="adminSetStudioPlan('${st.id}', 'pro', 'active')">Pro Active</button>
+              <button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem; color:#b91c1c; border-color:#fca5a5;" onclick="adminDeleteStudio('${st.id}', '${escapeHtml(st.name).replace(/'/g, "\\'")}')">Delete</button>
             </div>
           </div>
         `
@@ -7970,6 +7986,25 @@ function renderStudioPlanBillingSection(studio) {
           </div>
         </div>
       </div>
+      ${
+        isOwner
+          ? `
+        <div class="card-box" style="margin-top:16px; border-color:#fca5a5; background:linear-gradient(135deg, #fff5f5 0%, #fef2f2 100%);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div>
+              <div style="font-size:0.7rem; font-weight:800; color:#b91c1c; text-transform:uppercase; letter-spacing:0.04em;">Danger Zone · Owner Only</div>
+              <div style="font-weight:800; font-size:0.95rem; color:#7f1d1d; margin-top:2px;">Delete Studio Account Permanently</div>
+              <div style="font-size:0.75rem; color:#991b1b; margin-top:2px;">
+                Permanently delete <strong>${escapeHtml(studio.name)}</strong>, all rooms, photos, engineer logins, bookings, invoices, quotations, customers, and payment records.
+              </div>
+            </div>
+            <button type="button" class="btn" style="background:#dc2626; color:#fff; border:1px solid #b91c1c; font-weight:800;" onclick="openDeleteAccountModal('studio')">
+              Delete Studio Account
+            </button>
+          </div>
+        </div>`
+          : ''
+      }
     </div>
   `;
 }
@@ -8356,9 +8391,134 @@ function renderStudioProfileModal() {
   body.innerHTML = `
     ${tabsHtml}
     ${contentHtml}
-    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid var(--border);">
-      <button type="button" class="btn btn-ghost" onclick="closeModal('studioProfileModal')">Cancel</button>
-      <button type="button" class="btn btn-emerald" onclick="submitStudioProfile()">Save Studio Profile</button>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:16px; padding-top:12px; border-top:1px solid var(--border); flex-wrap:wrap;">
+      ${
+        CURRENT_USER?.role === 'studio' && CURRENT_USER?.staff_role !== 'engineer'
+          ? `<button type="button" class="btn btn-danger-ghost" style="color:#b91c1c; border-color:#fca5a5; font-size:0.74rem;" onclick="closeModal('studioProfileModal'); openDeleteAccountModal('studio');">Delete Studio Account</button>`
+          : `<span></span>`
+      }
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('studioProfileModal')">Cancel</button>
+        <button type="button" class="btn btn-emerald" onclick="submitStudioProfile()">Save Studio Profile</button>
+      </div>
     </div>
   `;
+}
+
+// ============================================================================
+// PROMPT #55: SELF-SERVICE ACCOUNT / STUDIO DELETION & ADMIN STUDIO DELETE
+// ============================================================================
+function openDeleteAccountModal(mode = 'creator') {
+  const modal = document.getElementById('deleteAccountModal');
+  const title = document.getElementById('delAcctTitle');
+  const body = document.getElementById('delAcctBody');
+  if (!modal || !body) return;
+
+  const isStudio = mode === 'studio' || CURRENT_USER?.role === 'studio';
+  if (title) {
+    title.textContent = isStudio ? 'Delete Studio Account Permanently' : 'Delete Account Permanently';
+  }
+  const items = isStudio
+    ? [
+        'Studio profile, public showcase URL &amp; contact details',
+        'All rooms, suites, rates &amp; uploaded studio photos',
+        'All engineer &amp; owner staff logins for this studio',
+        'All bookings, calendar slot blocks &amp; check-in records',
+        'All invoices, payment ledger entries, quotations &amp; customer records',
+        'All studio reviews, tasks &amp; support tickets',
+      ]
+    : [
+        'Your creator profile, login &amp; saved studio shortlist',
+        'All bookings (future held slots will be released immediately)',
+        'All EvoPoints &amp; loyalty ledger history',
+        'All reviews you submitted &amp; your support tickets',
+      ];
+
+  body.innerHTML = `
+    <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:12px; margin-bottom:14px;">
+      <div style="font-size:0.8rem; font-weight:800; color:#991b1b; margin-bottom:6px;">
+        This action is permanent and cannot be undone.
+      </div>
+      <div style="font-size:0.74rem; color:#7f1d1d; margin-bottom:6px;">Everything below will be permanently deleted:</div>
+      <ul style="margin:0; padding-left:18px; font-size:0.74rem; color:#7f1d1d; line-height:1.55;">
+        ${items.map((x) => `<li>${x}</li>`).join('')}
+      </ul>
+    </div>
+    <div class="form-row">
+      <label style="color:#7f1d1d; font-weight:700;">Current PIN</label>
+      <input type="password" id="delAcctPin" class="field" inputmode="numeric" maxlength="6" placeholder="Enter your PIN" oninput="updateDeleteAccountConfirmState()" />
+    </div>
+    <div class="form-row">
+      <label style="color:#7f1d1d; font-weight:700;">Type <strong>DELETE</strong> to confirm</label>
+      <input type="text" id="delAcctConfirmText" class="field" placeholder="DELETE" autocomplete="off" oninput="updateDeleteAccountConfirmState()" />
+    </div>
+    <div id="delAcctErr" style="font-size:0.74rem; color:#dc2626; font-weight:700; min-height:16px; margin-bottom:8px;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button type="button" class="btn btn-ghost" onclick="closeModal('deleteAccountModal')">Cancel</button>
+      <button type="button" id="delAcctSubmitBtn" class="btn" disabled style="background:#dc2626; color:#fff; border:1px solid #b91c1c; opacity:0.45; font-weight:800;" onclick="submitDeleteAccount()">
+        Permanently Delete Everything
+      </button>
+    </div>
+  `;
+  modal.classList.add('open');
+}
+
+function updateDeleteAccountConfirmState() {
+  const pin = (document.getElementById('delAcctPin')?.value || '').trim();
+  const txt = (document.getElementById('delAcctConfirmText')?.value || '').trim().toUpperCase();
+  const btn = document.getElementById('delAcctSubmitBtn');
+  if (!btn) return;
+  const ok = pin.length >= 4 && txt === 'DELETE';
+  btn.disabled = !ok;
+  btn.style.opacity = ok ? '1' : '0.45';
+}
+
+async function submitDeleteAccount() {
+  const pin = (document.getElementById('delAcctPin')?.value || '').trim();
+  const confirmText = (document.getElementById('delAcctConfirmText')?.value || '').trim();
+  const errEl = document.getElementById('delAcctErr');
+  const btn = document.getElementById('delAcctSubmitBtn');
+  if (errEl) errEl.textContent = '';
+  if (btn) btn.disabled = true;
+  try {
+    await apiCall('/api/account/delete', {
+      pin,
+      confirm_text: confirmText,
+    });
+    closeModal('deleteAccountModal');
+    if (typeof logoutToLoginScreen === 'function') {
+      await logoutToLoginScreen();
+    } else {
+      AUTH_TOKEN = null;
+      CURRENT_USER = null;
+      localStorage.removeItem('evostudio_auth_token');
+      renderAll();
+    }
+    showToast('Account and all associated data permanently deleted.');
+  } catch (e) {
+    if (errEl) errEl.textContent = e.message || 'Deletion failed. Please check your PIN.';
+    if (btn) updateDeleteAccountConfirmState();
+  }
+}
+
+async function adminDeleteStudio(studioId, studioName) {
+  const typed = window.prompt(
+    `PERMANENT DELETION WARNING\n\nDelete "${studioName}" and ALL rooms, staff logins, bookings, invoices, payments, quotations, and reviews?\n\nType DELETE to confirm:`
+  );
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== 'DELETE') {
+    showToast('Deletion cancelled — you must type DELETE to confirm.');
+    return;
+  }
+  try {
+    const res = await apiCall('/api/admin/studios/delete', {
+      studio_id: studioId,
+      selected_date: APP_STATE.selected_date,
+    });
+    APP_STATE = res;
+    renderAll();
+    showToast(`Studio "${studioName}" permanently deleted.`);
+  } catch (e) {
+    showToast(e.message || 'Failed to delete studio.');
+  }
 }

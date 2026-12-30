@@ -129,6 +129,10 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_update_studio_profile(payload)
     elif endpoint == "/api/studios/rooms/upsert":
         h.handle_upsert_studio_room(payload)
+    elif endpoint == "/api/account/delete":
+        h.handle_account_delete(payload)
+    elif endpoint == "/api/admin/studios/delete":
+        h.handle_admin_delete_studio(payload)
     elif endpoint == "/api/studios/claim-or-create":
         h.handle_claim_or_create_studio(payload)
     elif endpoint == "/api/admin/toggle-verify":
@@ -2703,6 +2707,160 @@ def run_tests():
         token=eng_login_p54["token"],
         expect_status=403,
     )
+
+    # =========================================================================
+    # PROMPT #55: SELF-SERVICE ACCOUNT & STUDIO CASCADE DELETION
+    # =========================================================================
+    # 1. Wrong confirm_text -> 400; wrong PIN -> 401
+    api_post(
+        "/api/account/delete",
+        {"pin": "654321", "confirm_text": "nope"},
+        token=new_stu_token,
+        expect_status=400,
+    )
+    api_post(
+        "/api/account/delete",
+        {"pin": "000000", "confirm_text": "DELETE"},
+        token=new_stu_token,
+        expect_status=401,
+    )
+    # 2. Engineer cannot delete the studio -> 403
+    api_post(
+        "/api/account/delete",
+        {"pin": "112233", "confirm_text": "DELETE"},
+        token=eng_login_p54["token"],
+        expect_status=403,
+    )
+
+    # 3. Creator self-delete removes user, bookings, wallet, releases room_slots, login fails (401)
+    del_creator_reg = api_post(
+        "/api/auth/register",
+        {
+            "name": "Temp Creator Delete",
+            "phone": "9840772200",
+            "pin": "224466",
+            "role": "creator",
+        },
+        expect_status=200,
+    )
+    del_creator_token = del_creator_reg["token"]
+    del_creator_uid = del_creator_reg["user"]["id"]
+    conn_dc = server.get_db()
+    dc_cur = conn_dc.cursor()
+    dc_bid = "bk-del-creator-1"
+    dc_cur.execute(
+        """
+        INSERT INTO bookings (
+            id, booking_code, studio_id, room_id, room_name, creator_name,
+            creator_phone, creator_project, booking_date, slot_hours_json,
+            booking_type, status, created_at
+        ) VALUES (?, 'EVO-DEL-C1', ?, ?, 'Suite A', 'Temp Creator Delete',
+            '+91 98407 72200', 'Delete Test Film', '2026-12-31', '[10]',
+            'token', 'confirmed', '2026-12-30 10:00:00')
+        """,
+        (dc_bid, new_stu_id, first_rm["id"]),
+    )
+    dc_cur.execute(
+        """
+        INSERT INTO room_slots (room_id, studio_id, slot_date, slot_hour, status, booking_id, blocked_reason)
+        VALUES (?, ?, '2026-12-31', 10, 'booked', ?, 'Temp creator hold')
+        """,
+        (first_rm["id"], new_stu_id, dc_bid),
+    )
+    conn_dc.commit()
+    conn_dc.close()
+
+    del_c_res = api_post(
+        "/api/account/delete",
+        {"pin": "224466", "confirm_text": "DELETE"},
+        token=del_creator_token,
+        expect_status=200,
+    )
+    assert del_c_res["ok"] is True and del_c_res["deleted"] is True
+
+    conn_dc2 = server.get_db()
+    assert conn_dc2.execute("SELECT COUNT(*) FROM users WHERE id = ?", (del_creator_uid,)).fetchone()[0] == 0
+    assert conn_dc2.execute("SELECT COUNT(*) FROM bookings WHERE id = ?", (dc_bid,)).fetchone()[0] == 0
+    assert conn_dc2.execute("SELECT COUNT(*) FROM room_slots WHERE booking_id = ?", (dc_bid,)).fetchone()[0] == 0
+    assert conn_dc2.execute("SELECT COUNT(*) FROM creator_wallet WHERE phone LIKE '%72200%'").fetchone()[0] == 0
+    conn_dc2.close()
+    api_post(
+        "/api/auth/login",
+        {"phone": "9840772200", "pin": "224466", "expected_role": "creator"},
+        expect_status=401,
+    )
+
+    # 4. Studio Owner self-delete cascades studio, rooms, engineers, bookings, invoices, payments, quotations, staff logins
+    conn_ds = server.get_db()
+    ds_cur = conn_ds.cursor()
+    ds_bid = "bk-del-studio-1"
+    ds_cur.execute(
+        """
+        INSERT INTO bookings (
+            id, booking_code, studio_id, room_id, room_name, creator_name,
+            creator_phone, creator_project, booking_date, slot_hours_json,
+            booking_type, status, created_at
+        ) VALUES (?, 'EVO-DEL-S1', ?, ?, 'Suite A', 'Studio Client',
+            '+91 98401 99887', 'Studio Cascade Test', '2026-12-31', '[11]',
+            'direct', 'confirmed', '2026-12-30 10:00:00')
+        """,
+        (ds_bid, new_stu_id, first_rm["id"]),
+    )
+    ds_cur.execute(
+        """
+        INSERT INTO invoices (
+            id, invoice_number, booking_id, studio_id, studio_name, studio_gstin,
+            client_name, client_phone, project_title, room_name, hours_or_shifts,
+            subtotal, total_amount, payment_status, issued_at
+        ) VALUES ('inv-del-s1', 'INV-DEL-S1', ?, ?, 'Aaradhya Sound Lab Pro', '',
+            'Studio Client', '+91 98401 99887', 'Studio Cascade Test', 'Suite A', '1 Hr',
+            1800, 1800, 'pending', '2026-12-30 10:00:00')
+        """,
+        (ds_bid, new_stu_id),
+    )
+    ds_cur.execute(
+        """
+        INSERT INTO booking_payments (id, booking_id, amount_paise, payment_method, payment_source, created_at)
+        VALUES ('bp-del-s1', ?, 50000, 'upi', 'studio_manual', '2026-12-30 10:00:00')
+        """,
+        (ds_bid,),
+    )
+    ds_cur.execute(
+        """
+        INSERT INTO studio_quotations (
+            id, quote_code, studio_id, customer_name, customer_phone, project_title,
+            line_items_json, subtotal_paise, total_paise, created_at, updated_at
+        ) VALUES ('qt-del-s1', 'QT-DEL-S1', ?, 'Studio Client', '9840199887', 'Quote Test',
+            '[]', 180000, 180000, '2026-12-30 10:00:00', '2026-12-30 10:00:00')
+        """,
+        (new_stu_id,),
+    )
+    conn_ds.commit()
+    conn_ds.close()
+
+    del_s_res = api_post(
+        "/api/account/delete",
+        {"pin": "654321", "confirm_text": "DELETE"},
+        token=new_stu_token,
+        expect_status=200,
+    )
+    assert del_s_res["ok"] is True and del_s_res["deleted"] is True
+
+    conn_ds2 = server.get_db()
+    for tbl, col, val in (
+        ("studios", "id", new_stu_id),
+        ("studio_rooms", "studio_id", new_stu_id),
+        ("engineers", "studio_id", new_stu_id),
+        ("bookings", "studio_id", new_stu_id),
+        ("invoices", "studio_id", new_stu_id),
+        ("booking_payments", "booking_id", ds_bid),
+        ("studio_quotations", "studio_id", new_stu_id),
+        ("users", "studio_id", new_stu_id),
+    ):
+        cnt = conn_ds2.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {col} = ?", (val,)).fetchone()[0]
+        assert cnt == 0, f"Orphaned rows found in {tbl} after studio delete: {cnt}"
+    conn_ds2.close()
+    print("ALL SELF-SERVICE ACCOUNT & STUDIO CASCADE DELETE TESTS PASSED!")
 
     # 5. Legacy 4-digit PIN account login still works cleanly (200)
     legacy_login = api_post(

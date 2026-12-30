@@ -169,9 +169,17 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 
 ## 6. Current Status & Pending Backlog
 
-- **Latest Verified Commit (before this doc):** `088a4a8` — *Add universal AI_HANDOFF.md project briefing and recovery doc*
-- **Current Web Asset Versions:** `app.js?v=56`, `styles.css?v=41`
+- **Latest Verified Commit (before this doc):** `e51dba9` — *Remove fake signup defaults, add Edit Profile & Photos modal, unify ₹1,499/mo copy (app.js?v=56)*
+- **Current Web Asset Versions:** `app.js?v=57`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Completed in Prompt #55 (Self-Service Account & Studio Deletion + Mobile Polish)
+- Added `POST /api/account/delete` (Creator & Studio Owner only; `403` for Engineers & Founder Admin) with PIN + `"DELETE"` confirmation and atomic FK-safe cascade delete helpers (`_cascade_delete_studio`, `_cascade_delete_creator`) compatible with both SQLite and PostgreSQL.
+- Added `POST /api/admin/studios/delete` (Founder Admin only; `403` for everyone else) reusing `_cascade_delete_studio`.
+- Added red **Danger Zone** + permanent deletion warning modal (`#deleteAccountModal`) in Web Creator Profile, Studio Partner OS Plan & Billing / Edit Profile modal (Owner-only), and `/admin.html` Studios list (`Delete` button).
+- Added Play Store Data Safety **Account Deletion** disclosure in `public/legal.html#privacy` and bumped `app.js?v=57` in both `public/index.html` and `public/admin.html`.
+- Added `deleteAccount` in Flutter `api_client.dart`, shared `delete_account_dialog.dart`, Danger Zone flows in `creator_home_screen.dart` & `studio_os_screen.dart` (Owner-only), plus synced Prompt #54 `New` rating badge & empty-photo placeholder in mobile.
+- Added Prompt #55 tests to `test_evostudio.py` covering bad PIN/`DELETE` text, Engineer `403`, Creator cascade delete + slot release + login `401`, and Studio Owner full cascade delete.
 
 ### Completed in Prompt #54 (Creative Koodam Onboarding & Profile Fixes)
 - Removed fake signup defaults in `handle_auth_register` & `handle_claim_or_create_studio`: empty `cover_photo`/`gallery_json` (`""` / `"[]"`), `rating = 0.0`, `review_count = 0`, empty `address` (no fake `"No. 1, Main Road"`).
@@ -181,11 +189,10 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #55)
+### Pending Next Tasks (starting at Prompt #56)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
-2. **Mobile `New` Badge & Photo Placeholder Sync:** Update Flutter cards in `evostudio_mobile` to render `New` when `review_count == 0` and clean placeholder when `cover_photo` is empty.
-3. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
-4. **Post-Launch Infrastructure & Integrations:**
+2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
+3. **Post-Launch Infrastructure & Integrations:**
    - SMS OTP provider integration (replace/augment PIN-only auth)
    - Cashfree Easy Split vendor onboarding & live split payouts
    - Supabase Storage for persistent uploaded studio photos/assets (replacing ephemeral local `public/uploads/`)
