@@ -101,6 +101,8 @@ def api_post(endpoint, payload, expect_status=200, token=None, custom_headers=No
         h.handle_cart_checkout(payload)
     elif endpoint == "/api/bookings/status":
         h.handle_booking_status(payload)
+    elif endpoint == "/api/bookings/dispute":
+        h.handle_booking_dispute(payload)
     elif endpoint == "/api/bookings/check-in":
         h.handle_check_in(payload)
     elif endpoint == "/api/bookings/configure-delivery":
@@ -3024,6 +3026,161 @@ def run_tests():
         assert "order_splits" not in es_cf_orders[3][2]
 
     print("ALL CASHFREE EASY SPLIT (order_splits, RBAC & PRIVACY) TESTS PASSED!")
+
+    # =========================================================================
+    # PROMPT #57: DISPUTES (WITH PROOF), GPS NO-SHOW, PAN & ATTENDEE TESTS
+    # =========================================================================
+    p57_date = (datetime.now() + timedelta(days=45)).strftime("%Y-%m-%d")
+
+    # 1. PAN number saved by Owner (200), blocked for Engineer (403), stripped from Creator/public state
+    api_post(
+        "/api/studios/update-tax-profile",
+        {"studio_id": "stu-1", "gst_registered": 1, "gstin": "33AABCK4829L1Z5", "pan_number": "ABCDE1234F"},
+        token=stu1_eng_token,
+        expect_status=403,
+    )
+    pan_res = api_post(
+        "/api/studios/update-tax-profile",
+        {
+            "studio_id": "stu-1",
+            "gst_registered": 1,
+            "gstin": "33AABCK4829L1Z5",
+            "pan_number": "abcde1234f",
+            "allow_remote_sessions": 0,
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert pan_res["ok"] is True
+
+    p57_pub_stu1 = next(s for s in server.build_state_payload(current_user=None)["studios"] if s["id"] == "stu-1")
+    assert "pan_number" not in p57_pub_stu1
+    p57_cr_stu1 = next(s for s in api_get_state(token=es_creator_token)["studios"] if s["id"] == "stu-1")
+    assert "pan_number" not in p57_cr_stu1
+    p57_adm_stu1 = next(s for s in api_get_state(token=es_admin_token)["studios"] if s["id"] == "stu-1")
+    assert p57_adm_stu1.get("pan_number") == "ABCDE1234F"
+
+    # 2. Studio GPS pin via update-profile
+    gps_prof_res = api_post(
+        "/api/studios/update-profile",
+        {"studio_id": "stu-1", "latitude": 13.0524, "longitude": 80.2121},
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert gps_prof_res["ok"] is True
+    p57_st_gps = next(s for s in server.build_state_payload(current_user=None)["studios"] if s["id"] == "stu-1")
+    assert abs(float(p57_st_gps["latitude"]) - 13.0524) < 1e-4
+    assert abs(float(p57_st_gps["longitude"]) - 80.2121) < 1e-4
+
+    # 3. Optional attendee_name & attendee_phone persisted on Direct Booking
+    dir_att_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "Karthik Producer",
+            "creator_phone": "9840122334",
+            "project_title": "Attendee GPS Test",
+            "room_id": es_stu1_room_id,
+            "slot_date": p57_date,
+            "slot_hours": [10, 11],
+            "rate_mode": "hourly",
+            "attendee_name": "Ravi AD",
+            "attendee_phone": "9840199999",
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    assert dir_att_res["ok"] is True
+    p57_bk_id = dir_att_res["created_booking_id"]
+    p57_bk_obj = next(b for b in dir_att_res["bookings"] if b["id"] == p57_bk_id)
+    assert p57_bk_obj["attendee_name"] == "Ravi AD"
+    assert p57_bk_obj["attendee_phone"] == "9840199999"
+
+    # 4. Booking-specific dispute: wrong creator -> 403; valid owner -> open + proof photo; Admin resolve -> resolved
+    other_cr_reg = api_post(
+        "/api/auth/register",
+        {"role": "creator", "name": "Other Creator", "phone": "9840877665", "pin": "123456"},
+        expect_status=200,
+    )
+    other_cr_token = other_cr_reg["token"]
+    api_post(
+        "/api/bookings/dispute",
+        {"booking_id": p57_bk_id, "reason": "No-Show Dispute", "message": "Not my booking"},
+        token=other_cr_token,
+        expect_status=403,
+    )
+
+    tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    dsp_res = api_post(
+        "/api/bookings/dispute",
+        {
+            "booking_id": p57_bk_id,
+            "reason": "No-Show Dispute",
+            "message": "Studio door was closed on arrival.",
+            "proof_image_base64": tiny_png_b64,
+            "proof_filename": "door_proof.png",
+        },
+        token=es_creator_token,
+        expect_status=200,
+    )
+    assert dsp_res["ok"] is True
+    assert dsp_res["dispute_status"] == "open"
+    assert dsp_res["proof_image_url"].startswith("/uploads/dispute_")
+    p57_tkt_id = dsp_res["ticket"]["id"]
+
+    conn_p57 = server.get_db()
+    assert conn_p57.execute("SELECT dispute_status FROM bookings WHERE id = ?", (p57_bk_id,)).fetchone()[0] == "open"
+    conn_p57.close()
+
+    api_post(
+        "/api/admin/support-tickets/update",
+        {"id": p57_tkt_id, "status": "resolved", "admin_reply": "Reviewed proof photo and resolved."},
+        token=es_admin_token,
+        expect_status=200,
+    )
+    conn_p57 = server.get_db()
+    assert conn_p57.execute("SELECT dispute_status FROM bookings WHERE id = ?", (p57_bk_id,)).fetchone()[0] == "resolved"
+    conn_p57.close()
+
+    # 5. No-Show Haversine GPS verification: within 200m -> 1; 5 km away -> 0
+    ns_near_res = api_post(
+        "/api/bookings/status",
+        {"booking_id": p57_bk_id, "status": "no_show", "staff_lat": 13.0529, "staff_lng": 80.2121},
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    ns_near_bk = next(b for b in ns_near_res["bookings"] if b["id"] == p57_bk_id)
+    assert ns_near_bk["noshow_gps_verified"] in (1, True)
+    assert int(ns_near_bk["noshow_distance_m"]) <= 200
+
+    # Create a second booking and test 5 km away
+    dir_far_res = api_post(
+        "/api/bookings/create-direct",
+        {
+            "studio_id": "stu-1",
+            "creator_name": "Karthik Producer",
+            "creator_phone": "9840122334",
+            "project_title": "Far GPS Test",
+            "room_id": es_stu1_room_id,
+            "slot_date": p57_date,
+            "slot_hours": [14, 15],
+            "rate_mode": "hourly",
+        },
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    p57_far_id = dir_far_res["created_booking_id"]
+    ns_far_res = api_post(
+        "/api/bookings/status",
+        {"booking_id": p57_far_id, "status": "no_show", "staff_lat": 13.0974, "staff_lng": 80.2121},
+        token=stu1_owner_token,
+        expect_status=200,
+    )
+    ns_far_bk = next(b for b in ns_far_res["bookings"] if b["id"] == p57_far_id)
+    assert ns_far_bk["noshow_gps_verified"] in (0, False)
+    assert int(ns_far_bk["noshow_distance_m"]) > 2000
+
+    print("ALL PROMPT #57 (DISPUTES, GPS NO-SHOW, PAN & ATTENDEE) TESTS PASSED!")
 
     for k, v in saved_env.items():
         if v is None:

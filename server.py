@@ -19,6 +19,7 @@ import hmac
 import http.cookies
 import io
 import json
+import math
 import os
 import random
 import re
@@ -149,6 +150,62 @@ def build_cashfree_order_splits(studio_row=None, prepared_items=None) -> Optiona
         return [{"vendor_id": vid, "amount": float(amt)} for vid, amt in vendor_amounts.items() if amt > 0]
 
     return None
+
+
+def haversine_distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    """Compute great-circle distance between two lat/lng points in integer meters."""
+    r = 6371000.0
+    p1 = math.radians(float(lat1))
+    p2 = math.radians(float(lat2))
+    dp = math.radians(float(lat2) - float(lat1))
+    dl = math.radians(float(lng2) - float(lng1))
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    return int(round(r * c))
+
+
+def parse_optional_coord(val, min_val: float, max_val: float) -> Optional[float]:
+    if val is None or str(val).strip() == "":
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(f) or math.isinf(f) or f < min_val or f > max_val:
+        return None
+    return round(f, 6)
+
+
+def is_valid_pan(pan: str) -> bool:
+    return bool(re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan))
+
+
+def save_base64_upload(prefix: str, filename: str, image_base64: str) -> str:
+    """Save a validated base64 image (.jpg/.jpeg/.png/.webp, <= 5 MB) to public/uploads/ and return its URL."""
+    base_name = os.path.basename(filename or "proof.jpg")
+    stem, ext = os.path.splitext(base_name)
+    ext_lower = ext.lower()
+    if ext_lower not in (".jpg", ".jpeg", ".png", ".webp"):
+        raise ValueError("Unsupported image format. Allowed: .jpg, .png, .webp")
+    b64 = (image_base64 or "").strip()
+    if "," in b64 and b64.startswith("data:"):
+        b64 = b64.split(",", 1)[1].strip()
+    try:
+        raw_bytes = base64.b64decode(b64, validate=True)
+    except Exception:
+        raise ValueError("Invalid base64 image payload.")
+    max_bytes = 5 * 1024 * 1024
+    if len(raw_bytes) == 0 or len(raw_bytes) > max_bytes:
+        raise ValueError("Image size must be between 1 byte and 5 MB.")
+    clean_prefix = re.sub(r"[^a-zA-Z0-9_-]", "_", prefix or "img")[:32]
+    clean_stem = re.sub(r"[^a-zA-Z0-9_-]", "_", stem)[:48] or "photo"
+    safe_filename = f"{clean_prefix}_{int(time.time() * 1000)}_{clean_stem}{ext_lower}"
+    uploads_dir = os.path.join(PUBLIC_DIR, "uploads")
+    os.makedirs(uploads_dir, exist_ok=True)
+    file_path = os.path.join(uploads_dir, safe_filename)
+    with open(file_path, "wb") as f:
+        f.write(raw_bytes)
+    return f"/uploads/{safe_filename}"
 
 
 def normalize_phone(phone: str) -> str:
@@ -1018,6 +1075,13 @@ def migrate_db(cur):
         ("rate_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
         ("negotiated_amount_paise", "INTEGER"),
         ("booking_notes", "TEXT NOT NULL DEFAULT ''"),
+        ("attendee_name", "TEXT NOT NULL DEFAULT ''"),
+        ("attendee_phone", "TEXT NOT NULL DEFAULT ''"),
+        ("dispute_status", "TEXT NOT NULL DEFAULT 'none'"),
+        ("noshow_lat", "REAL"),
+        ("noshow_lng", "REAL"),
+        ("noshow_distance_m", "INTEGER"),
+        ("noshow_gps_verified", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for col_name, col_type in new_cols:
         if col_name not in existing_cols:
@@ -1050,6 +1114,9 @@ def migrate_db(cur):
         ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
         ("cashfree_vendor_id", "TEXT NOT NULL DEFAULT ''"),
         ("cashfree_vendor_status", "TEXT NOT NULL DEFAULT 'not_linked'"),
+        ("latitude", "REAL"),
+        ("longitude", "REAL"),
+        ("pan_number", "TEXT NOT NULL DEFAULT ''"),
     ]:
         if col_name not in existing_stu_cols:
             cur.execute(f"ALTER TABLE studios ADD COLUMN {col_name} {col_type};")
@@ -1313,10 +1380,12 @@ def migrate_db(cur):
             user_name TEXT DEFAULT '',
             user_role TEXT DEFAULT '',
             studio_id TEXT DEFAULT '',
+            booking_id TEXT NOT NULL DEFAULT '',
             booking_code TEXT DEFAULT '',
             category TEXT NOT NULL,
             subject TEXT NOT NULL,
             message TEXT NOT NULL,
+            proof_image_url TEXT NOT NULL DEFAULT '',
             status TEXT DEFAULT 'open',
             admin_reply TEXT DEFAULT '',
             created_at TEXT NOT NULL,
@@ -1324,6 +1393,13 @@ def migrate_db(cur):
         );
         """
     )
+    existing_st_cols = {row[1] for row in cur.execute("PRAGMA table_info(support_tickets)").fetchall()}
+    for col_name, col_type in [
+        ("booking_id", "TEXT NOT NULL DEFAULT ''"),
+        ("proof_image_url", "TEXT NOT NULL DEFAULT ''"),
+    ]:
+        if col_name not in existing_st_cols:
+            cur.execute(f"ALTER TABLE support_tickets ADD COLUMN {col_name} {col_type};")
     backfill_booking_tracking_and_payments(cur)
 
 
@@ -1367,6 +1443,13 @@ def init_db():
             ("rate_mode", "TEXT NOT NULL DEFAULT 'hourly'"),
             ("negotiated_amount_paise", "INTEGER"),
             ("booking_notes", "TEXT NOT NULL DEFAULT ''"),
+            ("attendee_name", "TEXT NOT NULL DEFAULT ''"),
+            ("attendee_phone", "TEXT NOT NULL DEFAULT ''"),
+            ("dispute_status", "TEXT NOT NULL DEFAULT 'none'"),
+            ("noshow_lat", "DOUBLE PRECISION"),
+            ("noshow_lng", "DOUBLE PRECISION"),
+            ("noshow_distance_m", "INTEGER"),
+            ("noshow_gps_verified", "INTEGER NOT NULL DEFAULT 0"),
         ]
         for col_name, col_type in pg_new_cols:
             cur.execute(f"ALTER TABLE bookings ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
@@ -1389,6 +1472,9 @@ def init_db():
             ("allow_remote_sessions", "INTEGER NOT NULL DEFAULT 0"),
             ("cashfree_vendor_id", "TEXT NOT NULL DEFAULT ''"),
             ("cashfree_vendor_status", "TEXT NOT NULL DEFAULT 'not_linked'"),
+            ("latitude", "DOUBLE PRECISION"),
+            ("longitude", "DOUBLE PRECISION"),
+            ("pan_number", "TEXT NOT NULL DEFAULT ''"),
         ]:
             cur.execute(f"ALTER TABLE studios ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
         cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1;")
@@ -1476,10 +1562,12 @@ def init_db():
                 user_name TEXT DEFAULT '',
                 user_role TEXT DEFAULT '',
                 studio_id TEXT DEFAULT '',
+                booking_id TEXT NOT NULL DEFAULT '',
                 booking_code TEXT DEFAULT '',
                 category TEXT NOT NULL,
                 subject TEXT NOT NULL,
                 message TEXT NOT NULL,
+                proof_image_url TEXT NOT NULL DEFAULT '',
                 status TEXT DEFAULT 'open',
                 admin_reply TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
@@ -1487,6 +1575,8 @@ def init_db():
             );
             """
         )
+        cur.execute("ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS booking_id TEXT NOT NULL DEFAULT '';")
+        cur.execute("ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS proof_image_url TEXT NOT NULL DEFAULT '';")
         backfill_booking_tracking_and_payments(cur)
         conn.commit()
 
@@ -1568,7 +1658,10 @@ def init_db():
             upi_id TEXT NOT NULL DEFAULT '',
             allow_remote_sessions INTEGER NOT NULL DEFAULT 0,
             cashfree_vendor_id TEXT NOT NULL DEFAULT '',
-            cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked'
+            cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked',
+            latitude REAL,
+            longitude REAL,
+            pan_number TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS studio_rooms (
@@ -2909,6 +3002,7 @@ def build_state_payload(date_str=None, role=None, current_user=None):
             sd.pop("bank_ifsc", None)
             sd.pop("bank_holder_name", None)
             sd.pop("bank_name", None)
+            sd.pop("pan_number", None)
         sd["rooms"] = rooms_by_studio.get(sd["id"], [])
         sd["total_available_slots"] = sum(r["available_slots_count"] for r in sd["rooms"])
         sd["min_hourly_rate"] = min((r["hourly_rate"] for r in sd["rooms"]), default=1000)
@@ -3686,6 +3780,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                 self.handle_cart_checkout(payload)
             elif parsed.path == "/api/bookings/status":
                 self.handle_booking_status(payload)
+            elif parsed.path == "/api/bookings/dispute":
+                self.handle_booking_dispute(payload)
             elif parsed.path == "/api/bookings/check-in":
                 self.handle_check_in(payload)
             elif parsed.path == "/api/bookings/configure-delivery":
@@ -3799,9 +3895,18 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         else:
             allow_remote_sessions = int(existing.get("allow_remote_sessions") or 0)
 
+        if "pan_number" in p and p.get("pan_number") is not None:
+            pan_number = str(p.get("pan_number") or "").strip().upper()
+            if pan_number and not is_valid_pan(pan_number):
+                conn.close()
+                self._send_json({"ok": False, "error": "PAN must be a valid 10-character alphanumeric PAN (e.g., ABCDE1234F)."}, 400)
+                return
+        else:
+            pan_number = str(existing.get("pan_number") or "").strip().upper()
+
         cur.execute(
-            "UPDATE studios SET gst_registered = ?, gstin = ?, partner_type = ?, upi_id = ?, allow_remote_sessions = ? WHERE id = ?",
-            (gst_registered, gstin, partner_type, upi_id, allow_remote_sessions, studio_id),
+            "UPDATE studios SET gst_registered = ?, gstin = ?, partner_type = ?, upi_id = ?, allow_remote_sessions = ?, pan_number = ? WHERE id = ?",
+            (gst_registered, gstin, partner_type, upi_id, allow_remote_sessions, pan_number, studio_id),
         )
         conn.commit()
         updated_studio = dict(cur.execute("SELECT * FROM studios WHERE id = ?", (studio_id,)).fetchone())
@@ -3981,18 +4086,44 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             if cover_photo and cover_photo not in gal_list and "cover_photo" not in p:
                 cover_photo = gal_list[0] if gal_list else ""
 
+        latitude = ex.get("latitude")
+        longitude = ex.get("longitude")
+        if "latitude" in p or "longitude" in p:
+            raw_lat = p.get("latitude")
+            raw_lng = p.get("longitude")
+            if raw_lat in (None, "") and raw_lng in (None, ""):
+                latitude = None
+                longitude = None
+            else:
+                parsed_lat = parse_optional_coord(raw_lat, -90.0, 90.0)
+                parsed_lng = parse_optional_coord(raw_lng, -180.0, 180.0)
+                if parsed_lat is None or parsed_lng is None:
+                    conn.close()
+                    self._send_json({"ok": False, "error": "Invalid latitude or longitude coordinates."}, 400)
+                    return
+                latitude = parsed_lat
+                longitude = parsed_lng
+
+        pan_number = str(ex.get("pan_number") or "").strip().upper()
+        if "pan_number" in p and p.get("pan_number") is not None:
+            pan_number = str(p.get("pan_number") or "").strip().upper()
+            if pan_number and not is_valid_pan(pan_number):
+                conn.close()
+                self._send_json({"ok": False, "error": "PAN must be a valid 10-character alphanumeric PAN (e.g., ABCDE1234F)."}, 400)
+                return
+
         cur.execute(
             """
             UPDATE studios
             SET name = ?, locality = ?, address = ?, tagline = ?, description = ?,
                 equipment_json = ?, services_json = ?, open_hour = ?, close_hour = ?,
-                cover_photo = ?, gallery_json = ?
+                cover_photo = ?, gallery_json = ?, latitude = ?, longitude = ?, pan_number = ?
             WHERE id = ?
             """,
             (
                 name, locality, address, tagline, description,
                 equipment_json, services_json, open_hour, close_hour,
-                cover_photo, gallery_json, studio_id,
+                cover_photo, gallery_json, latitude, longitude, pan_number, studio_id,
             ),
         )
 
@@ -4267,6 +4398,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         creator_name = (p.get("creator_name") or "Karthik Subbaraj").strip()
         creator_phone = (p.get("creator_phone") or "+91 98401 22334").strip()
         creator_project = (p.get("creator_project") or "Multi-Studio Post Session").strip()
+        attendee_name = str(p.get("attendee_name") or "").strip()[:120]
+        attendee_phone = str(p.get("attendee_phone") or "").strip()[:32]
         perk_id = p.get("loyalty_perk_id") or None
         notes = (p.get("notes") or "").strip()
         selected_date = p.get("selected_date") or items[0]["slot_date"]
@@ -4472,6 +4605,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             "creator_name": creator_name,
             "creator_phone": creator_phone,
             "creator_project": creator_project,
+            "attendee_name": attendee_name,
+            "attendee_phone": attendee_phone,
             "perk_id": perk_id,
             "perk_label": perk_label,
             "pts_redeemed": pts_redeemed,
@@ -4523,8 +4658,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     preview_url, master_url, handoff_voucher, overtime_notes,
                     final_bill_approved, evotrap_locked, evotrap_file_count,
                     evotrap_recovery_json, tds_rate, tds_amount, tds_pan,
-                    paid_net_of_tds, engineer_id, booking_mode, shift_name
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    paid_net_of_tds, engineer_id, booking_mode, shift_name,
+                    attendee_name, attendee_phone
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     booking_id,
@@ -4572,6 +4708,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     item["engineer_id"],
                     item["booking_mode"],
                     item["shift_name"],
+                    prepared.get("attendee_name") or "",
+                    prepared.get("attendee_phone") or "",
                 ),
             )
 
@@ -5604,6 +5742,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         is_credit_booking = 1 if p.get("is_credit_booking") else 0
         payment_due_date = (p.get("payment_due_date") or "").strip()
         booking_notes = (p.get("booking_notes") or "").strip()
+        attendee_name = str(p.get("attendee_name") or "").strip()[:120]
+        attendee_phone = str(p.get("attendee_phone") or "").strip()[:32]
         idempotency_key = (p.get("idempotency_key") or "").strip() or None
         selected_date = p.get("selected_date") or slot_date
 
@@ -5781,8 +5921,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     check_in_pin, checked_in, delivery_mode, engineer_id, booking_mode, shift_name,
                     booking_source, session_status, payment_status, delivery_status,
                     advance_payment_method, is_credit_booking, payment_due_date,
-                    created_by_user_id, rate_mode, negotiated_amount_paise, booking_notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_by_user_id, rate_mode, negotiated_amount_paise, booking_notes,
+                    attendee_name, attendee_phone
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bk_id,
@@ -5824,6 +5965,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     rate_mode,
                     neg_paise,
                     booking_notes,
+                    attendee_name,
+                    attendee_phone,
                 ),
             )
 
@@ -8173,6 +8316,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             """,
             (new_status, admin_reply, now_iso, existing_d["id"]),
         )
+        linked_bk_id = str(existing_d.get("booking_id") or "").strip()
+        if new_status == "resolved" and linked_bk_id and str(existing_d.get("category") or "").lower() == "dispute":
+            cur.execute("UPDATE bookings SET dispute_status = 'resolved' WHERE id = ?", (linked_bk_id,))
         conn.commit()
         updated = cur.execute("SELECT * FROM support_tickets WHERE id = ?", (existing_d["id"],)).fetchone()
         conn.close()
@@ -8369,6 +8515,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         creator_name = p.get("creator_name", "Karthik Subbaraj").strip()
         creator_phone = p.get("creator_phone", "+91 98401 22334").strip()
         creator_project = p.get("creator_project", "Multi-Studio Post Session").strip()
+        attendee_name = str(p.get("attendee_name") or "").strip()[:120]
+        attendee_phone = str(p.get("attendee_phone") or "").strip()[:32]
         perk_id = p.get("loyalty_perk_id") or None
         notes = p.get("notes", "").strip()
         selected_date = p.get("selected_date") or items[0]["slot_date"]
@@ -8637,8 +8785,9 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     preview_url, master_url, handoff_voucher, overtime_notes,
                     final_bill_approved, evotrap_locked, evotrap_file_count,
                     evotrap_recovery_json, tds_rate, tds_amount, tds_pan,
-                    paid_net_of_tds, engineer_id, booking_mode, shift_name
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    paid_net_of_tds, engineer_id, booking_mode, shift_name,
+                    attendee_name, attendee_phone
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     booking_id,
@@ -8686,6 +8835,8 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
                     engineer_id,
                     booking_mode,
                     shift_name,
+                    attendee_name,
+                    attendee_phone,
                 ),
             )
             if token_amount > 0:
@@ -8868,6 +9019,108 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
         state["total_token_paid"] = total_token_paid
         self._send_json(state)
 
+    def handle_booking_dispute(self, p):
+        """POST /api/bookings/dispute — Booking-locked dispute with optional proof photo."""
+        user = self.get_current_user()
+        if not user:
+            self._send_json({"ok": False, "error": "Authentication required."}, 401)
+            return
+
+        booking_id = str(p.get("booking_id") or "").strip()
+        reason = str(p.get("reason") or "Session Issue").strip()[:120]
+        message = str(p.get("message") or "").strip()[:4000]
+        proof_b64 = str(p.get("proof_image_base64") or "").strip()
+        proof_filename = str(p.get("proof_filename") or "dispute_proof.jpg").strip()
+
+        if not booking_id:
+            self._send_json({"ok": False, "error": "booking_id is required."}, 400)
+            return
+        if not message:
+            self._send_json({"ok": False, "error": "Please describe the issue or dispute."}, 400)
+            return
+
+        conn = get_db()
+        cur = conn.cursor()
+        bk_row = cur.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+        if not bk_row:
+            conn.close()
+            self._send_json({"ok": False, "error": "Booking not found."}, 404)
+            return
+
+        bk = dict(bk_row)
+        role = user.get("role")
+        allowed = False
+        if role == "admin":
+            allowed = True
+        elif role == "studio":
+            u_sid = resolve_studio_id(user.get("studio_id"))
+            allowed = bool(u_sid and u_sid == bk.get("studio_id"))
+        elif role == "creator":
+            u_phone = normalize_phone(user.get("phone") or "")
+            b_phone = normalize_phone(bk.get("creator_phone") or "")
+            allowed = bool(u_phone and b_phone and u_phone == b_phone)
+
+        if not allowed:
+            conn.close()
+            self._send_json({"ok": False, "error": "Forbidden: You can only dispute your own booking."}, 403)
+            return
+
+        proof_url = ""
+        if proof_b64:
+            try:
+                proof_url = save_base64_upload(f"dispute_{booking_id}", proof_filename, proof_b64)
+            except ValueError as ve:
+                conn.close()
+                self._send_json({"ok": False, "error": str(ve)}, 400)
+                return
+
+        ticket_id = f"tkt-dsp-{int(time.time() * 1000)}-{secrets.token_hex(2)}"
+        ticket_code = f"DSP-{secrets.token_hex(2).upper()}-{int(time.time()) % 1000:03d}"
+        now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        slot_summary = f"{bk.get('booking_date', '')} · {bk.get('room_name', '')}"
+        subject = f"[{bk.get('booking_code', booking_id)}] {reason}"
+        full_message = f"Booking: {bk.get('booking_code', booking_id)} ({slot_summary})\nReason: {reason}\n\n{message}"
+
+        cur.execute(
+            """
+            INSERT INTO support_tickets (
+                id, ticket_code, user_phone, user_name, user_role,
+                studio_id, booking_id, booking_code, category,
+                subject, message, proof_image_url, status,
+                admin_reply, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'dispute', ?, ?, ?, 'open', '', ?, ?)
+            """,
+            (
+                ticket_id,
+                ticket_code,
+                user.get("phone") or "",
+                user.get("name") or "",
+                role or "",
+                bk.get("studio_id") or "",
+                booking_id,
+                bk.get("booking_code") or "",
+                subject,
+                full_message,
+                proof_url,
+                now_iso,
+                now_iso,
+            ),
+        )
+        cur.execute("UPDATE bookings SET dispute_status = 'open' WHERE id = ?", (booking_id,))
+        conn.commit()
+        ticket_row = cur.execute("SELECT * FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        conn.close()
+        self._send_json(
+            {
+                "ok": True,
+                "ticket": dict(ticket_row),
+                "booking_id": booking_id,
+                "dispute_status": "open",
+                "proof_image_url": proof_url,
+            },
+            200,
+        )
+
     def handle_booking_status(self, p):
         booking_id = p["booking_id"]
         new_status = p["status"]
@@ -8881,25 +9134,20 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Booking not found"}, 404)
             return
 
-        if bk["status"] in ("requested", "checked_in", "confirmed"):
-            conn.close()
-            self._send_json(
-                {
-                    "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
-                },
-                400,
-            )
-            return
-        if bk["status"] != "delivery_ready":
-            conn.close()
-            self._send_json(
-                {"error": f"Booking cannot be paid in current status '{bk['status']}'."},
-                400,
-            )
-            return
+        if new_status != "no_show":
+            if bk["status"] in ("requested", "checked_in", "confirmed") and new_status == "completed":
+                conn.close()
+                self._send_json(
+                    {
+                        "error": "Balance payment is locked until the studio delivers output & final bill (delivery_ready)."
+                    },
+                    400,
+                )
+                return
 
-        st = cur.execute("SELECT subscription_tier FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
-        if st and st["subscription_tier"] == "free":
+        st = cur.execute("SELECT * FROM studios WHERE id = ?", (bk["studio_id"],)).fetchone()
+        st_dict = dict(st) if st else {}
+        if st_dict and st_dict.get("subscription_tier") == "free" and new_status == "no_show" and p.get("require_pro"):
             conn.close()
             self._send_json(
                 {
@@ -8920,9 +9168,27 @@ class EvostudioHandler(SimpleHTTPRequestHandler):
             cur.execute("DELETE FROM room_slots WHERE booking_id = ?", (booking_id,))
             cur.execute("UPDATE bookings SET session_status = 'cancelled' WHERE id = ?", (booking_id,))
             if new_status == "no_show":
+                staff_lat = parse_optional_coord(p.get("staff_lat"), -90.0, 90.0)
+                staff_lng = parse_optional_coord(p.get("staff_lng"), -180.0, 180.0)
+                studio_lat = parse_optional_coord(st_dict.get("latitude"), -90.0, 90.0)
+                studio_lng = parse_optional_coord(st_dict.get("longitude"), -180.0, 180.0)
+                allow_remote = int(st_dict.get("allow_remote_sessions") or 0)
+                noshow_dist = None
+                gps_verified = 0
+                if allow_remote == 0 and staff_lat is not None and staff_lng is not None and studio_lat is not None and studio_lng is not None:
+                    noshow_dist = haversine_distance_m(studio_lat, studio_lng, staff_lat, staff_lng)
+                    gps_verified = 1 if noshow_dist <= 200 else 0
                 cur.execute(
-                    "UPDATE bookings SET payout_status = 'forfeited_to_studio' WHERE id = ?",
-                    (booking_id,),
+                    """
+                    UPDATE bookings
+                    SET payout_status = 'forfeited_to_studio',
+                        noshow_lat = ?,
+                        noshow_lng = ?,
+                        noshow_distance_m = ?,
+                        noshow_gps_verified = ?
+                    WHERE id = ?
+                    """,
+                    (staff_lat, staff_lng, noshow_dist, gps_verified, booking_id),
                 )
 
         conn.commit()

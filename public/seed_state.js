@@ -75,6 +75,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "partner_type": "studio",
       "upi_id": "",
       "allow_remote_sessions": 0,
+      "latitude": null,
+      "longitude": null,
       "gallery": [
         "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=1200&q=85",
         "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=900&q=80",
@@ -761,6 +763,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "partner_type": "studio",
       "upi_id": "",
       "allow_remote_sessions": 0,
+      "latitude": null,
+      "longitude": null,
       "gallery": [
         "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?auto=format&fit=crop&w=1200&q=85",
         "https://images.unsplash.com/photo-1535016120720-40c646be5580?auto=format&fit=crop&w=900&q=80",
@@ -1240,6 +1244,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "partner_type": "studio",
       "upi_id": "",
       "allow_remote_sessions": 0,
+      "latitude": null,
+      "longitude": null,
       "gallery": [
         "https://images.unsplash.com/photo-1598653222000-6b7b7a552625?auto=format&fit=crop&w=1200&q=85",
         "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?auto=format&fit=crop&w=900&q=80",
@@ -1718,6 +1724,8 @@ window.EVOSTUDIO_SEED_STATE = {
       "partner_type": "studio",
       "upi_id": "",
       "allow_remote_sessions": 0,
+      "latitude": null,
+      "longitude": null,
       "gallery": [
         "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1200&q=85",
         "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=900&q=80",
@@ -2023,6 +2031,13 @@ window.EVOSTUDIO_SEED_STATE = {
       "is_credit_booking": false,
       "payment_due_date": "",
       "rate_mode": "hourly",
+      "attendee_name": "",
+      "attendee_phone": "",
+      "dispute_status": "none",
+      "noshow_lat": null,
+      "noshow_lng": null,
+      "noshow_distance_m": null,
+      "noshow_gps_verified": 0,
       "slot_hours": [
         14,
         15
@@ -2099,6 +2114,13 @@ window.EVOSTUDIO_SEED_STATE = {
       "is_credit_booking": false,
       "payment_due_date": "",
       "rate_mode": "hourly",
+      "attendee_name": "",
+      "attendee_phone": "",
+      "dispute_status": "none",
+      "noshow_lat": null,
+      "noshow_lng": null,
+      "noshow_distance_m": null,
+      "noshow_gps_verified": 0,
       "slot_hours": [
         10,
         11,
@@ -2177,6 +2199,13 @@ window.EVOSTUDIO_SEED_STATE = {
       "is_credit_booking": false,
       "payment_due_date": "",
       "rate_mode": "hourly",
+      "attendee_name": "",
+      "attendee_phone": "",
+      "dispute_status": "none",
+      "noshow_lat": null,
+      "noshow_lng": null,
+      "noshow_distance_m": null,
+      "noshow_gps_verified": 0,
       "slot_hours": [
         11,
         12

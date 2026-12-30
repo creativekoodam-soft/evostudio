@@ -283,7 +283,7 @@ function sendCheckInPinViaWhatsApp(bookingId) {
   const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
   if (!bk) return;
   const st = (APP_STATE?.studios || []).find((s) => s.id === bk.studio_id);
-  const studioPhone = (st?.whatsapp_number || st?.contact_phone || '').replace(/[^0-9]/g, '');
+  const studioPhone = (bk.attendee_phone || st?.whatsapp_number || st?.contact_phone || '').replace(/[^0-9]/g, '');
   const pin = bk.check_in_pin || '7492';
 
   const text = CURRENT_LANG === 'ta'
@@ -2613,6 +2613,13 @@ function renderStudioShowcasePage() {
           : `<button class="btn btn-ghost" onclick="navigateTo('explore')">← Back to Home</button>`
       }
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${
+          st.latitude != null && st.longitude != null
+            ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${st.latitude},${st.longitude}`)}" target="_blank" rel="noopener" class="btn btn-ghost" style="background:#f0fdf4; border-color:#a7f3d0; color:#047857; font-weight:700;">
+                📍 Open in Google Maps
+              </a>`
+            : ''
+        }
         <button class="btn btn-ghost" onclick="openRateStudioModal('${st.id}')">★ Rate Studio</button>
         <a href="${waDirectStudio}" target="_blank" rel="noopener" class="btn btn-ghost">
           WhatsApp Studio
@@ -2939,10 +2946,20 @@ function renderCreatorHistoryPage() {
                           ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">${t('evotrap_locked', '🔒 EvoTrap Locked')} (${bk.evotrap_file_count || 1} files)</span>`
                           : ''
                       }
+                      ${
+                        bk.dispute_status === 'open'
+                          ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800;">OPEN DISPUTE · PAYOUT HELD</span>`
+                          : ''
+                      }
                     </div>
                     <div style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">
                       ${escapeHtml(st?.name || '')}${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                     </div>
+                    ${
+                      bk.attendee_name || bk.attendee_phone
+                        ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:600;">👤 On-Site Attendee: ${escapeHtml(bk.attendee_name || 'Assigned')}${bk.attendee_phone ? ` (${escapeHtml(bk.attendee_phone)})` : ''}</div>`
+                        : ''
+                    }
                     <div style="font-size:0.74rem; color:var(--text-secondary);">
                       Date: ${bk.booking_date} · ${escapeHtml(slotSummary)} · <span class="mono-num">#${bk.booking_code}</span>
                     </div>
@@ -2982,6 +2999,9 @@ function renderCreatorHistoryPage() {
                       }
                       <button class="btn btn-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openRateStudioModal('${bk.studio_id}', '${bk.id}')">
                         ★ Rate Studio
+                      </button>
+                      <button class="btn btn-danger-ghost" style="padding:5px 9px; font-size:0.72rem;" onclick="openBookingDisputeModal('${bk.id}')">
+                        Report Issue / Dispute
                       </button>
                     </div>
                   </div>
@@ -4585,10 +4605,22 @@ function renderStudioOSPage() {
                               ? `<span class="tag" style="background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800; font-family:var(--font-mono); font-variant-numeric:tabular-nums;">🔒 EvoTrap Locked (${bk.evotrap_file_count || 1} files)</span>`
                               : ''
                           }
+                          ${
+                            bk.dispute_status === 'open'
+                              ? `<span class="tag" style="background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800;">OPEN DISPUTE · PAYOUT HELD</span>`
+                              : ''
+                          }
                         </div>
                         <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">
                           ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})${bk.room_name ? ` · <strong>${escapeHtml(bk.room_name)}</strong>` : ''}
                         </div>
+                        ${
+                          bk.attendee_name || bk.attendee_phone
+                            ? `<div style="font-size:0.72rem; color:#0369a1; font-weight:600; margin-top:1px;">
+                                👤 On-Site Attendee: <strong>${escapeHtml(bk.attendee_name || 'Assigned')}</strong>${bk.attendee_phone ? ` (${escapeHtml(bk.attendee_phone)})` : ''}
+                              </div>`
+                            : ''
+                        }
                         <div style="font-size:0.72rem; color:var(--text-secondary);">
                           Date: <strong>${bk.booking_date}</strong> · ${escapeHtml(slotSummary)} · <span class="mono-num">#${bk.booking_code}</span>
                         </div>
@@ -4651,6 +4683,7 @@ function renderStudioOSPage() {
                             ? `<button class="btn btn-danger-ghost" style="padding:6px 10px; font-size:0.74rem;" onclick="updateBookingTracking('${bk.id}', { session_status: 'cancelled' })">Cancel</button>`
                             : ''
                         }
+                        <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.72rem; color:#b91c1c; border-color:#fecaca;" onclick="openBookingDisputeModal('${bk.id}')">Report Issue / Dispute</button>
                         ${
                           isFreeTier
                             ? `<button class="btn btn-ghost" style="font-size:0.7rem;" onclick="adminToggleStudioSaaS('${studio.id}', 'free')">🔒 Upgrade ₹999</button>`
@@ -5144,6 +5177,18 @@ function renderAdminOSPage() {
                   <div style="font-weight:700; font-size:0.86rem;">
                     #${bk.booking_code} — ${escapeHtml(bk.creator_project)}
                     <span class="tag" style="margin-left:4px; text-transform:uppercase;">${bk.status}</span>
+                    ${
+                      bk.dispute_status === 'open'
+                        ? `<span class="tag" style="margin-left:4px; background:#fef2f2; color:#b91c1c; border-color:#fca5a5; font-weight:800;">OPEN DISPUTE · PAYOUT HELD</span>`
+                        : ''
+                    }
+                    ${
+                      bk.status === 'no_show'
+                        ? bk.noshow_gps_verified
+                          ? `<span class="tag" style="margin-left:4px; background:#ecfdf5; color:#047857; border-color:#a7f3d0; font-weight:700;">✓ Studio GPS Verified${bk.noshow_distance_m != null ? ` (${bk.noshow_distance_m}m)` : ''}</span>`
+                          : `<span class="tag" style="margin-left:4px; background:#fef3c7; color:#92400e; border-color:#fde68a; font-weight:700;">⚠ GPS Unverified (Admin Review)${bk.noshow_distance_m != null ? ` (${bk.noshow_distance_m}m)` : ''}</span>`
+                        : ''
+                    }
                   </div>
                   <div style="font-size:0.74rem; color:var(--text-secondary);">
                     ${escapeHtml(st?.name || '')}${bk.room_name ? ` · ${escapeHtml(bk.room_name)}` : ''} · ${escapeHtml(bk.creator_name)} (${escapeHtml(bk.creator_phone)})
@@ -5462,6 +5507,16 @@ function renderAdminSupportTicketsTab() {
               <div style="font-size:0.8rem; background:var(--surface-2, #f8fafc); border:1px solid var(--border); border-radius:8px; padding:8px 10px;">
                 ${escapeHtml(tk.message)}
               </div>
+              ${
+                tk.proof_image_url
+                  ? `<div style="margin-top:4px;">
+                      <a href="${escapeHtml(tk.proof_image_url)}" target="_blank" rel="noopener" style="display:inline-flex; align-items:center; gap:8px; font-size:0.74rem; color:var(--brand); font-weight:700; text-decoration:none;">
+                        <img src="${escapeHtml(tk.proof_image_url)}" alt="Dispute proof" style="width:64px; height:48px; object-fit:cover; border-radius:6px; border:1px solid var(--border);" />
+                        <span>View Proof Photo ↗</span>
+                      </a>
+                    </div>`
+                  : ''
+              }
               <div style="display:grid; grid-template-columns:160px 1fr auto; gap:8px; align-items:center;">
                 <select id="admSupStatus-${escapeHtml(tk.id)}" class="select-field" style="font-size:0.78rem;">
                   <option value="open" ${tk.status === 'open' ? 'selected' : ''}>Open</option>
@@ -5709,6 +5764,8 @@ async function submitCartCheckout() {
         creator_name: document.getElementById('cartCreatorName').value || 'Karthik Subbaraj',
         creator_phone: document.getElementById('cartCreatorPhone').value || '+91 98401 22334',
         creator_project: document.getElementById('cartCreatorProject').value || 'Multi-Studio Post Schedule',
+        attendee_name: document.getElementById('cartAttendeeName')?.value.trim() || '',
+        attendee_phone: document.getElementById('cartAttendeePhone')?.value.trim() || '',
         loyalty_perk_id: document.getElementById('cartLoyaltyPerk').value || null,
         notes: document.getElementById('cartNotes').value || '',
         selected_date: APP_STATE.selected_date,
@@ -5890,18 +5947,118 @@ async function studioToggleSlotBlock(studioId, roomId, hour) {
   }
 }
 
+async function getOptionalStaffGps() {
+  if (!navigator.geolocation) return {};
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({}), 4000);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        clearTimeout(timer);
+        resolve({ staff_lat: pos.coords.latitude, staff_lng: pos.coords.longitude });
+      },
+      () => {
+        clearTimeout(timer);
+        resolve({});
+      },
+      { enableHighAccuracy: true, timeout: 3500, maximumAge: 60000 }
+    );
+  });
+}
+
+function openBookingDisputeModal(bookingId) {
+  const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
+  if (!bk) return;
+  const st = (APP_STATE?.studios || []).find((s) => s.id === bk.studio_id);
+  const bodyHtml = `
+    <div style="display:grid; gap:10px;">
+      <div style="padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); font-size:0.78rem;">
+        <div><strong>Locked Booking:</strong> <span class="mono-num">#${escapeHtml(bk.booking_code)}</span> — ${escapeHtml(bk.creator_project)}</div>
+        <div style="color:var(--text-secondary); margin-top:2px;">${escapeHtml(st?.name || '')}${bk.room_name ? ` · ${escapeHtml(bk.room_name)}` : ''} · ${escapeHtml(bk.booking_date)}</div>
+      </div>
+      <div class="form-row">
+        <label>Dispute / Issue Reason</label>
+        <select id="dspReason" class="select-field">
+          <option value="No-Show Dispute">No-Show Dispute</option>
+          <option value="Session Delay / Studio Unavailable">Session Delay / Studio Unavailable</option>
+          <option value="Billing / Invoice Discrepancy">Billing / Invoice Discrepancy</option>
+          <option value="Deliverable / Quality Issue">Deliverable / Quality Issue</option>
+          <option value="Other Session Issue">Other Session Issue</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Describe what happened *</label>
+        <textarea id="dspMessage" class="field" rows="3" placeholder="Provide exact details for Admin review..."></textarea>
+      </div>
+      <div class="form-row">
+        <label>Proof Photo (Optional — JPG/PNG/WebP, max 5 MB)</label>
+        <input type="file" id="dspProofFile" class="field" accept="image/jpeg,image/png,image/webp" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('bookingDisputeModal')">Cancel</button>
+        <button type="button" id="dspSubmitBtn" class="btn btn-emerald" style="background:#dc2626; border-color:#dc2626;" onclick="submitBookingDispute('${bk.id}')">Submit Dispute &amp; Hold Payout</button>
+      </div>
+    </div>
+  `;
+  _ensureDynamicModal('bookingDisputeModal', `⚠ Report Issue / Dispute (#${bk.booking_code})`, bodyHtml);
+}
+
+async function submitBookingDispute(bookingId) {
+  const reason = document.getElementById('dspReason')?.value || 'Session Issue';
+  const message = (document.getElementById('dspMessage')?.value || '').trim();
+  const fileEl = document.getElementById('dspProofFile');
+  if (!message) {
+    showToast('Please describe the issue or dispute.');
+    return;
+  }
+  const btn = document.getElementById('dspSubmitBtn');
+  if (btn) btn.disabled = true;
+  let proof_image_base64 = '';
+  let proof_filename = '';
+  const file = fileEl?.files?.[0];
+  if (file) {
+    proof_filename = file.name || 'dispute_proof.jpg';
+    proof_image_base64 = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  }
+  try {
+    const res = await apiCall('/api/bookings/dispute', {
+      booking_id: bookingId,
+      reason,
+      message,
+      proof_image_base64,
+      proof_filename,
+    });
+    if (!res.ok) throw new Error(res.error || 'Could not submit dispute.');
+    closeModal('bookingDisputeModal');
+    await refreshState();
+    showToast(`Dispute submitted (${res.ticket?.ticket_code || 'OPEN'}). Payout held pending Admin review.`);
+  } catch (e) {
+    showToast(e.message || 'Could not submit dispute.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function updateBookingStatus(bookingId, status) {
   try {
+    const gps = status === 'no_show' ? await getOptionalStaffGps() : {};
     APP_STATE = await apiCall('/api/bookings/status', {
       booking_id: bookingId,
       status,
+      ...gps,
       selected_date: APP_STATE.selected_date,
     });
     renderAll();
     if (status === 'confirmed') {
       showToast('Booking confirmed & slots locked');
     } else if (status === 'no_show') {
-      showToast('Marked No-Show: Slots released to Green & 10% Token retained for Studio');
+      const bk = (APP_STATE?.bookings || []).find((b) => b.id === bookingId);
+      const gpsNote = bk?.noshow_gps_verified ? ' (✓ Studio GPS Verified)' : ' (⚠ GPS Unverified — Admin Review)';
+      showToast(`Marked No-Show${gpsNote}`);
     } else {
       showToast('Slots released back to open');
     }
@@ -6152,6 +6309,22 @@ function openStudioTaxProfileModal(studioId) {
       </div>
     </div>
 
+    <div class="form-row">
+      <label>PAN Number (Optional — for Cashfree Easy Split KYC)</label>
+      <input
+        type="text"
+        id="editStudioPan"
+        class="field"
+        maxlength="10"
+        value="${escapeHtml(st.pan_number || '')}"
+        placeholder="ABCDE1234F"
+        style="text-transform:uppercase; font-family:var(--font-mono); font-weight:700;"
+      />
+      <div style="font-size:0.72rem; color:var(--text-secondary); margin-top:4px;">
+        Kept private (Owner &amp; Founder Admin only). Never shown to Creators or public marketplace.
+      </div>
+    </div>
+
     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
       <button class="btn btn-ghost" onclick="closeModal('taxProfileModal')">Cancel</button>
       <button class="btn btn-emerald" onclick="submitStudioTaxProfile('${st.id}')">Save Tax Profile</button>
@@ -6388,9 +6561,14 @@ async function submitStudioTaxProfile(studioId) {
   const partnerType = document.getElementById('editStudioPartnerType')?.value === 'solo' ? 'solo' : 'studio';
   const upiId = (document.getElementById('editStudioUpiId')?.value || '').trim();
   const allowRemoteSessions = document.getElementById('editStudioAllowRemote')?.checked ? 1 : 0;
+  const panNumber = (document.getElementById('editStudioPan')?.value || '').trim().toUpperCase();
 
   if (gstRegistered && (!gstin || gstin.length < 15)) {
     alert('Please enter a valid 15-character GSTIN.');
+    return;
+  }
+  if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
+    alert('PAN must be a valid 10-character alphanumeric PAN (e.g., ABCDE1234F).');
     return;
   }
 
@@ -6402,6 +6580,7 @@ async function submitStudioTaxProfile(studioId) {
       partner_type: partnerType,
       upi_id: upiId,
       allow_remote_sessions: allowRemoteSessions,
+      pan_number: panNumber,
       selected_date: APP_STATE.selected_date,
     });
     closeModal('taxProfileModal');
@@ -6643,6 +6822,16 @@ function openDirectBookingModal(studioId, preselectedDate, prefillName, prefillP
         <label style="font-size:0.74rem; font-weight:700;">11. Internal Studio Notes <span style="color:var(--text-secondary); font-weight:500;">(Internal only — hidden from client)</span></label>
         <textarea id="dbNotes" class="field" rows="2" placeholder="Internal only — hidden from client..."></textarea>
       </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">On-Site Attendee Name (Optional)</label>
+          <input id="dbAttendeeName" type="text" class="field" placeholder="Director / AD Name" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem; font-weight:700;">On-Site Attendee Mobile (Optional)</label>
+          <input id="dbAttendeePhone" type="tel" class="field" placeholder="10-digit mobile" />
+        </div>
+      </div>
       <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
         <button type="button" class="btn btn-ghost" onclick="closeModal('directBookingModal')">Cancel</button>
         <button type="button" id="dbSubmitBtn" class="btn btn-emerald" onclick="submitDirectBooking('${studio.id}')">Save Direct Booking →</button>
@@ -6759,6 +6948,8 @@ async function submitDirectBooking(studioId) {
   const payment_due_date = document.getElementById('dbDueDate')?.value || '';
   const is_credit_booking = Boolean(document.getElementById('dbIsCredit')?.checked);
   const booking_notes = (document.getElementById('dbNotes')?.value || '').trim();
+  const attendee_name = (document.getElementById('dbAttendeeName')?.value || '').trim();
+  const attendee_phone = (document.getElementById('dbAttendeePhone')?.value || '').trim();
   let slot_hours = Array.from(document.querySelectorAll('.db-hour-cb:checked')).map((el) => Number(el.value));
   if (shift_id && slot_hours.length === 0) {
     const hrsStr = shiftSel.options[shiftSel.selectedIndex]?.getAttribute('data-hours') || '';
@@ -6795,6 +6986,8 @@ async function submitDirectBooking(studioId) {
         is_credit_booking,
         payment_due_date,
         booking_notes,
+        attendee_name,
+        attendee_phone,
         quotation_id: ACTIVE_DIRECT_QUOTATION_ID || undefined,
         selected_date: APP_STATE?.selected_date || slot_date,
         idempotency_key: `ui-dir-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -8143,6 +8336,8 @@ function openStudioProfileModal(studioId, tab = 'profile') {
       equipment: Array.isArray(st.equipment) ? st.equipment.join(', ') : '',
       open_hour: st.open_hour ?? 9,
       close_hour: st.close_hour ?? 21,
+      latitude: st.latitude ?? '',
+      longitude: st.longitude ?? '',
     },
   };
   renderStudioProfileModal();
@@ -8161,6 +8356,8 @@ function syncStudioProfileDraftFromDom() {
     epEquipment: 'equipment',
     epOpenHour: 'open_hour',
     epCloseHour: 'close_hour',
+    epLatitude: 'latitude',
+    epLongitude: 'longitude',
   };
   Object.entries(map).forEach(([domId, key]) => {
     const el = document.getElementById(domId);
@@ -8279,6 +8476,31 @@ async function uploadStudioProfilePhoto(inputEl, isCover = false) {
   }
 }
 
+function pinStudioGpsLocation() {
+  if (!navigator.geolocation) {
+    showToast('Geolocation is not supported in this browser.');
+    return;
+  }
+  showToast('Fetching studio GPS coordinates...');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      PROFILE_MODAL_STATE.form.latitude = lat;
+      PROFILE_MODAL_STATE.form.longitude = lng;
+      const latEl = document.getElementById('epLatitude');
+      const lngEl = document.getElementById('epLongitude');
+      if (latEl) latEl.value = String(lat);
+      if (lngEl) lngEl.value = String(lng);
+      showToast(`Pinned studio GPS: ${lat}, ${lng}`);
+    },
+    (err) => {
+      showToast(`Could not get GPS location: ${err.message || 'Permission denied'}`);
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+}
+
 async function submitStudioProfile() {
   syncStudioProfileDraftFromDom();
   const f = PROFILE_MODAL_STATE.form;
@@ -8293,6 +8515,8 @@ async function submitStudioProfile() {
       equipment: f.equipment,
       open_hour: Number(f.open_hour ?? 9),
       close_hour: Number(f.close_hour ?? 21),
+      latitude: f.latitude !== '' && f.latitude != null ? Number(f.latitude) : null,
+      longitude: f.longitude !== '' && f.longitude != null ? Number(f.longitude) : null,
       cover_photo: PROFILE_MODAL_STATE.coverPhoto,
       gallery: PROFILE_MODAL_STATE.gallery,
       rooms: PROFILE_MODAL_STATE.rooms,
@@ -8337,6 +8561,18 @@ function renderStudioProfileModal() {
       <div class="form-row">
         <label>Full Street Address</label>
         <input type="text" id="epAddress" class="field" value="${escapeHtml(form.address)}" placeholder="Door No., Street Name, Landmark, Chennai - 600024" />
+      </div>
+      <div class="form-row" style="padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+          <label style="margin:0; font-weight:700;">Studio GPS Location Pin (For Maps &amp; No-Show Verification)</label>
+          <button type="button" class="btn btn-ghost" style="padding:5px 10px; font-size:0.74rem; color:#047857; border-color:#a7f3d0; background:#f0fdf4; font-weight:700;" onclick="pinStudioGpsLocation()">
+            📍 Pin My Studio Location (GPS)
+          </button>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <input type="number" step="0.000001" id="epLatitude" class="field mono-num" value="${escapeHtml(form.latitude ?? '')}" placeholder="Latitude (e.g., 13.052400)" />
+          <input type="number" step="0.000001" id="epLongitude" class="field mono-num" value="${escapeHtml(form.longitude ?? '')}" placeholder="Longitude (e.g., 80.212100)" />
+        </div>
       </div>
       <div class="form-row">
         <label>Tagline</label>

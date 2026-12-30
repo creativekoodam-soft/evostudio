@@ -132,7 +132,7 @@ gh auth switch --user creativekoodam-soft && git push
 - **Typography:** `Inter` (UI/sans) + `JetBrains Mono` (numbers, KPIs, prices, codes with `tabular-nums`). Both bundled as variable fonts in Flutter (`assets/fonts/`).
 - **i18n (EN / தமிழ்):** Bilingual dictionary in `public/app.js` (`toggleLanguage()`, `headerLangToggleBtn`) and `evostudio_mobile/lib/localization/i18n.dart`.
 - **Cache Busting:** Bump query versions in `public/index.html` whenever changing JS/CSS:
-  - Currently: `styles.css?v=41`, `app.js?v=58`.
+  - Currently: `styles.css?v=41`, `app.js?v=59`.
 - **Auth PIN Policy:** **6-digit PIN** required for new signup/registration/reset; **4–6 digit PIN** accepted on login for backwards compatibility.
 
 ---
@@ -170,8 +170,27 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 ## 6. Current Status & Pending Backlog
 
 - **Latest Verified Commit (before this doc):** `e51dba9` — *Remove fake signup defaults, add Edit Profile & Photos modal, unify ₹1,499/mo copy (app.js?v=56)*
-- **Current Web Asset Versions:** `app.js?v=58`, `styles.css?v=41`
+- **Current Web Asset Versions:** `app.js?v=59`, `styles.css?v=41`
 - **Mobile Repo Commit:** `ca20fa7` — *Initial commit: Evostudio Mobile Flutter App connected to server.py*
+
+### Completed in Prompt #57 (Booking Disputes w/ Proof, Studio GPS No-Show Verification, Optional PAN & On-Site Attendee)
+- Added idempotent columns across `server.py` (SQLite + PostgreSQL migrations & CREATE TABLE) and `supabase/schema.sql`:
+  - `studios`: `latitude REAL`, `longitude REAL`, `pan_number TEXT NOT NULL DEFAULT ''` (Owner & Admin only; stripped from Creator/public payloads).
+  - `bookings`: `attendee_name TEXT NOT NULL DEFAULT ''`, `attendee_phone TEXT NOT NULL DEFAULT ''`, `dispute_status TEXT NOT NULL DEFAULT 'none'`, `noshow_lat REAL`, `noshow_lng REAL`, `noshow_distance_m INTEGER`, `noshow_gps_verified INTEGER NOT NULL DEFAULT 0`.
+  - `support_tickets`: `booking_id TEXT NOT NULL DEFAULT ''`, `proof_image_url TEXT NOT NULL DEFAULT ''`.
+- Added `POST /api/bookings/dispute` (locked to booking owner Creator, booking's Studio staff, or Admin; `403` otherwise) with optional base64 proof photo upload (`save_base64_upload`), linked `support_tickets` row (`category='dispute'`), and `bookings.dispute_status = 'open'`. Updated `POST /api/admin/support-tickets/update` to clear `bookings.dispute_status = 'resolved'` when Admin resolves a linked dispute ticket.
+- Extended `POST /api/studios/update-profile` & `POST /api/studios/update-tax-profile` to validate and save `latitude`, `longitude`, and `pan_number` (10-char PAN regex, uppercase; Owner/Admin only).
+- Updated `handle_booking_status` for `no_show`: accepts optional `staff_lat`/`staff_lng`, computes Haversine distance (`noshow_distance_m`) against studio pin when `allow_remote_sessions == 0`, and sets `noshow_gps_verified = 1` if `<= 200m` else `0`.
+- Added optional `attendee_name`/`attendee_phone` to `_prepare_cart_checkout`/`_execute_cart_checkout`, `handle_cart_checkout`, and `handle_create_direct_booking`.
+- Web UI (`app.js?v=59`, `public/index.html`, `public/admin.html`):
+  - Booking-locked **`Report Issue / Dispute`** button & modal (with proof photo upload) on Creator & Studio OS booking cards + **`OPEN DISPUTE · PAYOUT HELD`** badge + clickable proof photo preview in `/admin.html`.
+  - **`Pin My Studio Location (GPS)`** in Edit Profile & Photos, optional **`PAN Number (for Cashfree Easy Split KYC)`** in Tax & GST Profile, and 1-tap **`Open in Google Maps`** on public studio showcase pages.
+  - Non-blocking browser geolocation capture on `No-Show` + **`✓ Studio GPS Verified`** / **`⚠ GPS Unverified (Admin Review)`** badges in `/admin.html`.
+  - Optional **On-Site Attendee** fields on checkout & direct booking; **`Share PIN on WhatsApp`** pre-targets `attendee_phone` when present.
+- Flutter Mobile (`evostudio_mobile`):
+  - Parsed `latitude`, `longitude`, `panNumber`, `attendeeName`, `attendeePhone`, `disputeStatus`, and `noshowGpsVerified` in `StudioModel`/`BookingModel`.
+  - Added `submitBookingDispute(...)` in `api_client.dart`, shared `booking_dispute_sheet.dart` (with `image_picker` camera/gallery proof), **`Report Issue / Dispute`** + **`OPEN DISPUTE · PAYOUT HELD`** on Creator & Studio OS booking cards, optional **PAN Number** field in Studio Owner Tax & GST Profile, and 1-tap **Open in Maps** icon button in `StudioDetailScreen`.
+- Added Prompt #57 unit tests in `test_evostudio.py` covering dispute RBAC/proof/resolve, GPS No-Show Haversine `<= 200m` vs `5km`, PAN RBAC/privacy, and attendee persistence.
 
 ### Completed in Prompt #56 (Cashfree Easy Split Vendor Onboarding & `order_splits`)
 - Added idempotent `studios` columns in `server.py` (SQLite + PostgreSQL migrations & CREATE TABLE) and `supabase/schema.sql`: `cashfree_vendor_id TEXT NOT NULL DEFAULT ''` and `cashfree_vendor_status TEXT NOT NULL DEFAULT 'not_linked'` (`'not_linked'` | `'pending'` | `'active'`).
@@ -201,7 +220,7 @@ adb -s R9WN92C8N9J install -r build/app/outputs/flutter-apk/app-release.apk
 - Unified all remaining `₹999/mo` / `₹999/month` / stale `10/mo` quota strings to **`₹1,499/mo`** and accurate Free Plan copy (**Unlimited Direct Bookings, Calendar, Check-In PIN & Counter Pay — 0% booking commission**), and removed the stale `Pro Tool` badge from the Calendar header.
 - Bumped `public/index.html` to `app.js?v=56` and added Prompt #54 coverage in `test_evostudio.py`.
 
-### Pending Next Tasks (starting at Prompt #57)
+### Pending Next Tasks (starting at Prompt #58)
 1. **Creator Walkthrough:** End-to-end live walkthrough of Creator discovery, slot booking, 10% token checkout, and deliverable unlock.
 2. **Play Store Release Prep:** Generate/configure upload keystore, sign release bundle, build `.aab` (`flutter build appbundle --release`), and upload to Google Play Closed Testing.
 3. **Post-Launch Infrastructure & Integrations:**
